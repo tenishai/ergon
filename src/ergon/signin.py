@@ -1,7 +1,8 @@
 """Signing in to `ergon serve` through an OpenID Connect provider: bento's Dex (ergon issues 48
 and 51; the sign-in design of 2026-12-23).
 
-Two ways in, both checked against the provider's own keys (its JWKS), never a shared secret:
+Two ways in. A provider token is checked against the provider's own keys (its JWKS), never a
+shared secret; the page's session cookie is ergon's own, signed with ERGON_SERVE_SESSION_KEY:
 
 - **A bearer token** the provider issued, on any request. Open WebUI forwards the signed-in
   person's Dex access token to an MCP server (its `system_oauth` connection), so chat arrives as
@@ -13,7 +14,7 @@ Two ways in, both checked against the provider's own keys (its JWKS), never a sh
   keeps one session for all its clients, so someone signed in to kobo isn't asked again.
 
 What is checked on every provider token: the signature (RS256 only) against a key in the JWKS,
-`iss`, `aud`, `exp` (60 s of leeway) and an `email`. The JWKS is cached and fetched again when a
+`iss`, `aud`, `exp` (60 s of leeway), an `email`, and `email_verified` unless it is absent. The JWKS is cached and fetched again when a
 token names a key it doesn't hold, at most once a minute.
 
 In a cluster the provider's issuer is the box's outside address, which a pod may not reach (the

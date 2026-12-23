@@ -338,7 +338,7 @@ def test_with_a_token_every_route_but_healthz_needs_it(world):
         srv.server_close()
 
 
-def test_off_loopback_it_refuses_to_start_without_a_token():
+def test_off_loopback_it_refuses_to_start_without_a_token_or_sign_in():
     with pytest.raises(ValueError, match="off loopback"):
         serve.check_listen("0.0.0.0", None)
     serve.check_listen("0.0.0.0", "t")

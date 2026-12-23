@@ -291,7 +291,7 @@ def test_off_loopback_a_sign_in_alone_is_enough(dex):
         serve.check_listen("0.0.0.0", None, None)
 
 
-def test_a_write_records_who_asked(tmp_path, monkeypatch):
+def test_a_write_is_told_who_asked(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setitem(serve._FUNCS, "cancel", lambda housed, github, key, by="operator": calls.append(by) or {})
     monkeypatch.setitem(serve._FUNCS, "list_work", lambda housed, github, **kw: calls.append(kw) or {})

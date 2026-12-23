@@ -17,8 +17,9 @@ import sys
 import time
 
 # Imported to prove an extra the set pins resolved beside the rest (issue 34: daedalus's
-# claude-code extra with kobo's mcp<2). Not version-pinned here; pip check covers its range.
-EXTRAS = {"claude-agent-sdk": "claude_agent_sdk"}
+# claude-code extra with kobo's mcp<2). One requirements.txt doesn't pin is checked only by pip
+# check; one it pins (joserfc, ergon serve's sign-in) must also be installed at that version.
+EXTRAS = {"claude-agent-sdk": "claude_agent_sdk", "joserfc": "joserfc"}
 
 # distribution name -> import name
 SUITE = {
@@ -70,6 +71,8 @@ for dist, mod in EXTRAS.items():
     try:
         importlib.import_module(mod)
         print(f"  {dist:28} {md.version(dist):10} import {mod}")
+        if dist in pins and md.version(dist) != pins[dist]:
+            failures.append(f"{dist}: installed {md.version(dist)}, pinned {pins[dist]}")
     except Exception as exc:
         failures.append(f"{dist}: import {mod} failed: {exc!r}")
         print(f"  {dist:28} FAILED {exc!r}")
