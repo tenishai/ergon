@@ -14,7 +14,7 @@ Design feedback is still the most useful contribution. Open an issue to challeng
 
 ## Tests
 
-The unit tests need only ergon, pytest and PyYAML: `uv pip install pytest pyyaml && uv pip install --no-deps -e . && python -m pytest`. `tests/integration/up_smoke.sh` installs ergon and the pinned suite from PyPI with `uv tool install`, runs `ergon up` on the lab set, checks every child, and confirms `ergon down` leaves nothing running; it needs no credentials. CI runs both (`.github/workflows/ergon.yml`).
+The unit tests need only ergon, pytest, PyYAML and joserfc (ergon serve's sign-in): `uv pip install pytest pyyaml joserfc==1.8.0 && uv pip install --no-deps -e . && python -m pytest`. `tests/integration/up_smoke.sh` installs ergon and the pinned suite from PyPI with `uv tool install`, runs `ergon up` on the lab set, checks every child, and confirms `ergon down` leaves nothing running; it needs no credentials. CI runs both (`.github/workflows/ergon.yml`).
 
 `pyproject.toml`'s dependencies are ergon's version set and must match `smoke/requirements.txt` exactly (`tests/test_pins.py` checks).
 

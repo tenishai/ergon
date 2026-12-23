@@ -40,7 +40,7 @@ jobs:
       - name: Unit tests
         run: |
           uv venv -q --python ${{ matrix.python }} "$RUNNER_TEMP/venv"
-          VIRTUAL_ENV="$RUNNER_TEMP/venv" uv pip install -q pytest pyyaml
+          VIRTUAL_ENV="$RUNNER_TEMP/venv" uv pip install -q pytest pyyaml joserfc==1.8.0
           VIRTUAL_ENV="$RUNNER_TEMP/venv" uv pip install -q --no-deps -e .
           "$RUNNER_TEMP/venv/bin/python" -m pytest -q
 
