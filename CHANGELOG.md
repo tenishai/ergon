@@ -18,7 +18,7 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   default 10). The server enforces the limits, not the chat model.
 - **`ergon render` runs `ergon serve`** beside a set whose set file has a `[serve]` table:
   `40-serve.yaml`, with a Service on port 8090, a ServiceAccount that may only get and list the set's pods,
-  egress to cabal, the API server and the proxy, and its token from `[serve] token_secret`.
+  egress to cabal, the API server and `egress-proxy`, and its token from `[serve] token_secret`.
   `ergon serve --bind-all` loads a set whose seats bind every interface, as rendered seats do.
 - The README describes the wrights and the primus beside the Fates, and the guide has a page on the
   wrights.

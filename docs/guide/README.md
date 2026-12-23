@@ -29,7 +29,7 @@ disagree, the code is right.
 | [06 Coding: the wrights](06-wrights.md) | What a wright does with a task, its engines, how to give it work, what it can reach | want code written |
 | [07 Jobs: `ergon run` and the primus](07-ergon-run.md) | Briefs, the primus seat, waits, questions, exit codes | want a set to do a job and stop |
 | [08 ergon on Kubernetes](08-ergon-on-kubernetes.md) | `render`, `apply`, egress, runner pods | deploy a set to k3s |
-| [09 Egress](09-egress.md) | What a rendered set can reach, the Smokescreen proxy, its allowlist and logs | a seat can't reach something, or you need to know why it can |
+| [09 Egress](09-egress.md) | What a rendered set can reach, the Smokescreen proxies, their allowlists and logs | a seat can't reach something, or you need to know why it can |
 | [10 bento](10-bento.md) | What's in the box, how it boots, settings, data, upgrades | run or change bento |
 | [11 First install](11-first-install.md) | The Fates in your own bento, on your Claude login, reviewing your repos, step by step | want reviews on your repos |
 | [12 Troubleshooting](12-troubleshooting.md) | Symptoms and fixes we've already hit | something is wrong |

@@ -21,15 +21,15 @@ block. ergon writes:
 - then one policy per role, opening only that role's paths (the table below).
 
 Kubernetes NetworkPolicy matches addresses and ports, not hostnames, so it can't say "GitHub
-only". That is the proxy's job.
+only". That is the proxies' job.
 
 **Smokescreen** is an HTTP CONNECT proxy that checks the hostname of each connection against an
 allowlist (its ACL). A pod that may use it gets `HTTPS_PROXY`, `HTTP_PROXY` (both cases) set to
 `http://<proxy>.<namespace>.svc.cluster.local:4750` (its proxy, below), and `NO_PROXY` set to in-cluster
 names (`.svc`, `.cluster.local`, `localhost`, `127.0.0.1`) plus the set's model gateway
-addresses, which are reached directly. A client asks the proxy to `CONNECT api.github.com:443`;
+addresses, which are reached directly. A client asks its proxy to `CONNECT api.github.com:443`;
 Smokescreen allows it if the host is on the list and otherwise answers `407`. TLS runs end to
-end through the tunnel, so the proxy sees the hostname, never the content.
+end through the tunnel, so a proxy sees the hostname, never the content.
 
 Each proxy's own NetworkPolicy accepts connections only from its own clients, and lets it out
 only to public addresses on port 443 (every private range, link-local and loopback are excluded),
@@ -66,10 +66,10 @@ only the ones a set's pods use. Each has its own ConfigMap (`acl.yaml`, one `def
 | `egress-proxy-github-claude` | Prudence on Claude Code | both |
 
 `[deploy] proxy_allow` defaults to `github.com`, `api.github.com` and `codeload.github.com`. A
-wright with `ssh_key` uses git over SSH on port 443, through the proxy with `nc -X connect`.
+wright with `ssh_key` uses git over SSH on port 443, through `egress-proxy` with `nc -X connect`.
 
 To allow another host, add it to `proxy_allow`, render and apply. Smokescreen reads its ACL only
-when it starts, so the proxy Deployment carries a hash of the ConfigMap as an annotation, and a
+when it starts, so each proxy Deployment carries a hash of the ConfigMap as an annotation, and a
 changed list restarts it on apply. A proxy a set stops using is left running; delete it with
 `kubectl -n <namespace> delete deploy,svc,cm,networkpolicy <proxy>`.
 

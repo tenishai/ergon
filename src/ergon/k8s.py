@@ -94,7 +94,7 @@ SERVE = "ergon-serve"
 SERVE_PORT = 8090
 PROXY_UID = 65532  # the Smokescreen image's nonroot user
 PSA = {"pod-security.kubernetes.io/enforce": "restricted"}
-# Where the proxy may never connect, on top of Smokescreen's own refusal of private
+# Where a proxy may never connect, on top of Smokescreen's own refusal of private
 # addresses: the LAN, the cluster, link-local and loopback.
 NOT_INTERNET = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
                 "169.254.0.0/16", "127.0.0.0/8")
@@ -189,7 +189,7 @@ def _check(s: Set, chosen: list[Agent]) -> None:
 BUNDLE_MAX_BYTES = 900 * 1024
 #: Where a wright's bundle is mounted, read-only, before the seat copies it into its home.
 BUNDLE_MOUNT = "/bundle"
-#: git over SSH reaches GitHub on port 443 at this host, through the proxy (HTTP CONNECT).
+#: git over SSH reaches GitHub on port 443 at this host, through egress-proxy (HTTP CONNECT).
 GITHUB_SSH_HOST = "ssh.github.com"
 #: What a Claude Code seat signed in with a Claude subscription reaches: the API, and the host
 #: that exchanges and refreshes its OAuth token (code.claude.com/docs/en/network-config, read
@@ -615,7 +615,7 @@ class Render:
                 rules.append({"to": [{"ipBlock": {"cidr": f"{host}/32"}}], "ports": [{"port": int(port)}]})
             docs.append(policy(f"{a.name}-egress", {"matchLabels": {"app": a.name}}, egress=rules))
         if self.serve and self.deploy.api_server:
-            # cabal (tasks and reviews), the API server (the set's pods), and GitHub through the proxy.
+            # cabal (tasks and reviews), the API server (the set's pods), and GitHub through egress-proxy.
             host, _, port = self.deploy.api_server.rpartition(":")
             docs.append(policy(f"{SERVE}-egress", {"matchLabels": {"app": SERVE}},
                                egress=[{"to": [app("cabal")], "ports": [{"port": s.cabal_port}]},
@@ -747,7 +747,7 @@ class Render:
         admits only cabal). Under pi, the agent dir and working dir move into the seat's home,
         pi talks to the set's gateway through a generated models.json, and the gateway key
         is passed to pi by name. With a push key, an ssh config and GitHub's pinned host keys
-        send git over SSH through the proxy."""
+        send git over SSH through egress-proxy."""
         import yaml  # as in dump()
 
         home = self.state.home(a.name)
