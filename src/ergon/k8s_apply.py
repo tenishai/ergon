@@ -257,18 +257,21 @@ def undrain(k: Kubectl, r: Render) -> None:
 
 
 def job_stuck(k: Kubectl, r: Render, job: str, uid: str) -> str:
-    """Why the Job with this uid can't run, or "": its controller can't create its pod (a
-    FailedCreate event, such as a PodSecurity refusal), or its pod waits on a reason in
-    STUCK_REASONS. Neither sets a Job condition, so wait_job would sit out its timeout (ergon
-    issue 43). Filtered by uid, so a deleted Job of the same name doesn't count."""
-    events = _json(k.run("-n", r.ns, "get", "events", "-o", "json", "--field-selector",
-                         f"involvedObject.uid={uid},reason=FailedCreate").stdout)
-    for e in events.get("items") or []:
-        return f"its pod can't be created: {e.get('message', '')}"
+    """Why the Job with this uid can't run, or "": its pod waits on a reason in STUCK_REASONS,
+    or its controller can't create a pod at all (a FailedCreate event, such as a PodSecurity
+    refusal, with no pod of this Job). Neither sets a Job condition, so wait_job would sit out
+    its timeout (ergon issue 43). Filtered by uid, so a deleted Job of the same name doesn't
+    count. A FailedCreate counts only while the Job has no pod: events last about an hour, and
+    one early refusal (a quota briefly full) mustn't stay fatal once a pod is made."""
     pods = _json(k.run("-n", r.ns, "get", "pods", "-l", f"job-name={job}", "-o", "json").stdout)
-    for pod in pods.get("items") or []:
-        if not any(o.get("uid") == uid for o in pod.get("metadata", {}).get("ownerReferences") or []):
-            continue
+    owned = [pod for pod in pods.get("items") or []
+             if any(o.get("uid") == uid for o in pod.get("metadata", {}).get("ownerReferences") or [])]
+    if not owned:
+        events = _json(k.run("-n", r.ns, "get", "events", "-o", "json", "--field-selector",
+                             f"involvedObject.uid={uid},reason=FailedCreate").stdout)
+        for e in events.get("items") or []:
+            return f"its pod can't be created: {e.get('message', '')}"
+    for pod in owned:
         st = pod.get("status") or {}
         for c in (st.get("initContainerStatuses") or []) + (st.get("containerStatuses") or []):
             waiting = (c.get("state") or {}).get("waiting") or {}

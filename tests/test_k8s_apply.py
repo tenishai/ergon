@@ -344,6 +344,20 @@ def test_a_job_whose_pod_cant_be_created_fails_the_apply_at_once(setup, monkeypa
     assert "fates-render can't run: its pod can't be created" in str(e.value) and "PodSecurity" in str(e.value)
 
 
+def test_a_refusal_the_controller_got_past_is_waited_on(setup, monkeypatch):
+    # A FailedCreate from a quota briefly full stays in the events after a pod is made (PR 75 review).
+    k = FakeKubectl(secrets={"fates-cabal"}, exists=False, outcomes={"fates-render": ""},
+                    events={"uid-fates-render": ["exceeded quota"]},
+                    pods={"fates-render": [("p", "uid-fates-render", "ContainerCreating")]})
+    polls = []
+
+    def sleep(_):
+        polls.append(1)
+        k.outcomes["fates-render"] = "Complete"
+    monkeypatch.setattr(k8s_apply.time, "sleep", sleep)
+    assert go(setup, k) == 0 and polls == [1]
+
+
 @pytest.mark.parametrize("reason", sorted(k8s_apply.STUCK_REASONS))
 def test_a_job_whose_pod_waits_on_its_image_or_config_fails_the_apply_at_once(setup, monkeypatch, reason):
     monkeypatch.setattr(k8s_apply.time, "sleep", lambda _: pytest.fail("polled a Job that can't run"))
