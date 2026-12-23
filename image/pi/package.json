@@ -3,6 +3,6 @@
   "private": true,
   "description": "pi, the wright seats' coder engine (daedalus engines/pi.py), pinned with its whole dependency tree by package-lock.json. Change the version here, then run `npm install --package-lock-only --ignore-scripts` in this folder.",
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "1.10.0"
+    "@earendil-works/pi-coding-agent": "1.11.0"
   }
 }
