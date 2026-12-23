@@ -85,6 +85,16 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 - `ergon serve --listen [::1]:PORT` binds IPv6 loopback. The server was IPv4 only, so binding
   `::1` failed at startup (issue 62).
 
+### Removed
+
+- **ergon starts no liminal** (issue 80). Nothing in a set called it: no archetype bundle used it,
+  and its archivist store stayed empty. `ergon up` and `ergon run` start one cabal and the agents,
+  and agents no longer get `ERGON_LIMINAL_URL` or `ERGON_LIMINAL_TOKEN`. A set file's `[liminal]`
+  table is ignored with a warning, and `ergon init` no longer writes one. The packaged `lab-6b`
+  agents have no tools. tenish-liminal leaves the pinned suite: cabal is installed with its
+  `memory` extra instead of `full`, which would pull liminal back in. A person's MCP client reaches
+  a set through `ergon serve`.
+
 ## 0.2.0 (2026-12-22)
 
 The first release from the public repository. Issue and PR numbers in this file are this

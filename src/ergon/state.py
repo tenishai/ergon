@@ -33,14 +33,10 @@ class StateDir:
     homes = property(lambda self: self.root / "homes")
     logs = property(lambda self: self.root / "logs")
     run = property(lambda self: self.root / "run")
-    archivist_db = property(lambda self: self.root / "archivist.db")
     # Receipts for the worktrees ergon made (worktrees.py); nothing else is ever listed or checked.
     worktrees_db = property(lambda self: self.root / "worktrees.db")
     # The set's Claude Code config dir. Its login is keyed to this path, so it never moves.
     claude_config = property(lambda self: self.root / "claude")
-
-    def knowledge_db(self, domain: str) -> Path:
-        return self.root / f"{domain}.db"
 
     def home(self, agent: str) -> Path:
         return self.homes / agent

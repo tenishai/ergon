@@ -77,7 +77,7 @@ def suites(s, state, sup, base_class):
             self.state.ensure()
             for agent in self.s.agents:
                 self.sup.start(ChildSpec(agent.name, ["daedalus", "run", str(agent.bundle)],
-                                         self.agent_env(agent, "liminal-tok")))
+                                         self.agent_env(agent)))
 
         def cbl(self, *args, timeout=30):
             if args[0] == "dispatch":
@@ -166,7 +166,7 @@ def test_plain_ergon_up_starts_the_primus_without_any_ledger_variable(tmp_path):
     (state.cabal_home / "token").write_text(TOKEN)  # even with an operator login on disk
     suite = Suite(s, state, Supervisor(state))
     for agent in s.agents:
-        env = suite.agent_env(agent, "liminal-tok")
+        env = suite.agent_env(agent)
         assert not (LEDGER_VARS | {"ERGON_ROOT_TASK"}) & set(env) - {"ERGON_CABAL_URL"}
         assert TOKEN not in env.values()
 
@@ -185,7 +185,7 @@ def test_a_missing_operator_token_fails_the_run_with_a_reason_and_starts_nothing
     suite = run.make_suite_class(Suite)(s, state, Supervisor(state), tmp_path / "n")
     suite.seat = run.Seat("primus", "r", tmp_path / "r.root")
     with pytest.raises(ConfigError, match="operator token"):
-        suite.agent_env(s.agents[0], "x")
+        suite.agent_env(s.agents[0])
 
 
 def test_the_token_is_in_no_argv_no_log_no_record_and_no_file_ergon_wrote(tmp_path, caplog):

@@ -1,12 +1,12 @@
 # 02 ergon concepts
 
 ergon's job is to take a list of agents and give you a working team: one cabal to pass work
-between them, one liminal to serve their shared knowledge, and each agent started, given its
-tokens and kept running. You describe the team in a **set file**; ergon does the wiring.
+between them, and each agent started, given its tokens and kept running. You describe the team
+in a **set file**; ergon does the wiring.
 
 ## A set
 
-A set is one cabal, one liminal and any number of daedalus agents. Each set has:
+A set is one cabal and any number of daedalus agents. Each set has:
 
 - a **name** (`[set] name`), which names its state directory and, on Kubernetes, its namespace;
 - a **set file**, `ergon.toml`, that lists the agents and settings (reference: [04](04-set-file.md));
@@ -62,8 +62,7 @@ render yet: `[cabal] meter` and `[claude_code] config`.
 | `secrets/` | Keys and tokens, mode 600. ergon writes `master.key` and the meter keys; you add the GitHub token and any ssh key. Model keys stay wherever `key_file` points |
 | `cabal/` | cabal's home: its database (tasks, review runs, spend), its `identity.toml`, the operator token |
 | `homes/<agent>/` | Each agent's own techne memory. Agents can't write knowledge themselves; lessons go in through the operator's teach lane |
-| `archivist.db` (and other `<domain>.db`) | The shared knowledge stores liminal serves |
-| `logs/<child>.log` | One log per child: cabal, liminal, each agent |
+| `logs/<child>.log` | One log per child: cabal and each agent |
 | `run/` | A sidecar per running child (pid, port), so `status` and `down` can find them |
 | `claude/` | The set's own Claude Code config dir and login, for `claude-code` agents. Never your `~/.claude` |
 | `fates/` | The Fates' source (`agents-builtin`, or a release checkout) and the rendered Fate bundles |

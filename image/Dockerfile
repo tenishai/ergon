@@ -1,5 +1,5 @@
-# The Fates image: ergon with a packaged Fates set (one cabal with its review engine, one
-# liminal, Constance, Temperance and Prudence on Claude Code). image/README.md is the how-to;
+# The Fates image: ergon with a packaged Fates set (one cabal with its review engine, and
+# Constance, Temperance and Prudence on Claude Code). image/README.md is the how-to;
 # image/fates_entry.py is the entrypoint. Built from the root of this repo:
 #
 #   docker build -f image/Dockerfile -t ergon:local .

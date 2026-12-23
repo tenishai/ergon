@@ -85,7 +85,7 @@ The reasons, from the 2026-10-24 discussion:
 
 | Tier | How it runs | Built from |
 |---|---|---|
-| Laptop (macOS, Linux, WSL) | `uv tool install tenish-ergon` (from PyPI from v0.2.0 on; earlier versions are only on pypi.tenish.ai, behind a tester login), then `ergon up` starts cabal, liminal and the agents as child processes | the `tenish-*` wheels in the version set `tenish-ergon` pins |
+| Laptop (macOS, Linux, WSL) | `uv tool install tenish-ergon` (from PyPI from v0.2.0 on; earlier versions are only on pypi.tenish.ai, behind a tester login), then `ergon up` starts cabal and the agents as child processes | the `tenish-*` wheels in the version set `tenish-ergon` pins |
 | Laptop (Windows native), or reviewing untrusted PRs anywhere | one thin container image: a Linux base, uv, `uv tool install tenish-ergon`, entrypoint `ergon up`, run with `wslc`, Apple `container`, Docker or Podman  (the Fates image builds ergon from the checkout it is built from; §3b) | the same wheels |
 | Shared host | one image per component under Compose | each component's release image, copied by digest (§3b) |
 | Deployed (Kubernetes) | the same per-component images as pods | the same release images |
@@ -182,6 +182,8 @@ An earlier draft of this section assumed one shared `techne.db` and named SQLite
 **Decided (Richard, 2026-09-20): run an Archivist as an agent that performs the team-memory function.**
 
 **Revised (Richard, 2026-10-28):** until a set defines an Archivist agent, the Archivist is cabal's archivist handler, served by liminal from its own database. That is what `ergon up` and `ergon run` run (issue 11). An agent becomes necessary only when the pool has to act on its own, for example to settle a contradiction between two writers.
+
+**Revised (Richard, 2026-12-23):** ergon starts no liminal (ergon issue #80), so a set has no archivist of its own. No archetype used the one liminal served, and its store stayed empty. Team memory now means each agent's techne publishing to an archivist outside the set; ergon issue #1 tracks what that changes for the section 6b test.
 
 Be careful with the existing artefact here, because its name misleads. Prudence's `config.yaml` declares a `team-memory` connection labelled *"Prudence shared team memory (read-only)"*, but the store behind it holds **2,348 rows, every one `source = team:Prudence`**. It is her own memory synced across machines so she keeps it — not a pool. Knowledge#1079 records this being misread once already; do not design against the label.
 
@@ -289,6 +291,8 @@ no such token. The no-JWT loopback mode refuses `requires_operator` tools and ru
 scope gate. So the handler needs cabal to mint a token for the operator's own agent, and
 the grant for that token should list only the dispatch tools: liminal's memory and
 search handlers overlap what techne already gives that agent (knowledge #2925).
+
+**Superseded (2026-12-23):** the front door is `ergon serve`, ergon's own MCP server (issues 48-51, on the earlier private tracker), and ergon starts no liminal (ergon issue #80).
 
 #### Open
 
@@ -554,11 +558,13 @@ Two unknowns, two ordered steps (ergon issue #1).
 
 ### 6a. Does the suite co-install? (strictly first)
 
-One script (`smoke/run.sh`) that installs techne, cabal, liminal, daedalus and kobo's API package at the versions `smoke/requirements.txt` pins, into one Python environment, imports each, and records the versions that resolve together. It also checks that joserfc, which ergon serve's sign-in needs and requirements.txt pins, is installed at its pinned version. CI runs it directly, and `smoke/Dockerfile` runs it in a container. No agents, no bundles, no seeds, no model. If this fails, 6b cannot run, so it is both cheaper and prior. The likeliest collision, per Kyle's team, is kobo's `mcp>=1.15,<2` pin. Kyle's team will run kobo's half once the skeleton exists. techne-archivist-sync, which 6b publishes through, was in the set until 2026-12-01 (§3b says why it left).
+One script (`smoke/run.sh`) that installs techne, cabal, daedalus and kobo's API package at the versions `smoke/requirements.txt` pins, into one Python environment, imports each, and records the versions that resolve together. It also checks that joserfc, which ergon serve's sign-in needs and requirements.txt pins, is installed at its pinned version. CI runs it directly, and `smoke/Dockerfile` runs it in a container. No agents, no bundles, no seeds, no model. If this fails, 6b cannot run, so it is both cheaper and prior. The likeliest collision, per Kyle's team, is kobo's `mcp>=1.15,<2` pin. Kyle's team will run kobo's half once the skeleton exists. techne-archivist-sync, which 6b publishes through, was in the set until 2026-12-01 (§3b says why it left).
 
 ### 6b. Does the team lane work? (gated on 6a)
 
 In the new repo, stand up the tiers for **three agents**: two working agents from seeded bundles, each with its own `TECHNE_HOME`, plus an **Archivist** — behind one liminal gateway and one cabal core, with kobo's api alongside. Per the 2026-10-28 revision in §3, the Archivist is cabal's archivist handler behind liminal, so `ergon up`'s lab set has three plain agents: A and B in one group, C outside it.
+
+**Revised (2026-12-23):** ergon starts no liminal (ergon issue #80), so the lab set is one cabal and the three agents, with no tools, and the smoke script no longer installs liminal. The archivist this test reads through is no longer in the set; ergon issue #1 has the open question.
 
 Three agents rather than two, because the third is what makes the team lane real. Set `archivist: store` (or `archivist_db_path`) so the `archivist_knowledge` outbox sink has a producer, and confirm a fact learned by agent A becomes readable by agent B **through the pool**, not by sharing a file.
 

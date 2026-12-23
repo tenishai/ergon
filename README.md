@@ -10,9 +10,8 @@
 > a problem end to end without you is still being built.
 
 ergon (ἔργον, *the work*) starts the [tenish suite](https://github.com/tenishai) as one supervised
-set: a [cabal](https://github.com/tenishai/cabal) that passes work between agents, a
-[liminal](https://github.com/tenishai/liminal) gateway for their tools, and a handful of
-[daedalus](https://github.com/tenishai/daedalus) agents.
+set: a [cabal](https://github.com/tenishai/cabal) that passes work between agents and a
+handful of [daedalus](https://github.com/tenishai/daedalus) agents.
 
 ![An ergon set: you hand cabal a brief; cabal passes it to a wright, which writes code, and to the Fates, who review your pull request.](https://raw.githubusercontent.com/tenishai/ergon/main/docs/images/ergon-set.svg)
 

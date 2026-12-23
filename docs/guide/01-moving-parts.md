@@ -9,11 +9,10 @@ optional: a missing sibling degrades a feature instead of stopping the service.
 |---|---|
 | **daedalus** | The agent runtime. An agent is a bundle directory; daedalus loads it, serves it over A2A, CLI or Slack, and runs its turns on an *engine*: its own LiteLLM loop, Claude Code through the Agent SDK, or the pi coding agent. Tool calls go through a fail-closed approval layer. |
 | **cabal** | The broker. Every task between agents goes through its dispatch router, which checks a short-lived JWT and passes the work on. It also keeps task state, schedules tasks, runs the PR review engine, and meters model spend. |
-| **liminal** | An MCP gateway. One connection per agent, many tool handlers behind it (files, web fetch, memory, notify). In ergon it serves the shared knowledge stores. |
 | **techne** | Agent memory in SQLite: sessions, knowledge, recall. Each agent has its own techne home. |
 | **kobo** | The web app where people compose, deploy, teach and talk to agents. In bento it is the front page. |
 | **agents** (repo) | Private. Where the Fates and the primus were written. ergon now ships its own copy of the Fates (and the primus and a wright), so a set needs agents only if `[fates] agents` names a release tag. |
-| **ergon** | Runs a set of daedalus agents with a cabal and a liminal, either as processes or on Kubernetes. Adds jobs (`ergon run`), worktree tracking and the primus's tools. |
+| **ergon** | Runs a set of daedalus agents with a cabal, either as processes or on Kubernetes. Adds jobs (`ergon run`), worktree tracking and the primus's tools. |
 | **bento** | The whole suite in one container (k3s inside Docker), with kobo, cabal, liminal, agentgateway, sero and bab installed. |
 | **agentgateway** | Upstream project. In bento, kobo configures it as each agent's gateway to models and MCP tools, with a key and a spend limit per agent. |
 | **sero** | Secrets on OpenBao. In bento it holds the agents' keys and passes. |
@@ -33,12 +32,10 @@ sequenceDiagram
     participant C as cabal
     participant A as agent (daedalus)
     participant M as model (direct, or via cabal's meter)
-    participant L as liminal
     Op->>C: dispatch agent-a "brief" (operator token)
     C->>C: check token, record task (submitted)
     C->>A: A2A task (agent's own token)
     A->>M: model calls
-    A->>L: tool calls (knowledge, files)
     A-->>C: reply (completed / failed / input-required)
     C-->>Op: outcome; notify subscribers
 ```
@@ -58,7 +55,6 @@ Three things in that picture matter later:
 flowchart LR
   subgraph up["ergon up (one machine, loopback)"]
     E1[ergon supervisor] --> C1[cabal]
-    E1 --> L1[liminal]
     E1 --> A1[agent processes]
   end
   subgraph k8s["ergon render + apply (k3s)"]

@@ -75,7 +75,7 @@ def test_exit_before_ready_reports_code_and_error_lines(sup):
 
 def test_never_ready_times_out(sup):
     with pytest.raises(ChildFailed, match="wasn't ready after 1s"):
-        sup.start_ready(spec("liminal", "hang", ready=lambda: False, timeout=1.0))
+        sup.start_ready(spec("cabal", "hang", ready=lambda: False, timeout=1.0))
 
 
 def test_watch_stops_on_a_dead_child(sup):

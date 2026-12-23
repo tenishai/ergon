@@ -1,12 +1,10 @@
-"""Turn a set into running children: tunnels, cabal, login and tokens, liminal, agents, registration.
+"""Turn a set into running children: tunnels, cabal, login and tokens, agents, registration.
 
 Startup facts (read at each repo's main, 2026-10-30):
 - cabal: `cbl daemon up` needs CABAL_MASTER_KEY (a Fernet key) and mints a one-shot login code
   each start; with CABAL_BOOTSTRAP_CODE=file it lands in $CABAL_HOME/bootstrap_code.
 - `cbl login --code` saves the operator token to $CABAL_HOME/token; `cbl token mint-service`
   prints a token on stdout only; `cbl persona graduate` registers an agent's endpoint.
-- liminal verifies cabal tokens against cabal's JWKS; /readyz is 503 only for a degraded target,
-  never for an unconfigured handler.
 - daedalus reads host, port and auth from the bundle's a2a transport, with ${VAR} interpolation,
   so bundles take ergon's values from ERGON_* variables.
 """
@@ -37,10 +35,7 @@ from .supervisor import ChildFailed, ChildSpec, Supervisor, http_probe, tcp_prob
 log = logging.getLogger(__name__)
 
 ISSUER = "cabal-core"
-LIMINAL_AUD = "liminal"
 CABAL_AUD = "cabal-core"  # a colleague pass is aimed at cabal itself, which re-mints per target
-KNOWLEDGE_ENV = {"archivist": "CABAL_ARCHIVIST_DB", "documents": "CABAL_LIBRARIAN_DB",
-                 "patterns": "CABAL_ARCHITECT_DB"}
 # daedalus refuses a bundle with no model id and has no model-free engine yet, so a model-free
 # agent gets a model that can't answer: an OpenAI-style base on the discard port, where nothing
 # listens. The agent starts and serves; a task that reaches the model fails at once with
@@ -201,7 +196,6 @@ class Suite:
     def __init__(self, s: Set, state: StateDir, sup: Supervisor, platform: str = sys.platform):
         self.s, self.state, self.sup, self.platform = s, state, sup, platform
         self.cabal_url = f"http://{LOOPBACK}:{s.cabal_port}"
-        self.liminal_url = f"http://{LOOPBACK}:{s.liminal_port}"
         self.model_bases: dict[str, str] = {}
 
     # --- environment -------------------------------------------------------------------
@@ -225,11 +219,9 @@ class Suite:
         self.start_tunnels()
         self.start_cabal()
         self.login()
-        tokens = self.mint_tokens()
         colleague = self.mint_colleague_tokens()
-        self.start_liminal()
         for agent in self.s.agents:
-            self.start_agent(agent, tokens[agent.name], colleague.get(agent.name, ""))
+            self.start_agent(agent, colleague.get(agent.name, ""))
         for agent in self.s.agents:
             self.cbl("persona", "graduate", agent.name, "--endpoint", f"http://{LOOPBACK}:{agent.port}",
                      "--audience", agent_audience(self.s.name, agent.name))
@@ -399,13 +391,6 @@ class Suite:
             raise ChildFailed("cbl token mint-service", "didn't print a JWT", [], 1)
         return token  # handed to the agent's environment only, never written to disk
 
-    def mint_tokens(self) -> dict[str, str]:
-        return {
-            agent.name: self._mint("--sub", f"service:{agent_audience(self.s.name, agent.name)}",
-                                   "--persona", agent.name, "--scope", "dispatch", "--aud", LIMINAL_AUD)
-            for agent in self.s.agents
-        }
-
     def mint_colleague_tokens(self) -> dict[str, str]:
         """A colleague pass for each agent whose bundle asks colleagues (`tools.provider:
         colleagues`): cabal's directory and dispatch to the other agents. Only those, because
@@ -418,27 +403,7 @@ class Suite:
             if asks_colleagues(agent)
         }
 
-    def liminal_secrets_token(self) -> str:
-        """liminal's own token for cabal's secrets store (`GET /admin/secrets/{persona}/{handler}`),
-        so a handler gets each caller's credentials; without it every caller's set is empty.
-        liminal's cabal handler (liminal issue 189, PR 229; in liminal 0.12.0, which ergon
-        pins) reads its per-persona dispatch tokens there."""
-        return self._mint("--sub", f"service:liminal-{self.s.name}", "--scope", "secrets-fetch",
-                          "--aud", CABAL_AUD)
-
-    def start_liminal(self) -> None:
-        extra = {KNOWLEDGE_ENV[k]: str(self.state.knowledge_db(k)) for k in self.s.knowledge}
-        # --cabal-url wires liminal's credential resolver to this set's cabal and, in a liminal
-        # with the cabal handler (0.12.0, which ergon pins), names the cabal it calls.
-        extra["LIMINAL_CABAL_TOKEN"] = self.liminal_secrets_token()
-        self.sup.start_ready(ChildSpec(
-            "liminal", [tool("liminal"), "serve", "--host", LOOPBACK, "--port", str(self.s.liminal_port),
-                        "--jwks-url", f"{self.cabal_url}/.well-known/jwks.json",
-                        "--issuer", ISSUER, "--audience", LIMINAL_AUD, "--cabal-url", self.cabal_url],
-            child_env((), extra), port=self.s.liminal_port, ready=http_probe(f"{self.liminal_url}/readyz"),
-            ready_timeout=60))
-
-    def agent_env(self, agent: Agent, token: str, colleague: str = "") -> dict[str, str]:
+    def agent_env(self, agent: Agent, colleague: str = "") -> dict[str, str]:
         home = self.state.home(agent.name)
         home.mkdir(parents=True, exist_ok=True)
         extra = {
@@ -450,8 +415,6 @@ class Suite:
             "ERGON_JWKS_URL": f"{self.cabal_url}/.well-known/jwks.json",
             "ERGON_ISSUER": ISSUER,
             "ERGON_AUDIENCE": agent_audience(self.s.name, agent.name),
-            "ERGON_LIMINAL_URL": self.liminal_url,
-            "ERGON_LIMINAL_TOKEN": token,
             "ERGON_CABAL_URL": self.cabal_url,
             "ERGON_MODEL": NO_MODEL_ID,
             "ERGON_MODEL_API_BASE": NO_MODEL_BASE,
@@ -499,9 +462,9 @@ class Suite:
         stays inert there (its variables are unset, so it refuses to start). `ergon run` overrides this."""
         return {}
 
-    def start_agent(self, agent: Agent, token: str, colleague: str = "") -> None:
+    def start_agent(self, agent: Agent, colleague: str = "") -> None:
         self.sup.start_ready(ChildSpec(
-            agent.name, [tool("daedalus"), "run", str(agent.bundle)], self.agent_env(agent, token, colleague),
+            agent.name, [tool("daedalus"), "run", str(agent.bundle)], self.agent_env(agent, colleague),
             port=agent.port, ready=http_probe(f"http://{LOOPBACK}:{agent.port}/.well-known/agent-card.json",
                                               ok=(200, 401)),
             ready_timeout=90, cwd=self.state.home(agent.name)))

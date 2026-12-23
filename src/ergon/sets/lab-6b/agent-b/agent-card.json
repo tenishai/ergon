@@ -1,6 +1,6 @@
 {
   "name": "agent-b",
-  "description": "A lab agent that can read files.",
+  "description": "A lab agent with no tools.",
   "version": "0.1.0",
-  "skills": [{"id": "files", "name": "File reader", "description": "A lab agent that can read files."}]
+  "skills": [{"id": "none", "name": "No tools", "description": "A lab agent with no tools."}]
 }

@@ -19,11 +19,7 @@ transports:
       audience: ${ERGON_AUDIENCE}
 
 tools:
-  provider: liminal
-  liminal:
-    url: ${ERGON_LIMINAL_URL}
-    token_env: ERGON_LIMINAL_TOKEN
-  allow: ["web.*"]
+  provider: none
 
 memory:
   personal: techne

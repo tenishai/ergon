@@ -116,7 +116,7 @@ def set_file(a: Answers, state: StateDir) -> str:
                       f"merge = {'true' if a.merge else 'false'}  # merge when Prudence approves and every check passes", ""]
     else:
         lines.append("")
-    lines += ["[liminal]", "port = 9100", "", "[[agent]]", 'name = "primus"', 'archetype = "primus"',
+    lines += ["[[agent]]", 'name = "primus"', 'archetype = "primus"',
               "port = 9201", 'engine = "claude-code"', "", "[[agent]]", 'name = "wright"',
               'archetype = "wright"', "port = 9202", 'engine = "claude-code"', ""]
     if a.watch:

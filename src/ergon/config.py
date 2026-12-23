@@ -1,4 +1,4 @@
-"""The set file: one runnable set of cabal, liminal and daedalus agents.
+"""The set file: one runnable set of cabal and daedalus agents.
 
 Everything binds to 127.0.0.1, so a set file has no host keys at all; naming one is an
 error. An agent's bind address lives in its bundle, so loading a set also reads each
@@ -26,7 +26,6 @@ log = logging.getLogger(__name__)
 
 LOOPBACK = "127.0.0.1"
 LOOPBACK_HOSTS = frozenset({LOOPBACK, "localhost", "::1"})
-KNOWLEDGE = ("archivist", "documents", "patterns")
 # Claude Code's login files. A [claude_code] config dir holding one would replace the set's
 # login on every `ergon up` or `ergon run`, so it is refused.
 CLAUDE_LOGIN_FILES = (".credentials.json", ".claude.json")
@@ -284,8 +283,6 @@ class Set:
     name: str
     path: Path
     cabal_port: int
-    liminal_port: int
-    knowledge: tuple[str, ...]
     agents: tuple[Agent, ...]
     models: dict[str, ModelSource] = field(default_factory=dict)
     # CABAL_DISPATCH_TIMEOUT_S: how long cabal waits on an agent's answer. cabal's own
@@ -334,7 +331,7 @@ class Set:
         return any(a.engine == "claude-code" for a in self.agents)
 
     def ports(self) -> dict[str, int]:
-        out = {"cabal": self.cabal_port, "liminal": self.liminal_port}
+        out = {"cabal": self.cabal_port}
         out.update({a.name: a.port for a in self.agents})
         return out
 
@@ -522,13 +519,12 @@ def load(path: str | Path, bind_all: bool = False) -> Set:
     base = path.parent
 
     name = _req(raw.get("set", {}), "name", "[set]")
-    cabal, liminal = raw.get("cabal", {}), raw.get("liminal", {})
+    cabal = raw.get("cabal", {})
     _reject_hosts(cabal, "[cabal]")
-    _reject_hosts(liminal, "[liminal]")
-    knowledge = tuple(liminal.get("knowledge", ["archivist"]))
-    for k in knowledge:
-        if k not in KNOWLEDGE:
-            raise ConfigError(f"[liminal] knowledge: unknown domain {k!r}; known: {', '.join(KNOWLEDGE)}")
+    if "liminal" in raw:
+        # ergon started a liminal per set until issue 80, and nothing in a set called it. An older
+        # set file still loads: the table is read past, with one line saying so.
+        log.warning("%s: [liminal] is ignored; ergon no longer starts liminal (issue 80)", path)
 
     models = {}
     for src, table in raw.get("models", {}).items():
@@ -551,7 +547,7 @@ def load(path: str | Path, bind_all: bool = False) -> Set:
         _reject_hosts(table, where)
         aname = _req(table, "name", where)
         where = f"[[agent]] {aname}"
-        if aname in seen or aname in ("cabal", "liminal"):
+        if aname in seen or aname == "cabal":
             raise ConfigError(f"{where}: duplicate or reserved name")
         seen.add(aname)
         fate = _opt(table, "fate", where)
@@ -677,8 +673,6 @@ def load(path: str | Path, bind_all: bool = False) -> Set:
         name=name,
         path=path,
         cabal_port=_port(cabal.get("port", 7400), "[cabal]"),
-        liminal_port=_port(liminal.get("port", 9100), "[liminal]"),
-        knowledge=knowledge,
         agents=tuple(agents),
         models=models,
         dispatch_timeout_s=float(timeout) if timeout is not None else None,
