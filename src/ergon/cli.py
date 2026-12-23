@@ -756,7 +756,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="merge when Prudence approves and every check passes (default: no)")
     it.add_argument("-y", "--yes", action="store_true", help="ask nothing; take the defaults")
     it.set_defaults(func=cmd_init)
-    c = sub.add_parser("check", help="validate a set file and check its ports are free")
+    c = sub.add_parser("check", help="validate a set file, and check its ports are free unless it has [deploy]")
     c.add_argument("set_file")
     c.set_defaults(func=cmd_check)
     u = sub.add_parser("up", help=f"start a set and supervise it (default: the packaged {DEFAULT_SET})")
