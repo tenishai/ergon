@@ -89,7 +89,12 @@ seat, a full round passed, with Prudence's runner pod on gVisor.
   own home, as `CLAUDE_CONFIG_DIR`. Seats don't share one: a seat reads untrusted pull requests and
   can run commands, so a shared, writable directory would let it read the others' credential or
   plant the `CLAUDE.md`, settings and hooks they load (Prudence's review of PR 185). A seat can
-  still write its own directory (ergon issue 188).
+  still write its own directory, since Claude Code rewrites its login there, so a review that took
+  over a seat could plant those files for its own later reviews. Two scrubs stop that (ergon issue
+  47): when the seat starts, its init step removes everything in the directory but the login
+  (`.credentials.json`, `.claude.json` and its backups); and before each review, cabal's prepare
+  step removes what Claude Code loads (`CLAUDE.md`, `settings.json`, `hooks/`, `plugins/`,
+  `skills/` and the like) and leaves the session state. A seat can still read its own credential.
 - **Each seat signs in once, in its pod.** At the end of `ergon apply`, ergon runs
   `claude auth status` in every Claude Code seat, and prints for each one that isn't signed in:
   `kubectl -n <namespace> exec -it deploy/<seat> -- claude auth login`. It prints a URL; open it,
