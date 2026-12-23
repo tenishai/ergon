@@ -840,7 +840,8 @@ def main(argv: list[str] | None = None) -> int:
     sv = sub.add_parser("serve", help="serve GET /work and the MCP tools at /mcp (read, request_review, cancel) for these sets")
     sv.add_argument("set_files", nargs="+", metavar="set_file", help="a set file, or the name of a packaged set")
     sv.add_argument("--listen", default="127.0.0.1:8090",
-                    help="HOST:PORT (default 127.0.0.1:8090); off loopback it needs ERGON_SERVE_TOKEN")
+                    help="HOST:PORT (default 127.0.0.1:8090); off loopback it needs ERGON_SERVE_TOKEN or "
+                         "a sign-in (ERGON_SERVE_OIDC_ISSUER)")
     sv.add_argument("--bind-all", action="store_true",
                     help="accept seats that bind 0.0.0.0, as a rendered set's do (ergon render passes it)")
     sv.set_defaults(func=cmd_serve)

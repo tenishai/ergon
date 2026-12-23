@@ -20,7 +20,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 - **`ergon serve`** answers what a set is doing, for a person or a chat client (issues 48 and 49).
   `GET /work` returns the seats and the work, grouped as needs you, in progress and done today.
   `POST /mcp` is an MCP server with the same data as tools: `list_work`, `get_work` and
-  `list_workers`. On loopback it needs no token; anywhere else it needs `ERGON_SERVE_TOKEN`.
+  `list_workers`. On loopback it needs no token; anywhere else it needs `ERGON_SERVE_TOKEN` or a
+  sign-in (below).
 - **`request_review` and `cancel`**, the first MCP tools that act (issue 50). A chat client can ask
   the Fates to review a pull request, or cancel a review or a task. The set file's new `[serve]`
   table limits them: which repos (`review_repos`, none by default), how many reviews may be open at
