@@ -30,6 +30,9 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   `CLAUDE.md`, settings, hooks, plugins and skills before each review. A review that took over a
   seat could otherwise plant instructions or hooks there for that seat's later reviews (issue 47).
 
+- The rendered register Job's container mounts only cabal's home on the set's volume, the one
+  directory it reads and writes, instead of the whole volume (issue 42).
+
 - `SECURITY.md` says which release gets fixes and what's in scope, now that ergon ships. The
   glossary lists the Fates in the order they run, and `init.py`'s docstring says the `--bento` set
   posts reviews.
