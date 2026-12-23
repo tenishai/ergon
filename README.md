@@ -19,7 +19,8 @@ set: a [cabal](https://github.com/tenishai/cabal) that passes work between agent
 ## What it does
 
 - **Reviews your pull requests.** Label a PR `ready-for-review` and three review agents read it in
-  turn: Constance checks the claims agree, Temperance checks the tests, Prudence gives the verdict.
+  turn: Constance checks the claims agree, Temperance checks they're true, Prudence reviews the code
+  and gives the verdict.
 - **Does a job and stops.** `ergon run` hands a brief to the set and ends when a check you wrote
   passes.
 - **Runs where you do.** As processes on your machine with `ergon up`, or on k3s (including
