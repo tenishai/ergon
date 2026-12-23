@@ -48,10 +48,10 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 - `ergon check` leaves out the local port test for a set with a `[deploy]` table, whose ports
   belong to pods in the cluster, so it no longer fails a bento set on a port taken on your machine
   (issue 53). The first-install page runs it again.
-- `ergon apply` fails a Job at once, with the reason, when its pod can't be created (a
-  `FailedCreate`, such as a PodSecurity refusal) or waits on an image or config that won't come
-  (`ImagePullBackOff`, `InvalidImageName`, `CreateContainerConfigError` and the like), instead of
-  waiting out its 600 s (issue 43).
+- `ergon apply` fails a Job at once, with the reason, when it has no pod and its pod can't be
+  created (a `FailedCreate`, such as a PodSecurity refusal), or when its pod waits on an image or
+  config that won't come (`ImagePullBackOff`, `InvalidImageName`, `CreateContainerConfigError` and
+  the like), instead of waiting out its 600 s (issue 43).
 
 ## 0.2.0 (2026-12-22)
 
