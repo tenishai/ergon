@@ -101,7 +101,8 @@ OpenBao's unseal key sits in the same volume as the data. bento is for a machine
 The plan (2026-12-20): in bento, the Fates and wrights join bento's cabal, so every agent can
 reach every other, and kobo is the one place agent definitions come from. The seats become kobo
 agents running on the daedalus runtime image. ergon's Work view (what every set is doing) would sit
-in bento as a page kobo links to. None of this is built yet; see [10](10-status.md).
+in bento as a page kobo links to. Only its data is built (`ergon serve`, outside bento); the rest
+is not built yet; see [10](10-status.md).
 
 Separately, a **scratch bento** on our team server is used as the k3s target for `ergon render`'s Fates
 (container `bento-fates`). That is ergon's standalone shape borrowing bento's k3s, not bento's suite.
