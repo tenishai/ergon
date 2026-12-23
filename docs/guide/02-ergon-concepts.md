@@ -53,7 +53,7 @@ render yet: `[cabal] meter`, `[claude_code] config`, and wrights on Claude Code.
   engine) send it work. This is a long-lived team.
 - **`ergon run <set> --brief <file>`** starts the set, hands one agent a single root task, and
   stops the set when the job ends. It checks the result with a command you give it (the
-  *done-check*) and exits with a code that says how it went. See [06](06-ergon-run.md).
+  *done-check*) and exits with a code that says how it went. See [07](07-ergon-run.md).
 
 ## What's in the state directory
 

@@ -1,4 +1,4 @@
-# 07 ergon on Kubernetes
+# 08 ergon on Kubernetes
 
 `ergon render` turns a set file into Kubernetes manifests, and `ergon apply` puts them into a
 cluster. The target is **standalone ergon**: cabal and a pod per seat in a k3s cluster, with no
@@ -26,7 +26,7 @@ The set file needs a `[deploy]` table:
 | `wright_image` | | The `-dev` image (toolchains and pi), required when a wright seat renders |
 | `namespace` | the set name | Where it all goes; Prudence's runner pods go in `<namespace>-runners` |
 | `storage` | `5Gi` | The set's one volume |
-| `proxy_image`, `proxy_allow` | Smokescreen v1.0.1, the three GitHub hosts | The egress proxy; see [11 Egress](11-egress.md) |
+| `proxy_image`, `proxy_allow` | Smokescreen v1.0.1, the three GitHub hosts | The egress proxy; see [09 Egress](09-egress.md) |
 | `api_server` | read from the cluster | The API server as pods reach it, `<ip>:<port>`, for `[fates] runner = "pod"`. Left out, render and apply read it from the cluster's `kubernetes` EndpointSlice |
 
 Each seat runs on one of two model sources:
@@ -42,7 +42,7 @@ What render writes:
 | File | Objects | Purpose |
 |---|---|---|
 | `00-namespace.yaml` | Namespace, PersistentVolumeClaim | The set's state volume, laid out like `~/.ergon/<set>/` |
-| `05-egress.yaml` | NetworkPolicies, the Smokescreen proxy | Deny-all egress, then each role's paths ([11 Egress](11-egress.md)) |
+| `05-egress.yaml` | NetworkPolicies, the Smokescreen proxy | Deny-all egress, then each role's paths ([09 Egress](09-egress.md)) |
 | `10-cabal.yaml` | ConfigMap, Deployment, Service | The set's broker and review engine; the ConfigMap holds cabal's `identity.toml` and the set file the render Job reads |
 | `15-render-job.yaml` | Job | Runs `ergon fates --bind-all`, writing the Fates' bundles onto the volume |
 | `20-seat-<name>.yaml` | Deployment, Service, NetworkPolicy (and ConfigMap for a wright) | One pod per seat, reachable only from cabal |
@@ -122,7 +122,7 @@ on 2026-12-22.
 
 | Control | What it does |
 |---|---|
-| Deny-all egress | Each pod reaches only what its role needs; the internet only through Smokescreen, by hostname ([11 Egress](11-egress.md)) |
+| Deny-all egress | Each pod reaches only what its role needs; the internet only through Smokescreen, by hostname ([09 Egress](09-egress.md)) |
 | Seat isolation | A Fate seat mounts only its own parts of the volume (the rendered Fates and review workspaces read-only, and its home, which holds its Claude login on Claude Code), never cabal's home or another seat's; a wright only its home. No two seats share a writable mount |
 | Ingress | A seat accepts connections only from cabal |
 | Pod Security | The set's namespace, and the runners namespace when `[fates] runner = "pod"`, enforce the `restricted` Pod Security Standard: non-root, no privilege escalation, all capabilities dropped, a seccomp profile |

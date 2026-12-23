@@ -216,7 +216,7 @@ def next_steps(a: Answers, set_path: Path, brief_path: Path) -> str:
     return "\n".join(lines)
 
 
-# --- --bento: the three Fates in a bento's k3s (docs/guide/13-first-install.md) -------------
+# --- --bento: the three Fates in a bento's k3s (docs/guide/11-first-install.md) -------------
 
 BENTO_TOKEN_SECRET = "gh-token"
 _LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
@@ -243,7 +243,7 @@ def bento_set_file(b: BentoAnswers) -> str:
     cleanup = ["env", ws, f"{script}/fates-cleanup.sh", "{workspace}"]
     lines = [
         "# Written by `ergon init --bento`: the three Fates in your bento's k3s, on your own Claude",
-        "# login, reviewing your repos. Walkthrough: docs/guide/13-first-install.md.",
+        "# login, reviewing your repos. Walkthrough: docs/guide/11-first-install.md.",
         "#",
         "# Render and apply from the machine that runs bento:",
         '#   export ERGON_KUBECTL="docker exec -i bento kubectl"',
@@ -304,7 +304,7 @@ def bento_next_steps(b: BentoAnswers, set_path: Path) -> str:
     token = StateDir(b.name).secrets / BENTO_TOKEN_SECRET
     who = f"{b.reviewer}'s" if b.post else "a reviewer account's"
     return "\n".join([
-        f"ergon: wrote {set_path}", "", "Next (docs/guide/13-first-install.md has the detail):",
+        f"ergon: wrote {set_path}", "", "Next (docs/guide/11-first-install.md has the detail):",
         f"  1. Put {who} GitHub token in {token} (mode 600): pull requests and issues read/write,",
         "     contents read, on each watched repo.",
         '  2. export ERGON_KUBECTL="docker exec -i bento kubectl"',

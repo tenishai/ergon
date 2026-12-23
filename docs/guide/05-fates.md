@@ -16,7 +16,7 @@ that repo.
 
 The seats run one at a time, in the order `[cabal.review] seats_default` lists them (or a repo's
 own `seats`). cabal's default is Temperance, then Prudence. The example set file in
-[13 First install](13-first-install.md), `ergon init` and the Fates image put Constance first, so
+[11 First install](11-first-install.md), `ergon init` and the Fates image put Constance first, so
 Temperance is the last prepass seat and her report is the one Prudence gets. That is the order
 drawn here:
 
@@ -85,7 +85,7 @@ group = "fates"
 Then `ergon fates <set file>` (renders the three bundles from ergon's built-in Fates) and `ergon up`.
 ergon derives the matching `cleanup_command` from `prepare_command` so each review's checkout is
 removed when its step ends; it warns if it can't. `ergon render` doesn't derive one, so a rendered set
-gives `cleanup_command` itself, as the example in [13 First install](13-first-install.md) does.
+gives `cleanup_command` itself, as the example in [11 First install](11-first-install.md) does.
 
 The GitHub token belongs to the reviewer account, `prudence-tenishai`, with pull requests and
 issues read/write and contents read on the repos reviewed. Every runner
@@ -111,11 +111,11 @@ A PR under review is untrusted input, and all three Fates run commands on it. Un
 they all run as the operator's Unix user, so anything that user can read (the GitHub token, the
 Claude Code login) is in reach of a prompt injection in a diff. Give the token only the repos and
 permissions above, with an expiry. On Kubernetes, Prudence's runner pod has no network and no
-credentials, and each seat sees only its own part of the volume (see [07](07-ergon-on-kubernetes.md)).
+credentials, and each seat sees only its own part of the volume (see [08](08-ergon-on-kubernetes.md)).
 
 ## The Fates image
 
 `ghcr.io/tenishai/ergon:<version>` (formerly `ergon-fates`) carries cabal and the built-in Fates.
 It runs either as one container with the Fates as processes (`image/README.md`), or as the image
-the pods of a rendered set run ([07](07-ergon-on-kubernetes.md)). New deployments should use the
+the pods of a rendered set run ([08](08-ergon-on-kubernetes.md)). New deployments should use the
 rendered shape.

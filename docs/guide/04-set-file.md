@@ -153,7 +153,7 @@ Caps on what the set's agents use on a build host through `mash-run`: `runs` (2)
 
 How `ergon run` delivers the primus's questions to you: `ask_command`, `ask_fallback_command`
 (argv lists with `{run}`, `{set}`, `{id}`, `{question}`, `{for_whom}`, `{deadline}`),
-`ask_deadline_h` (24) and `ask_max_open` (5). See [06](06-ergon-run.md).
+`ask_deadline_h` (24) and `ask_max_open` (5). See [07](07-ergon-run.md).
 
 ### `[serve]`
 

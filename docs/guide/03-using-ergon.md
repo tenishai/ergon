@@ -1,7 +1,7 @@
 # 03 Using ergon
 
 This page runs a set under `ergon up`, the processes-on-one-machine shape. For Kubernetes, see
-[07](07-ergon-on-kubernetes.md).
+[08](08-ergon-on-kubernetes.md).
 
 ## Install
 
