@@ -498,8 +498,9 @@ class Render:
 
     def proxy_clients(self) -> list[str]:
         """The pods (by app label) that reach the internet, all through the proxy: cabal and
-        the render Job (GitHub), Prudence (GitHub, to post and read), every wright (GitHub,
-        to clone and push), and every Claude Code seat (CLAUDE_HOSTS)."""
+        the render Job (GitHub), `ergon serve` (GitHub, for PR state and heads), Prudence
+        (GitHub, to post and read), every wright (GitHub, to clone and push), and every Claude
+        Code seat (CLAUDE_HOSTS)."""
         return ["cabal", self.job, *([SERVE] if self.serve else []), *(a.name for a in self.chosen if a.fate == "prudence"),
                 *(a.name for a in self.chosen if not a.fate),
                 *(a.name for a in self.chosen if a.fate != "prudence" and a.engine == "claude-code")]
@@ -788,6 +789,13 @@ class Render:
             env.append(_secret_env("GH_TOKEN", self.github, "token"))
         env += self.proxy_env()
         labels = {"app": SERVE, SET_LABEL: s.name}
+        # It reads the volume, and writes only serve/, where request_review records the runs it
+        # started; the [serve] caps count from that record. kubelet would make a missing subPath
+        # directory as root, so the init step makes it first as the pod's own uid.
+        log_dir = self.state.root / "serve"
+        init = {"name": "dirs", "image": self.image, "securityContext": _container_security(),
+                "command": ["mkdir", "-p", str(log_dir)],
+                "volumeMounts": [{"name": "data", "mountPath": str(DATA)}]}
         return [
             {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": _meta(SERVE, self.ns)},
             {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role", "metadata": _meta(SERVE, self.ns),
@@ -804,8 +812,9 @@ class Render:
                 "env": env, "ports": [{"containerPort": SERVE_PORT}],
                 "readinessProbe": {"httpGet": {"path": "/healthz", "port": SERVE_PORT}, "periodSeconds": 10},
                 "volumeMounts": [{"name": "data", "mountPath": str(DATA), "readOnly": True},
+                                 {"name": "data", "mountPath": str(log_dir), "subPath": str(log_dir.relative_to(DATA))},
                                  {"name": "config", "mountPath": "/config", "readOnly": True}],
-            }, [{"name": "config", "configMap": {"name": self.config}}], service_account=SERVE,
+            }, [{"name": "config", "configMap": {"name": self.config}}], service_account=SERVE, init=[init],
                # It reads the set file once, at start: a changed one, or a new image, rolls it.
                annotations={CONFIG_HASH: config_hash({"set.toml": self.config_data()["set.toml"], "image": self.image})}),
         ]

@@ -1,9 +1,13 @@
 """`ergon render` with a [serve] table: `ergon serve` beside the set (the MCP design's step 4)."""
+from pathlib import Path
+
 import pytest
 
 from ergon import k8s_apply
 from ergon.config import ConfigError, load
+from ergon.state import StateDir
 from ergon.k8s import SERVE, SERVE_PORT, Render, secret_names
+from ergon.serve import Housed
 
 from test_fates import home, release  # noqa: F401  (fixtures)
 from test_k8s import IMAGE, by_kind, pod_specs, rendered, set_file
@@ -36,6 +40,12 @@ def test_serve_is_rendered_with_its_token_github_and_a_read_only_pod_role(tmp_pa
     assert env["HTTPS_PROXY"]["value"].startswith("http://egress-proxy.")
     mounts = {m["mountPath"]: m for m in c["volumeMounts"]}
     assert mounts["/data"]["readOnly"] is True
+    # ... but serve/ is writable: request_review records its runs there, and the caps count them.
+    log = Housed(load(set_file(tmp_path, release, extra=SERVE_TABLE)), StateDir("fates", Path("/data"))).review_log
+    w = mounts[str(log.parent)]
+    assert w["subPath"] == "fates/serve" and not w.get("readOnly")
+    (init,) = spec["initContainers"]
+    assert init["command"] == ["mkdir", "-p", str(log.parent)]
     assert "fates-serve" in secret_names(load(set_file(tmp_path, release, extra=SERVE_TABLE)), [])
     # The set file serve reads keeps the [serve] table.
     (cm,) = [d for d in by_kind(files, "ConfigMap") if d["metadata"]["name"] == "fates-config"]
