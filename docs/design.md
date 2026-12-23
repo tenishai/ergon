@@ -85,8 +85,8 @@ The reasons, from the 2026-10-24 discussion:
 
 | Tier | How it runs | Built from |
 |---|---|---|
-| Laptop (macOS, Linux, WSL) | `uv tool install tenish-ergon` (during the limited release, with `--index` pointing at pypi.tenish.ai and a tester login), then `ergon up` starts cabal, liminal and the agents as child processes | the `tenish-*` wheels in the version set `tenish-ergon` pins |
-| Laptop (Windows native), or reviewing untrusted PRs anywhere | one thin container image: a Linux base, uv, `uv tool install tenish-ergon`, entrypoint `ergon up`, run with `wslc`, Apple `container`, Docker or Podman  (the Fates image builds ergon from the checkout, because `tenish-ergon` is only on pypi.tenish.ai, behind a tester login; §3b) | the same wheels |
+| Laptop (macOS, Linux, WSL) | `uv tool install tenish-ergon` (from PyPI from v0.2.0 on; earlier versions are only on pypi.tenish.ai, behind a tester login), then `ergon up` starts cabal, liminal and the agents as child processes | the `tenish-*` wheels in the version set `tenish-ergon` pins |
+| Laptop (Windows native), or reviewing untrusted PRs anywhere | one thin container image: a Linux base, uv, `uv tool install tenish-ergon`, entrypoint `ergon up`, run with `wslc`, Apple `container`, Docker or Podman  (the Fates image builds ergon from the checkout it is built from; §3b) | the same wheels |
 | Shared host | one image per component under Compose | each component's release image, copied by digest (§3b) |
 | Deployed (Kubernetes) | the same per-component images as pods | the same release images |
 
@@ -141,7 +141,7 @@ tier.
    clean shutdown), since a laptop has no systemd or launchd unit for them. v1 doesn't
    restart a child that exits: the set stops and names it, because in a lab a quiet restart
    hides the failure (issue 11).
-2. The thin image, built and published with each `tenish-ergon` release. (The first one, the Fates image in `image/`, builds ergon from this checkout, because `tenish-ergon` is only on pypi.tenish.ai, behind a tester login; §3b.)
+2. The thin image, built and published with each `tenish-ergon` release. (The first one, the Fates image in `image/`, builds ergon from this checkout; §3b.)
 3. A wheel audit: which dependencies (techne's `vectors` extra first) lack wheels for
    macOS on both architectures and for Windows.
 4. Publish releases to the public index. **Built 2026-10-24: `https://pypi.tenish.ai/simple`**,
@@ -152,7 +152,7 @@ tier.
    tenishai/tenish-pypi; the release flow that uses them is §3b. Still to do: moving image
    builds from the private Artifact Registry index to this one, keeping the sha256 pins
    (waits on a second gojira build secret, §3b);
-   registering the `tenish-*` names on PyPI so a squatter can't shadow them for pip users. Install docs use uv (`--index`),
+   registering the remaining `tenish-*` names on PyPI so a squatter can't shadow them for pip users (`tenish-ergon` was registered 2026-12-23). Install docs use uv (`--index`),
    whose first-index default keeps PyPI from overriding our packages; pip with
    `--extra-index-url` merges indexes and must not be documented.
 
@@ -231,7 +231,7 @@ commands and paths.)
 
 | Tier | Example | What runs where | Who drives the work |
 |---|---|---|---|
-| **Laptop** | a developer's machine | `uv tool install tenish-ergon` (during the limited release, from pypi.tenish.ai with a tester login): agents as processes, one techne store per agent; or the thin image | the human, or their coding agent |
+| **Laptop** | a developer's machine | `uv tool install tenish-ergon` (from PyPI from v0.2.0 on): agents as processes, one techne store per agent; or the thin image | the human, or their coding agent |
 | **Shared host** | one team server today | long-running services in compose stacks; agents as on-demand containers | a timer, a queue, or a session on another machine |
 | **Deployed** | a full tenish environment | every component a Kubernetes workload, deployed by gojira | controllers |
 
