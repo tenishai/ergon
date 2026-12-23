@@ -1,0 +1,119 @@
+# 03 Using ergon
+
+This page runs a set under `ergon up`, the processes-on-one-machine shape. For Kubernetes, see
+[07](07-ergon-on-kubernetes.md).
+
+## Install
+
+ergon (the distribution is `tenish-ergon`) pins the whole suite (cabal 0.7.1, liminal 0.12.0,
+techne 0.20.0, daedalus 0.18.0, kobo 0.3.86), and the suite comes from PyPI:
+
+```sh
+uv tool install git+https://github.com/tenishai/ergon
+```
+
+From a clone, `uv tool install ./ergon` does the same. To install a specific commit into an existing venv, the distribution name matters:
+
+```sh
+<venv>/bin/python -m pip install --no-deps --force-reinstall \
+  "tenish-ergon @ git+https://github.com/tenishai/ergon@<sha>"
+```
+
+(`ergon @ git+...` fails: the package is `tenish-ergon`, the import and command are `ergon`.)
+
+## First run: the packaged lab set
+
+```sh
+ergon check lab-6b              # validate the set file, check its ports are free
+ergon up                        # start the packaged lab-6b set; Ctrl-C or `ergon down` stops it
+ergon status                    # each child, its pid, whether its port answers, busy or idle
+ergon cbl dispatch agent-a hi   # cabal's own CLI, pointed at this set
+ergon down
+```
+
+The lab set has no model, so its agents start and serve but every task fails at the model. That
+is deliberate: it tests the wiring with no key.
+
+## Your own set
+
+1. Make a directory with an `ergon.toml` and one bundle directory per agent (see
+   [04](04-set-file.md) for the keys, and `src/ergon/sets/lab-6b/` for bundles).
+2. `ergon check path/to/ergon.toml`.
+3. If any agent uses `engine = "claude-code"`: `ergon login path/to/ergon.toml` once. It opens
+   `claude auth login` in the set's own config dir, `~/.ergon/<set>/claude`.
+4. If any seat is a Fate: `ergon fates path/to/ergon.toml` to render the bundles from ergon's
+   built-in Fates (or fetch the agents release `[fates] agents` names).
+5. `ergon up path/to/ergon.toml`. It stays in the foreground and supervises. To run it in the
+   background, detach it fully:
+
+   ```sh
+   nohup ergon up path/to/ergon.toml >> ~/.ergon/<set>/logs/ergon-up.log 2>&1 < /dev/null & disown
+   ```
+
+## Day to day
+
+| To | Run |
+|---|---|
+| See what's running and who's busy | `ergon status --set <set>` |
+| Follow a child's log | `ergon logs --set <set> -f <child>` (child is `cabal`, `liminal` or an agent name) |
+| Send an agent a task and wait | `ergon cbl --set <set> dispatch <agent> "brief"` |
+| Send without waiting | `ergon cbl --set <set> dispatch --detach <agent> "brief"` |
+| Send to the first idle agent of a group | `ergon cbl --set <set> dispatch --detach group:<name> "brief"` |
+| Be told when it ends | add `--notify <agent>` (needs `--detach`) |
+| Hold it until later | add `--not-before <ISO time or HH:MM>` (needs `--detach`) |
+| Chat | `ergon cbl --set <set> chat --no-stream <agent>` |
+| List tasks | `ergon cbl --set <set> tasks` (`--scheduled`, `--tree <root>`) |
+| Read one task | `ergon cbl --set <set> task <id>` |
+| Answer a question an agent asked | `ergon cbl --set <set> task <id> --answer "text"` |
+| Cancel | `ergon cbl --set <set> task <id> --cancel` |
+| Stop | `ergon down --set <set>` (refuses while tasks run) |
+| Stop once the running tasks finish | `ergon down --set <set> --drain [--timeout S]` |
+| Stop now; running tasks fail | `ergon down --set <set> --force` |
+| Restart, e.g. after an upgrade | `ergon restart --drain <set file>` |
+
+`ergon cbl` is cabal's own `cbl` with the set's address and operator login filled in, so anything
+`cbl --help` lists works through it.
+
+## Scheduled work
+
+A `[[schedule]]` entry in the set file books a recurring task while the set is up:
+
+```toml
+[[schedule]]
+name = "nightly-sweep"
+at = "02:30"
+days = ["mon", "tue", "wed", "thu", "fri"]
+tz = "America/New_York"
+agents = ["wright-secundus"]
+message_file = "briefs/nightly.md"
+notify = "primus"            # optional: tell this agent how each one ended
+```
+
+ergon books each next start in cabal as a scheduled task (it shows in `tasks --scheduled`); cabal
+fires it. Nothing is booked while the set is down. Bookings are signed with the operator login, so
+a set with schedules needs `[cabal] operator_token_ttl_s` of at least 8 days (the default is 30),
+and the set needs a restart within about three weeks to keep booking.
+
+## Worktrees
+
+Coding agents work in git worktrees. ergon keeps a receipt for each one it makes, so it only ever
+touches its own:
+
+```sh
+ergon worktree new --set S --repo ~/src/proj --branch feat/x --key x   # makes ~/src/proj-wt-x
+ergon worktree bind --set S x TASK_ID      # which task it's for
+ergon carry --set S --all                  # is each worktree's work pushed or in a PR? exit 0/1/3
+ergon reap --set S                         # what would be removed; --apply removes merged ones
+```
+
+`reap` removes a worktree only when its PR is merged, it is clean, and no running task holds it.
+If its tip isn't the merged head, it pushes the tip to `wright/rescue/<key>` first,
+or, if that push fails, saves a git bundle in `<state>/rescue`.
+
+## Spend: the meter
+
+`[cabal] meter = true` routes each agent's model calls through cabal, which counts input and output
+tokens per task and per task tree. Add `meter_task_budget` or `meter_root_budget` (tokens) to cap
+them; without a budget it only measures. A call refused for budget ends its task `failed` with
+reason code 702. The meter forwards each call unchanged with the agent's own key or login and
+stores no credential.

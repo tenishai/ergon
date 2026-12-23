@@ -1,0 +1,44 @@
+# The wright: a coding agent that takes one task, changes code in a git checkout, runs the
+# tests for what it touched and pushes a branch (ergon issue 178, step 4). Built from the pi
+# wright `ergon render` runs in a pod (ergon PR 171), with a claude-code block beside it, so
+# one bundle serves both engines: ergon tells daedalus which with DAEDALUS_ENGINE, from the
+# set file's `engine =`. `ergon render` rewrites engine.pi's dirs and provider for the pod.
+#
+# Every default can be overridden from the environment: WRIGHT_MODEL and
+# WRIGHT_CLAUDE_MODEL (the model), WRIGHT_MAX_STEPS and WRIGHT_TASK_TIMEOUT (seconds).
+name: wright
+card: agent-card.json
+persona: persona.md
+task_timeout: "${WRIGHT_TASK_TIMEOUT:-3600}"
+model:
+  id: "${WRIGHT_MODEL:-claude-sonnet-5-5}"
+# ergon waits for the agent card on ERGON_A2A_PORT and cabal dispatches over A2A.
+transports:
+  - kind: a2a
+    host: 127.0.0.1
+    port: ${ERGON_A2A_PORT}
+    auth:
+      jwks_url: ${ERGON_JWKS_URL}
+      issuer: ${ERGON_ISSUER}
+      audience: ${ERGON_AUDIENCE}
+# The engine's own tools do the work (read, edit, run); daedalus adds none.
+tools:
+  provider: none
+  allow: []
+  max_steps: "${WRIGHT_MAX_STEPS:-300}"
+memory:
+  personal: none
+  team: none
+# No `cwd`: daedalus resolves it against the process's directory and refuses one that doesn't
+# exist, so both engines work in the agent's home, where ergon starts it. `ergon render`
+# sets an absolute pi cwd (and creates it) for a pod. agent_dir is relative to that same
+# home: pi keeps its state there, not in the operator's own pi directory.
+engine:
+  pi:
+    builtin_tools: [read, bash, edit, write]
+    agent_dir: ./pi-agent
+  claude_code:
+    model: "${WRIGHT_CLAUDE_MODEL:-claude-sonnet-5-5}"
+    builtin_tools: [Read, Grep, Glob, Edit, Write, Bash]
+    permission_mode: acceptEdits
+    on_denied: continue

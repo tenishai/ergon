@@ -1,0 +1,896 @@
+"""`ergon render`: a set as Kubernetes manifests, for standalone ergon (its own k3s on bento's
+recipe), Fate seats and wright seats.
+
+The output names the Secrets it needs but never holds a secret value, so it's safe to print,
+commit, or drop into k3s's auto-apply manifests folder. In bento, kobo supplies the seats, so
+bento doesn't use this.
+
+Layout, in the set's namespace (Pod Security Standard `restricted`), every pod but the proxy
+running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
+- one PVC, `<set>-data`, holding the set's state dir as `ergon up` lays it out. cabal and the two
+  Jobs mount all of it at /data (ERGON_HOME); a Fate seat mounts only subPaths: `<set>/fates`
+  read-only, its own home, and `<set>/workspaces` read-only (ergon issue 153); a wright seat's
+  container mounts only its own home (each seat's init step mounts the volume to make the home);
+- a ConfigMap with cabal's identity.toml and the set file without the wrights' [[agent]] tables
+  or any [[schedule]] (the render Job loads it; a wright's bundle and a schedule's message file
+  are host paths, and a schedule may name a wright);
+- per wright seat, a ConfigMap with its bundle as the pod runs it (Render.wright_bundle), which
+  the seat copies into its home on each start, and its push key's Secret when it has one;
+- a render Job that runs `ergon fates --bind-all` onto the PVC;
+- a register Job that registers each seat in cabal, skipping one already active at its address
+  (k8s_register.py), with egress to cabal alone;
+- cabal, and one Deployment and Service per seat in the profile. A seat's pod mounts only its
+  own Secrets and accepts connections only from cabal (an ingress NetworkPolicy);
+- egress (05-egress.yaml): denied for every pod but DNS, then opened per role. Seats reach cabal
+  and their model gateway; Prudence also the proxy and the API server; a wright also the proxy;
+  cabal the seats and the proxy; the render Job the proxy. The proxy (Smokescreen) is the only
+  way to the internet and allows only [deploy] proxy_allow, plus ssh.github.com when a wright
+  has a push key. The proxy and each wright carry a hash of their ConfigMap, so a change rolls
+  them (Smokescreen reads its ACL only at start). DNS to kube-dns stays open to every pod, and kube-dns
+  forwards upstream, so a pod can still leak data in DNS queries;
+- with `[fates] runner = "pod"`: Prudence's ServiceAccount, the `<namespace>-runners` namespace
+  (deny-all networking), RBAC that lets her create pods there but get, delete and exec only
+  `runner-prudence` (RBAC can't limit create by name), an admission policy holding every pod
+  there to pod.json's name, image, single container (no init or ephemeral containers) and
+  security settings (uid and gid, no token, not privileged and no privilege escalation, seccomp,
+  AppArmor, capabilities, read-only root, emptyDir only, no env, no host namespaces or ports,
+  its deadline and limits as ceilings), and the client (k8s_runner.py). `admission_rules` is the
+  full list; the command, labels and scheduling fields aren't held.
+"""
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import json
+import logging
+import posixpath
+import re
+import socket
+import tomllib
+from urllib.parse import urlsplit
+from pathlib import Path
+
+from .config import BIND_ALL, DEFAULT_DISPATCH_TIMEOUT_S, Agent, ConfigError, Set, bundle_spec
+from .fates import DEFAULT_MODELS, RUNNER_POD_CLIENT, SEATS, bundle_dir
+from .state import StateDir
+from .suite import ISSUER, _toml_value, agent_audience, identity_toml, toml_key, toml_tables
+
+log = logging.getLogger(__name__)
+
+PROFILES = ("fates", "wrights", "all")
+_SECRET_PART = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
+DATA = Path("/data")
+UID = 10001
+RUNNER_UID = 10002  # the image's runner user
+RUNNER_POD = "runner-prudence"
+# The cluster's gVisor RuntimeClass (bento has it from tenishai/bento PR 29); k8s_runner.py checks the pod got it.
+RUNNER_RUNTIME_CLASS = "gvisor"
+RUNNER_DIR = posixpath.dirname(RUNNER_POD_CLIENT)
+RUNNER_EXEC = "/opt/ergon-fates/runner-exec"
+SET_LABEL = "ergon.tenishai/set"
+SEAT_LABEL = "ergon.tenishai/seat"
+HEADER = "# Rendered by `ergon render` from {path} (profile {profile}). Don't edit; render again.\n"
+#: The model key reaches a seat both ways: ERGON_MODEL_KEY for set-file bundles, and
+#: OPENAI_API_KEY for the Fates' bundles, whose litellm routes read OpenAI's variables, and
+#: for a pi wright, whose rendered models.json names it (Render.wright_bundle).
+MODEL_KEY_VARS = ("ERGON_MODEL_KEY", "OPENAI_API_KEY")
+PROXY = "egress-proxy"
+PROXY_PORT = 4750
+PROXY_UID = 65532  # the Smokescreen image's nonroot user
+PSA = {"pod-security.kubernetes.io/enforce": "restricted"}
+# Where the proxy may never connect, on top of Smokescreen's own refusal of private
+# addresses: the LAN, the cluster, link-local and loopback.
+NOT_INTERNET = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
+                "169.254.0.0/16", "127.0.0.0/8")
+
+
+def seats(s: Set, profile: str) -> list[Agent]:
+    """The agents a profile runs: a Fate is an agent with `fate =` (or `archetype =` naming a
+    Fate), every other agent a wright."""
+    if profile not in PROFILES:
+        raise ConfigError(f"profile must be one of {', '.join(PROFILES)}, got {profile!r}")
+    return [a for a in s.agents if profile == "all" or (profile == "fates") == bool(a.fate)]
+
+
+def secret_names(s: Set, chosen: list[Agent]) -> dict[str, str]:
+    """Secret name -> what it holds, for the seats rendered. `ergon apply` creates them."""
+    out = {f"{s.name}-cabal": "master-key: cabal's Fernet master key"}
+    if s.github_token_secret or (s.fates and s.fates.post):
+        out[f"{s.name}-github"] = "token: the GitHub token (cabal's review watch, Prudence's posts, the render Job's clone)"
+    for a in chosen:
+        src = s.models.get(a.model_source or "")
+        if src and src.key_file:
+            out[f"{s.name}-model-{src.name}"] = f"key: [models.{src.name}]'s key"
+        if a.ssh_key and not a.fate:
+            out[ssh_secret(s, a)] = f"key: {a.name}'s git push key (secrets/{a.ssh_key})"
+    return out
+
+
+def ssh_secret(s: Set, a: Agent) -> str:
+    return f"{s.name}-ssh-{a.name}"
+
+
+def _check(s: Set, chosen: list[Agent]) -> None:
+    if s.deploy is None:
+        raise ConfigError(f"{s.path}: `ergon render` needs a [deploy] table (at least image = \"...\")")
+    if not chosen:
+        raise ConfigError(f"{s.path}: the profile picks no agents")
+    if s.meter:
+        raise ConfigError("[cabal] meter: `ergon render` doesn't render the token meter yet")
+    if s.fates is None or not s.fate_seats():
+        # The render Job runs `ergon fates`, which refuses a set with no Fate, so a wrights-only
+        # set would apply a Job that always fails.
+        raise ConfigError(f"{s.path}: `ergon render` needs a [fates] table and at least one agent with "
+                          "`fate =`; it doesn't render a set of wrights alone yet")
+    for a in chosen:
+        if a.engine == "claude-code" and not a.fate:
+            raise ConfigError(f"[[agent]] {a.name}: a rendered wright runs on engine = \"pi\"; only a "
+                              "Fate seat can run on claude-code")
+        if a.engine == "claude-code" and s.claude_config:
+            raise ConfigError("[claude_code] config: `ergon render` doesn't carry the set's Claude Code "
+                              "config files yet")
+        if a.tiers:
+            raise ConfigError(f"[[agent]] {a.name}: tiers files are host paths; `ergon render` doesn't carry them")
+        if not a.fate:
+            if a.engine != "pi":
+                raise ConfigError(f"[[agent]] {a.name}: a rendered wright seat runs on engine = \"pi\"")
+            if not s.deploy.wright_image:
+                raise ConfigError(f"[[agent]] {a.name}: a wright seat needs [deploy] wright_image (the -dev "
+                                  "image, with pi and the toolchains)")
+            wright_files(a)  # refuses a bundle that can't travel in a ConfigMap
+        if a.engine == "claude-code":
+            if "/" in s.fates.model(a.fate):
+                # A gateway route (openai/claude-...) reaches Claude Code as-is and fails every task.
+                raise ConfigError(f"[fates] models: {a.fate} runs on claude-code, so its model is a Claude "
+                                  f"Code model id (such as {DEFAULT_MODELS[a.fate]}), not "
+                                  f"\"{s.fates.model(a.fate)}\"")
+            continue  # the set's Claude login, not a gateway (Render.seat)
+        src = s.models.get(a.model_source or "")
+        if src is None:
+            raise ConfigError(f"[[agent]] {a.name}: a rendered seat needs model = \"<source>/<id>\" naming a "
+                              "[models.<source>] with api_base and key_file (the gateway and its key)")
+        if not src.api_base or not src.key_file:
+            raise ConfigError(f"[models.{src.name}]: a rendered seat needs api_base (the gateway's URL) and "
+                              "key_file (its key, which `ergon apply` puts in a Secret)")
+        if not _SECRET_PART.match(src.name):
+            raise ConfigError(f"[models.{src.name}]: a rendered set's model source names must be lowercase "
+                              "letters, digits and '-' (they name a Secret)")
+    if s.schedules:
+        log.warning("[[schedule]]: `ergon render` doesn't book schedules; book them with `ergon cbl`")
+
+
+#: A ConfigMap holds at most 1 MiB; leave room for its keys and metadata.
+BUNDLE_MAX_BYTES = 900 * 1024
+#: Where a wright's bundle is mounted, read-only, before the seat copies it into its home.
+BUNDLE_MOUNT = "/bundle"
+#: git over SSH reaches GitHub on port 443 at this host, through the proxy (HTTP CONNECT).
+GITHUB_SSH_HOST = "ssh.github.com"
+#: What a Claude Code seat signed in with a Claude subscription reaches: the API, and the host
+#: that exchanges and refreshes its OAuth token (code.claude.com/docs/en/network-config, read
+#: 2026-12-22). The sign-in pages (claude.ai, claude.com) open in the operator's browser, not
+#: the pod.
+CLAUDE_HOSTS = ("api.anthropic.com", "platform.claude.com")
+#: Turns off Claude Code's non-essential traffic: auto-update, error reports and release-note
+#: fetches. It doesn't stop every telemetry call: Claude Code still tries a Datadog host, which
+#: the proxy denies, so a seat is allowed only CLAUDE_HOSTS.
+CLAUDE_QUIET = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
+
+
+def claude_dir(state: StateDir, seat: str) -> Path:
+    """A rendered Claude Code seat's own config dir: in its home, never shared (ergon issue 179)."""
+    return state.home(seat) / "claude"
+#: GitHub's SSH host keys, from `gh api meta` (.ssh_keys) on 2026-12-22, pinned so a wright
+#: never trusts a key on first use. A rotation makes pushes fail with a host key mismatch.
+GITHUB_HOST_KEYS = (
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl",
+    "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=",
+    "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=",
+)
+
+
+def wright_files(a: Agent) -> dict[str, str]:
+    """A wright's bundle as ConfigMap data: every file in its directory, flat, as text.
+
+    A Fate's bundle comes from the pinned agents release and the render Job; a wright's lives
+    on the host that renders, so it travels in the render. The seat copies it into its home
+    and rewrites what only the pod knows (see Render.wright_bundle)."""
+    where = f"[[agent]] {a.name}: bundle {a.bundle}"
+    if not (a.bundle / "agent.yaml").is_file():
+        raise ConfigError(f"{where} has no agent.yaml")
+    out, size = {}, 0
+    for f in sorted(a.bundle.iterdir()):
+        if f.name.startswith("."):
+            continue
+        if not f.is_file():
+            raise ConfigError(f"{where}: {f.name} is a directory; a rendered wright's bundle is flat files")
+        if not re.fullmatch(r"[-._a-zA-Z0-9]+", f.name) or f.name in ("models.json", "ssh_config", "known_hosts", "gitconfig"):
+            raise ConfigError(f"{where}: {f.name}: a rendered wright's file names are letters, digits, '-', "
+                              "'_' and '.', and models.json, ssh_config, known_hosts and gitconfig are the render's own")
+        try:
+            out[f.name] = f.read_text()
+        except UnicodeDecodeError:
+            raise ConfigError(f"{where}: {f.name} isn't text; a rendered wright's bundle is text files") from None
+        size += len(out[f.name].encode())
+    if size > BUNDLE_MAX_BYTES:
+        raise ConfigError(f"{where} is {size} bytes; a ConfigMap carries at most {BUNDLE_MAX_BYTES}")
+    if a.engine == "pi" and not isinstance((bundle_spec(a.bundle, where).get("engine") or {}).get("pi"), dict):
+        raise ConfigError(f"{where}: engine = \"pi\" needs an engine.pi table in agent.yaml")
+    return out
+
+
+#: A pod template annotation holding a hash of the ConfigMap the pod reads at start, so a
+#: changed ConfigMap rolls the pod (a running Smokescreen never rereads its ACL).
+CONFIG_HASH = "ergon.tenishai/config-hash"
+
+
+def config_hash(data: dict[str, str]) -> str:
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def fates_only(text: str) -> str:
+    """The set file as the render Job reads it: without the wrights' [[agent]] tables and
+    without [[schedule]] tables.
+
+    The Job runs `ergon fates`, which loads the whole set, and a wright's bundle is a path on
+    the host that renders, not in the pod. A schedule may name a wright (and its message_file
+    is a host path too), and `ergon render` books no schedules. The file is parsed and written
+    out again, so every way TOML allows of writing a table is handled the same; the copy
+    keeps every value and drops the comments and layout."""
+    raw = tomllib.loads(text)
+    raw.pop("schedule", None)
+    if "agent" in raw:
+        raw["agent"] = [a for a in raw["agent"] if "fate" in a or a.get("archetype") in SEATS]
+    where = "the render Job's set file"
+    out = "".join(f"{toml_key(k)} = {_toml_value(v, where)}\n" for k, v in raw.items()
+                  if not isinstance(v, dict) and k != "agent")
+    for k, v in raw.items():
+        if isinstance(v, dict):
+            out += toml_tables(toml_key(k), v, where)
+    for a in raw.get("agent", []):
+        out += "\n[[agent]]\n" + "".join(f"{toml_key(k)} = {_toml_value(v, where)}\n"
+                                          for k, v in a.items() if not isinstance(v, dict))
+        for k, v in a.items():
+            if isinstance(v, dict):
+                out += toml_tables(f"agent.{toml_key(k)}", v, where)
+    return out
+
+
+def _meta(name: str, ns: str | None = None, **labels: str) -> dict:
+    meta: dict = {"name": name}
+    if ns:
+        meta["namespace"] = ns
+    if labels:
+        meta["labels"] = dict(labels)
+    return meta
+
+
+def _secret_env(var: str, secret: str, key: str) -> dict:
+    return {"name": var, "valueFrom": {"secretKeyRef": {"name": secret, "key": key}}}
+
+
+def _pod_security() -> dict:
+    return {"runAsUser": UID, "runAsGroup": UID, "fsGroup": UID, "runAsNonRoot": True,
+            "seccompProfile": {"type": "RuntimeDefault"}}
+
+
+def _container_security() -> dict:
+    return {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}
+
+
+class Render:
+    def __init__(self, s: Set, profile: str):
+        self.s, self.profile = s, profile
+        self.chosen = seats(s, profile)
+        _check(s, self.chosen)
+        assert s.deploy is not None  # _check refused a set without one
+        self.deploy = s.deploy
+        self.ns = s.deploy.namespace
+        self.image = s.deploy.image
+        self.state = StateDir(s.name, DATA)
+        self.pvc = f"{s.name}-data"
+        self.config = f"{s.name}-config"
+        self.cabal_url = f"http://cabal.{self.ns}.svc.cluster.local:{s.cabal_port}"
+        self.runner_pod = bool(s.fates and s.fates.runner_pod and any(a.fate == "prudence" for a in self.chosen))
+        self.github = f"{s.name}-github" if s.github_token_secret or (s.fates and s.fates.post) else None
+        self.job = f"{s.name}-render"
+        self.register = f"{s.name}-register"
+        self.proxy_url = f"http://{PROXY}.{self.ns}.svc.cluster.local:{PROXY_PORT}"
+        self.gateways = self._gateways()
+        if self.runner_pod and not self.deploy.api_server:
+            raise ConfigError('[fates] runner = "pod" needs [deploy] api_server ("<ip>:<port>", the API '
+                              "server as pods reach it), or Prudence can't make her runner pods under "
+                              "deny-by-default egress; `ergon render` and `ergon apply` read it from the "
+                              "cluster when it's unset, and `kubectl get endpointslices -l "
+                              "kubernetes.io/service-name=kubernetes` shows it")
+
+    # --- the files ---------------------------------------------------------------------
+    def files(self) -> dict[str, list[dict]]:
+        out = {"00-namespace.yaml": self.namespace(), "05-egress.yaml": self.egress(),
+               "10-cabal.yaml": self.cabal(),
+               "15-render-job.yaml": [self.render_job()]}
+        for a in self.chosen:
+            out[f"20-seat-{a.name}.yaml"] = self.seat(a) if a.fate else self.wright_seat(a)
+        out["25-register-job.yaml"] = [self.register_job()]
+        if self.runner_pod:
+            out["30-runner.yaml"] = self.runner()
+        return out
+
+    def namespace(self) -> list[dict]:
+        return [
+            {"apiVersion": "v1", "kind": "Namespace", "metadata": _meta(self.ns, **{SET_LABEL: self.s.name}, **PSA)},
+            {"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": _meta(self.pvc, self.ns),
+             "spec": {"accessModes": ["ReadWriteOnce"], "storageClassName": "local-path",
+                      "resources": {"requests": {"storage": self.deploy.storage}}}},
+        ]
+
+    def identity(self) -> str:
+        review = self.s.cabal_review
+        if review and review.get("prepare_command") and "cleanup_command" not in review:
+            log.warning("[cabal.review] has prepare_command but no cleanup_command; in a rendered set "
+                        "ergon can't derive one, so cabal keeps every review's workspace")
+        groups: dict[str, list[str]] = {}
+        for a in self.chosen:
+            if a.group:
+                groups.setdefault(a.group, []).append(a.name)
+        return identity_toml(self.s, BIND_ALL, f"# Rendered by `ergon render` for set {self.s.name}.\n",
+                             dict(review) if review is not None else None, groups)
+
+    def cabal(self) -> list[dict]:
+        s, home = self.s, str(self.state.cabal_home)
+        env = [{"name": "CABAL_HOME", "value": home},
+               {"name": "CABAL_BOOTSTRAP_CODE", "value": "file"},
+               {"name": "CABAL_DISPATCH_TIMEOUT_S", "value": f"{s.dispatch_timeout_s or DEFAULT_DISPATCH_TIMEOUT_S:g}"},
+               _secret_env("CABAL_MASTER_KEY", f"{s.name}-cabal", "master-key")]
+        if s.github_token_secret and self.github:
+            var = (s.cabal_review or {}).get("github_token_env", "CABAL_GITHUB_TOKEN")
+            env.append(_secret_env(var, self.github, "token"))
+        env += self.proxy_env()
+        cmd = (f"mkdir -p {home} && cp /config/identity.toml {home}/identity.toml && rm -f {home}/bootstrap_code "
+               f"&& exec cbl daemon up --host {BIND_ALL} --port {s.cabal_port} --config {home}/identity.toml")
+        labels = {"app": "cabal", SET_LABEL: s.name}
+        return [
+            {"apiVersion": "v1", "kind": "ConfigMap", "metadata": _meta(self.config, self.ns),
+             "data": self.config_data()},
+            {"apiVersion": "v1", "kind": "Service", "metadata": _meta("cabal", self.ns),
+             "spec": {"selector": {"app": "cabal"}, "ports": [{"name": "http", "port": s.cabal_port}]}},
+            self.deployment("cabal", labels, {
+                "name": "cabal", "image": self.image, "command": ["/bin/sh", "-c", cmd], "env": env,
+                "ports": [{"containerPort": s.cabal_port}],
+                "readinessProbe": {"httpGet": {"path": "/healthz", "port": s.cabal_port}, "periodSeconds": 5},
+                "volumeMounts": [{"name": "data", "mountPath": str(DATA)},
+                                 {"name": "config", "mountPath": "/config", "readOnly": True}],
+            }, [{"name": "config", "configMap": {"name": self.config}}],
+               # cabal copies identity.toml at start, so a changed one must roll it (ergon issue 177).
+               # Only that file: set.toml is the render Job's, and a restart ends any drain.
+               annotations={CONFIG_HASH: config_hash({"identity.toml": self.identity()})}),
+        ]
+
+    def config_data(self) -> dict[str, str]:
+        """The set's ConfigMap: cabal's identity.toml, and the set file the render Job reads."""
+        return {"identity.toml": self.identity(), "set.toml": fates_only(self.s.path.read_text())}
+
+    def fates_hash(self) -> str:
+        """What the render Job's output for the Fate seats depends on: the set file it reads and
+        the image whose `ergon fates` (and built-in Fates) it runs. A Fate seat reads that output
+        only at start, so a change must roll it (ergon issue 177)."""
+        return config_hash({"set.toml": self.config_data()["set.toml"], "image": self.image})
+
+    def render_job(self) -> dict:
+        env = [{"name": "ERGON_HOME", "value": str(DATA)}, *self.proxy_env()]
+        if self.github:
+            # The agents repo is private: git asks gh for credentials, gh reads GH_TOKEN.
+            env += [_secret_env("GH_TOKEN", self.github, "token"),
+                    {"name": "GIT_CONFIG_COUNT", "value": "1"},
+                    {"name": "GIT_CONFIG_KEY_0", "value": "credential.https://github.com.helper"},
+                    {"name": "GIT_CONFIG_VALUE_0", "value": "!gh auth git-credential"}]
+        cmd = (f"mkdir -p {self.state.root / 'workspaces'} && "
+               "exec ergon fates /config/set.toml --bind-all")
+        return {
+            "apiVersion": "batch/v1", "kind": "Job", "metadata": _meta(self.job, self.ns),
+            "spec": {"backoffLimit": 0, "template": {"metadata": {"labels": {"app": self.job, SET_LABEL: self.s.name}},
+                                                      "spec": {
+                "restartPolicy": "Never", "automountServiceAccountToken": False,
+                "securityContext": _pod_security(),
+                "containers": [{"name": "render", "image": self.image, "command": ["/bin/sh", "-ec", cmd],
+                                "env": env, "securityContext": _container_security(),
+                                "volumeMounts": [{"name": "data", "mountPath": str(DATA)},
+                                                 {"name": "config", "mountPath": "/config", "readOnly": True}]}],
+                "volumes": [{"name": "data", "persistentVolumeClaim": {"claimName": self.pvc}},
+                            {"name": "config", "configMap": {"name": self.config}}],
+            }}},
+        }
+
+    def register_job(self) -> dict:
+        """Registers each seat in cabal (`cbl persona graduate`), skipping one already active
+        at its endpoint (k8s_register.py). It mounts the whole volume for cabal's home, where
+        the operator login lives, and reaches only cabal."""
+        seats = [{"name": a.name, "endpoint": f"http://{a.name}.{self.ns}.svc.cluster.local:{a.port}",
+                  "audience": agent_audience(self.s.name, a.name)} for a in self.chosen]
+        env = [{"name": "CABAL_HOME", "value": str(self.state.cabal_home)},
+               {"name": "CABAL_URL", "value": self.cabal_url}]
+        return {
+            "apiVersion": "batch/v1", "kind": "Job", "metadata": _meta(self.register, self.ns),
+            "spec": {"backoffLimit": 2, "template": {"metadata": {"labels": {"app": self.register, SET_LABEL: self.s.name}},
+                                                      "spec": {
+                "restartPolicy": "Never", "automountServiceAccountToken": False,
+                "securityContext": _pod_security(),
+                "containers": [{"name": "register", "image": self.image,
+                                "command": ["python", "-m", "ergon.k8s_register", json.dumps(seats)],
+                                "env": env, "securityContext": _container_security(),
+                                "volumeMounts": [{"name": "data", "mountPath": str(DATA)}]}],
+                "volumes": [{"name": "data", "persistentVolumeClaim": {"claimName": self.pvc}}],
+            }}},
+        }
+
+    def seat_env(self, a: Agent) -> list[dict]:
+        s = self.s
+        env = [{"name": "TECHNE_HOME", "value": str(self.state.home(a.name))},
+               {"name": "ERGON_SET", "value": s.name},
+               {"name": "ERGON_AGENT", "value": a.name},
+               {"name": "ERGON_GROUP", "value": a.group or ""},
+               {"name": "ERGON_A2A_PORT", "value": str(a.port)},
+               {"name": "ERGON_JWKS_URL", "value": f"{self.cabal_url}/.well-known/jwks.json"},
+               {"name": "ERGON_ISSUER", "value": ISSUER},
+               {"name": "ERGON_AUDIENCE", "value": agent_audience(s.name, a.name)},
+               {"name": "ERGON_CABAL_URL", "value": self.cabal_url},
+               {"name": "DAEDALUS_ENGINE", "value": a.engine}]
+        if a.engine == "claude-code":
+            # The seat's own Claude login, in its own home (claude_dir); never an API key
+            # (childenv.NEVER).
+            env += [{"name": "CLAUDE_CONFIG_DIR", "value": str(claude_dir(self.state, a.name))},
+                    {"name": CLAUDE_QUIET, "value": "1"}]
+        src = s.models.get(a.model_source or "")
+        if a.model and src:
+            model_id = a.model.split("/", 1)[1]
+            env += [{"name": "ERGON_MODEL", "value": f"openai/{model_id}"},
+                    {"name": "ERGON_MODEL_API_BASE", "value": src.api_base},
+                    {"name": "OPENAI_API_BASE", "value": src.api_base}]
+            if src.key_file:
+                env += [_secret_env(v, f"{s.name}-model-{src.name}", "key") for v in MODEL_KEY_VARS]
+        if a.name in self.proxy_clients():
+            env += self.proxy_env()
+        return env
+
+    # --- egress: denied by default (ergon render design, "Seats and isolation") ----------
+    def _gateways(self) -> dict[str, list[tuple[str, int]]]:
+        """Each chosen seat's model gateway as (ip/32, port). A hostname is resolved now, at
+        render time, and the addresses are written into the policy."""
+        out: dict[str, list[tuple[str, int]]] = {}
+        for a in self.chosen:
+            src = self.s.models.get(a.model_source or "")
+            if not (a.model and src):
+                continue
+            u = urlsplit(src.api_base)
+            port = u.port or (443 if u.scheme == "https" else 80)
+            host = u.hostname or ""
+            try:
+                addrs = [str(ipaddress.IPv4Address(host))]
+            except ValueError:
+                try:
+                    addrs = sorted({i[4][0] for i in socket.getaddrinfo(host, port, socket.AF_INET)})
+                except OSError as e:
+                    raise ConfigError(f"[models.{src.name}] api_base host {host!r} doesn't resolve ({e}); "
+                                      "the egress policy needs its address") from e
+                log.warning("[models.%s] api_base %s resolved to %s at render time; render again if it moves",
+                            src.name, host, ", ".join(addrs))
+            out[a.name] = [(f"{ip}/32", port) for ip in addrs]
+        return out
+
+    def proxy_clients(self) -> list[str]:
+        """The pods (by app label) that reach the internet, all through the proxy: cabal and
+        the render Job (GitHub), Prudence (GitHub, to post and read), every wright (GitHub,
+        to clone and push), and every Claude Code seat (CLAUDE_HOSTS)."""
+        return ["cabal", self.job, *(a.name for a in self.chosen if a.fate == "prudence"),
+                *(a.name for a in self.chosen if not a.fate),
+                *(a.name for a in self.chosen if a.fate != "prudence" and a.engine == "claude-code")]
+
+    def proxy_env(self) -> list[dict]:
+        no_proxy = ",".join([".svc", ".cluster.local", "localhost", "127.0.0.1",
+                             *sorted({ip.split("/")[0] for g in self.gateways.values() for ip, _ in g})])
+        return [{"name": n, "value": self.proxy_url} for n in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")] + \
+               [{"name": n, "value": no_proxy} for n in ("NO_PROXY", "no_proxy")]
+
+    def egress(self) -> list[dict]:
+        ns, s = self.ns, self.s
+        app = lambda name: {"podSelector": {"matchLabels": {"app": name}}}  # noqa: E731
+        def policy(name: str, selector: dict, egress=None, ingress=None) -> dict:
+            types = (["Egress"] if egress is not None else []) + (["Ingress"] if ingress is not None else [])
+            spec: dict = {"podSelector": selector, "policyTypes": types}
+            # An empty rule list is left out: it means the same (deny), and the API server stores
+            # it that way, so writing [] made every `kubectl apply` a change (generation bump).
+            if egress:
+                spec["egress"] = egress
+            if ingress:
+                spec["ingress"] = ingress
+            return {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": _meta(name, ns), "spec": spec}
+        to_proxy = {"to": [app(PROXY)], "ports": [{"port": PROXY_PORT}]}
+        seat_ports = [{"port": a.port} for a in self.chosen]
+        docs = [
+            # Narrowest first: everything in the namespace starts with no way out.
+            policy("deny-egress", {}, egress=[]),
+            policy("dns", {}, egress=[{"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                                               "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
+                                       "ports": [{"port": 53, "protocol": "UDP"}, {"port": 53, "protocol": "TCP"}]}]),
+            policy("cabal-egress", {"matchLabels": {"app": "cabal"}},
+                   egress=[{"to": [{"podSelector": {"matchExpressions": [{"key": SEAT_LABEL, "operator": "Exists"}]}}],
+                            "ports": seat_ports}, to_proxy]),
+            policy(f"{self.job}-egress", {"matchLabels": {"app": self.job}}, egress=[to_proxy]),
+            policy(f"{self.register}-egress", {"matchLabels": {"app": self.register}},
+                   egress=[{"to": [app("cabal")], "ports": [{"port": s.cabal_port}]}]),
+        ]
+        for a in self.chosen:
+            rules: list[dict] = [{"to": [app("cabal")], "ports": [{"port": s.cabal_port}]}]
+            for cidr, port in self.gateways.get(a.name, []):
+                rules.append({"to": [{"ipBlock": {"cidr": cidr}}], "ports": [{"port": port}]})
+            if a.name in self.proxy_clients():
+                rules.append(to_proxy)
+            if self.runner_pod and a.fate == "prudence" and self.deploy.api_server:
+                host, _, port = self.deploy.api_server.rpartition(":")
+                rules.append({"to": [{"ipBlock": {"cidr": f"{host}/32"}}], "ports": [{"port": int(port)}]})
+            docs.append(policy(f"{a.name}-egress", {"matchLabels": {"app": a.name}}, egress=rules))
+        # The proxy: only the clients above may connect, and it may reach only public addresses.
+        docs.append(policy(PROXY, {"matchLabels": {"app": PROXY}},
+                           ingress=[{"from": [app(c) for c in self.proxy_clients()], "ports": [{"port": PROXY_PORT}]}],
+                           egress=[{"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": list(NOT_INTERNET)}}],
+                                    "ports": [{"port": 443}]}]))
+        return docs + self.proxy()
+
+    def allowed_domains(self) -> list[str]:
+        """[deploy] proxy_allow, and GitHub's SSH host when a wright pushes over SSH."""
+        out = list(self.deploy.proxy_allow)
+        if any(a.ssh_key and not a.fate for a in self.chosen) and GITHUB_SSH_HOST not in out:
+            out.append(GITHUB_SSH_HOST)
+        if any(a.engine == "claude-code" for a in self.chosen):
+            out += [h for h in CLAUDE_HOSTS if h not in out]
+        return out
+
+    def proxy(self) -> list[dict]:
+        import yaml  # as in dump()
+
+        acl = {"version": "v1", "services": [],
+               "default": {"project": self.s.name, "action": "enforce", "allowed_domains": self.allowed_domains()}}
+        config = {"ip": "0.0.0.0", "port": PROXY_PORT, "acl_file": "/config/acl.yaml", "allow_missing_role": True}
+        labels = {"app": PROXY, SET_LABEL: self.s.name}
+        data = {"acl.yaml": yaml.safe_dump(acl, sort_keys=False), "config.yaml": yaml.safe_dump(config, sort_keys=False)}
+        spec = {"automountServiceAccountToken": False,
+                "securityContext": {"runAsUser": PROXY_UID, "runAsGroup": PROXY_UID, "runAsNonRoot": True,
+                                    "seccompProfile": {"type": "RuntimeDefault"}},
+                "containers": [{"name": "smokescreen", "image": self.deploy.proxy_image,
+                                "args": ["--config-file", "/config/config.yaml"],
+                                "ports": [{"containerPort": PROXY_PORT}],
+                                "readinessProbe": {"tcpSocket": {"port": PROXY_PORT}, "periodSeconds": 5},
+                                "securityContext": {**_container_security(), "readOnlyRootFilesystem": True},
+                                "resources": {"limits": {"cpu": "500m", "memory": "256Mi"}},
+                                "volumeMounts": [{"name": "config", "mountPath": "/config", "readOnly": True}]}],
+                "volumes": [{"name": "config", "configMap": {"name": PROXY}}]}
+        return [
+            {"apiVersion": "v1", "kind": "ConfigMap", "metadata": _meta(PROXY, self.ns),
+             # A bad ACL stops Smokescreen at startup (checked on v1.0.1), so egress fails closed.
+             "data": data},
+            {"apiVersion": "v1", "kind": "Service", "metadata": _meta(PROXY, self.ns),
+             "spec": {"selector": {"app": PROXY}, "ports": [{"name": "proxy", "port": PROXY_PORT}]}},
+            {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": _meta(PROXY, self.ns),
+             "spec": {"replicas": 1, "selector": {"matchLabels": {"app": PROXY}},
+                      "template": {"metadata": {"labels": labels, "annotations": {CONFIG_HASH: config_hash(data)}},
+                                   "spec": spec}}},
+        ]
+
+    def seat(self, a: Agent) -> list[dict]:
+        s = self.s
+        home = self.state.home(a.name)
+        bundle = bundle_dir(self.state, a.fate) if a.fate else a.bundle
+        # Wait for the render Job's bundle, then run. No workingDir: the runtime would make a
+        # missing one as root, and the seat couldn't write its own home (knowledge 6843).
+        cmd = (f"until [ -f {bundle}/agent.yaml ]; do sleep 2; done; "
+               f"mkdir -p {home} && cd {home} && exec daedalus run {bundle}")
+        # A seat sees only its own parts of the set's volume, never cabal's home (its operator
+        # token and bootstrap code) or another seat's home: every pod runs as the same uid, so
+        # file modes can't keep them apart, and the mounts must (ergon issue 153).
+        # workspaces/ is read-only too: cabal prepares each review there. It writes diff.patch
+        # and reads it back into the brief, so a seat that could write it could swap it for a
+        # symlink to cabal's token between the write and the read; it also writes the GitHub files
+        # (github/pr-<N>.md, issue-<N>.md), brief.md and metadata.json there, where a planted
+        # symlink would send the write elsewhere. The seats only read their checkout (ergon
+        # issue 153).
+        fates_dir, workspaces = self.state.root / "fates", self.state.root / "workspaces"
+        # A Claude Code seat's config dir (its login, and the CLAUDE.md, settings and hooks Claude
+        # Code loads) is inside its own home, so no seat can read another's credential or plant
+        # files another seat loads. Unlike `ergon up`, there is no set-wide login to share.
+        own = [(fates_dir, True), (home, False), (workspaces, True)]
+        runner = self.runner_pod and a.fate == "prudence"
+        mounts: list[dict] = [{"name": "data", "mountPath": str(d), "subPath": str(d.relative_to(DATA)),
+                               **({"readOnly": True} if ro else {})} for d, ro in own]
+        # kubelet makes a missing subPath directory as root, which the seat couldn't write
+        # (knowledge 6843), so a fixed init step makes them first as the seat's own uid.
+        init = {"name": "dirs", "image": self.image, "securityContext": _container_security(),
+                "command": ["mkdir", "-p", *(str(d) for d, _ in own)],
+                "volumeMounts": [{"name": "data", "mountPath": str(DATA)}]}
+        volumes: list[dict] = []
+        if a.fate == "prudence" and s.fates and s.fates.post and self.github:
+            # Her token is a file the bundle names (PRUDENCE_GH_TOKEN_FILE, in the state dir's
+            # secrets/). Only her pod mounts it; it's never written to the shared volume.
+            mounts.append({"name": "github", "mountPath": str(self.state.secrets), "readOnly": True})
+            volumes.append({"name": "github", "secret": {
+                "secretName": self.github, "defaultMode": 0o440,
+                "items": [{"key": "token", "path": "prudence-gh-token"}]}})
+        if runner:
+            mounts.append({"name": "runner-client", "mountPath": RUNNER_DIR, "readOnly": True})
+            volumes.append({"name": "runner-client", "configMap": {"name": f"{s.name}-runner-client",
+                                                                     "defaultMode": 0o555}})
+        labels = {"app": a.name, SET_LABEL: s.name, SEAT_LABEL: a.name}
+        dep = self.deployment(a.name, labels, {
+            "name": a.name, "image": self.image, "command": ["/bin/sh", "-c", cmd],
+            "env": self.seat_env(a), "ports": [{"containerPort": a.port}],
+            "readinessProbe": {"tcpSocket": {"port": a.port}, "periodSeconds": 5},
+            "volumeMounts": mounts,
+        }, volumes, service_account="prudence" if runner else None, init=[init],
+            annotations={CONFIG_HASH: self.fates_hash()})
+        # The policy comes first: kubectl applies a file in order, and the namespace has no
+        # default ingress deny, so a pod started before it would take any caller.
+        return [
+            # Only cabal may call a seat: its a2a listener binds 0.0.0.0 inside the pod.
+            {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+             "metadata": _meta(f"{a.name}-from-cabal", self.ns),
+             "spec": {"podSelector": {"matchLabels": {"app": a.name}}, "policyTypes": ["Ingress"],
+                      "ingress": [{"from": [{"podSelector": {"matchLabels": {"app": "cabal"}}}],
+                                   "ports": [{"port": a.port}]}]}},
+            {"apiVersion": "v1", "kind": "Service", "metadata": _meta(a.name, self.ns),
+             "spec": {"selector": {"app": a.name}, "ports": [{"name": "a2a", "port": a.port}]}},
+            dep,
+        ]
+
+    # --- a wright's seat ------------------------------------------------------------------
+    def wright_bundle(self, a: Agent) -> dict[str, str]:
+        """A wright's bundle as its seat runs it: the host's files, with what only the pod
+        knows rewritten. The a2a transport binds every interface (the seat's ingress policy
+        admits only cabal). Under pi, the agent dir and working dir move into the seat's home,
+        pi talks to the set's gateway through a generated models.json, and the gateway key
+        is passed to pi by name. With a push key, an ssh config and GitHub's pinned host keys
+        send git over SSH through the proxy."""
+        import yaml  # as in dump()
+
+        home = self.state.home(a.name)
+        files = wright_files(a)
+        spec = yaml.safe_load(files["agent.yaml"]) or {}
+        for t in spec.get("transports") or []:
+            if isinstance(t, dict) and t.get("kind") == "a2a":
+                t["host"] = BIND_ALL
+        if a.engine == "pi":
+            src = self.s.models[a.model_source or ""]
+            model_id = (a.model or "").split("/", 1)[1]
+            spec.setdefault("model", {})["id"] = model_id
+            pi = spec["engine"]["pi"]
+            pi.update(provider="gateway", agent_dir=f"{home}/pi-agent", cwd=f"{home}/work")
+            pi["env"] = list(dict.fromkeys([*(pi.get("env") or []), "OPENAI_API_KEY"]))
+            # pi reads apiKey "$NAME" from its environment; the seat holds the key as OPENAI_API_KEY.
+            files["models.json"] = json.dumps({"providers": {"gateway": {
+                "api": "openai-completions", "baseUrl": src.api_base, "apiKey": "$OPENAI_API_KEY",
+                "models": [{"id": model_id, "name": model_id}]}}}, indent=2) + "\n"
+        files["agent.yaml"] = yaml.safe_dump(spec, sort_keys=False)
+        if a.ssh_key:
+            proxy = f"{PROXY}.{self.ns}.svc.cluster.local:{PROXY_PORT}"
+            files["ssh_config"] = (
+                f"Host github.com {GITHUB_SSH_HOST}\n"
+                f"  HostName {GITHUB_SSH_HOST}\n  Port 443\n  User git\n"
+                f"  IdentityFile {home}/.ssh/id\n  IdentitiesOnly yes\n"
+                f"  UserKnownHostsFile {home}/.ssh/known_hosts\n  StrictHostKeyChecking yes\n"
+                f"  ProxyCommand nc -X connect -x {proxy} %h %p\n")
+            files["known_hosts"] = "".join(f"[{GITHUB_SSH_HOST}]:443 {k}\n" for k in GITHUB_HOST_KEYS)
+        # git reads $HOME/.gitconfig; ssh finds ~ from the passwd entry, not $HOME, so git
+        # hands ssh its config by path.
+        files["gitconfig"] = (f"[user]\n  name = {a.name}\n  email = {a.name}@{self.s.name}.ergon.invalid\n"
+                              + (f"[core]\n  sshCommand = ssh -F {home}/.ssh/config\n" if a.ssh_key else ""))
+        return files
+
+    def wright_seat(self, a: Agent) -> list[dict]:
+        s = self.s
+        home = self.state.home(a.name)
+        files = self.wright_bundle(a)
+        cm = f"{s.name}-bundle-{a.name}"
+        # The bundle is copied fresh into the home on every start: pi writes into its agent
+        # dir, and a ConfigMap mount is read-only. Only the seat's own home is mounted.
+        steps = [f"rm -rf {home}/bundle", f"mkdir -p {home}/bundle {home}/work {home}/pi-agent",
+                 f"for f in {BUNDLE_MOUNT}/*; do case \"${{f##*/}}\" in models.json|ssh_config|known_hosts|gitconfig) ;; "
+                 f"*) cp \"$f\" {home}/bundle/ ;; esac; done"]
+        if "models.json" in files:
+            steps.append(f"cp {BUNDLE_MOUNT}/models.json {home}/pi-agent/models.json")
+        steps.append(f"cp {BUNDLE_MOUNT}/gitconfig {home}/.gitconfig")
+        mounts = [{"name": "data", "mountPath": str(home), "subPath": str(home.relative_to(DATA))},
+                  {"name": "bundle", "mountPath": BUNDLE_MOUNT, "readOnly": True}]
+        volumes: list[dict] = [{"name": "bundle", "configMap": {"name": cm}}]
+        if a.ssh_key:
+            # ssh refuses a key others can read, and a Secret volume's files keep the mode they
+            # were mounted with, so the key is copied into the home at 0600.
+            steps += [f"mkdir -p {home}/.ssh", f"chmod 700 {home}/.ssh",
+                      f"cp {BUNDLE_MOUNT}/ssh_config {home}/.ssh/config",
+                      f"cp {BUNDLE_MOUNT}/known_hosts {home}/.ssh/known_hosts",
+                      f"install -m 600 /ssh/key {home}/.ssh/id"]
+            mounts.append({"name": "ssh", "mountPath": "/ssh", "readOnly": True})
+            volumes.append({"name": "ssh", "secret": {"secretName": ssh_secret(s, a), "defaultMode": 0o400,
+                                                      "items": [{"key": "key", "path": "key"}]}})
+        cmd = " && ".join([*steps, f"cd {home}", f"exec daedalus run {home}/bundle"])
+        init = {"name": "dirs", "image": self.image, "securityContext": _container_security(),
+                "command": ["mkdir", "-p", str(home)],
+                "volumeMounts": [{"name": "data", "mountPath": str(DATA)}]}
+        labels = {"app": a.name, SET_LABEL: s.name, SEAT_LABEL: a.name}
+        dep = self.deployment(a.name, labels, {
+            "name": a.name, "image": self.deploy.wright_image, "command": ["/bin/sh", "-c", cmd],
+            "env": [*self.seat_env(a), {"name": "HOME", "value": str(home)}],
+            "ports": [{"containerPort": a.port}],
+            "readinessProbe": {"tcpSocket": {"port": a.port}, "periodSeconds": 5},
+            "volumeMounts": mounts,
+        }, volumes, init=[init], annotations={CONFIG_HASH: config_hash(files)})
+        return [
+            {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+             "metadata": _meta(f"{a.name}-from-cabal", self.ns),
+             "spec": {"podSelector": {"matchLabels": {"app": a.name}}, "policyTypes": ["Ingress"],
+                      "ingress": [{"from": [{"podSelector": {"matchLabels": {"app": "cabal"}}}],
+                                   "ports": [{"port": a.port}]}]}},
+            {"apiVersion": "v1", "kind": "ConfigMap", "metadata": _meta(cm, self.ns), "data": files},
+            {"apiVersion": "v1", "kind": "Service", "metadata": _meta(a.name, self.ns),
+             "spec": {"selector": {"app": a.name}, "ports": [{"name": "a2a", "port": a.port}]}},
+            dep,
+        ]
+
+    def deployment(self, name: str, labels: dict, container: dict, volumes: list[dict],
+                   service_account: str | None = None, init: list[dict] | None = None,
+                   annotations: dict | None = None) -> dict:
+        container = {**container, "securityContext": _container_security()}
+        spec: dict = {"securityContext": _pod_security(), "containers": [container],
+                      **({"initContainers": init} if init else {}),
+                      "volumes": [{"name": "data", "persistentVolumeClaim": {"claimName": self.pvc}}, *volumes]}
+        if service_account:
+            spec["serviceAccountName"] = service_account
+        else:
+            spec["automountServiceAccountToken"] = False
+        return {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": _meta(name, self.ns),
+                "spec": {"replicas": 1, "strategy": {"type": "Recreate"},
+                         "selector": {"matchLabels": {"app": labels["app"]}},
+                         "template": {"metadata": {"labels": labels, **({"annotations": annotations} if annotations else {})},
+                                      "spec": spec}}}
+
+    # --- Prudence's runner pods --------------------------------------------------------
+    def runner_namespace(self) -> str:
+        return f"{self.ns}-runners"
+
+    def pod_template(self) -> dict:
+        return {
+            "apiVersion": "v1", "kind": "Pod",
+            "metadata": _meta(RUNNER_POD, **{"app": "runner", SET_LABEL: self.s.name}),
+            "spec": {
+                # gVisor's own kernel between the PR's code and the host's (ergon issue 172):
+                # bento runs privileged, so an escape from runc would land in a privileged container.
+                "runtimeClassName": RUNNER_RUNTIME_CLASS,
+                "automountServiceAccountToken": False, "enableServiceLinks": False,
+                "restartPolicy": "Never", "activeDeadlineSeconds": 7200, "terminationGracePeriodSeconds": 1,
+                "securityContext": {"runAsUser": RUNNER_UID, "runAsGroup": RUNNER_UID, "fsGroup": RUNNER_UID,
+                                    "runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"}},
+                "containers": [{
+                    "name": "runner", "image": self.image, "command": ["sleep", "infinity"],
+                    "securityContext": {**_container_security(), "readOnlyRootFilesystem": True},
+                    "resources": {"requests": {"cpu": "100m", "memory": "128Mi"},
+                                  "limits": {"cpu": "2", "memory": "2Gi"}},
+                    "volumeMounts": [{"name": "home", "mountPath": "/home/runner"},
+                                     {"name": "tmp", "mountPath": "/tmp"}]}],
+                "volumes": [{"name": "home", "emptyDir": {"sizeLimit": "4Gi"}},
+                            {"name": "tmp", "emptyDir": {"sizeLimit": "1Gi"}}],
+            },
+        }
+
+    def admission_rules(self) -> list[dict]:
+        image = json.dumps(self.image).replace('"', "'")  # a CEL string literal; image has no quotes
+        c = "object.spec.containers"
+        return [
+            {"expression": f"object.metadata.name == '{RUNNER_POD}'", "message": f"runner pods are named {RUNNER_POD}"},
+            {"expression": f"{c}.size() == 1 && !has(object.spec.initContainers) && !has(object.spec.ephemeralContainers)",
+             "message": "one container, no init or ephemeral containers"},
+            {"expression": f"{c}[0].image == {image}", "message": "the runner image is fixed"},
+            {"expression": f"has(object.spec.runtimeClassName) && object.spec.runtimeClassName == '{RUNNER_RUNTIME_CLASS}'",
+             "message": f"runs on RuntimeClass {RUNNER_RUNTIME_CLASS}"},
+            {"expression": "has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false",
+             "message": "no service-account token"},
+            {"expression": "!(has(object.spec.hostNetwork) && object.spec.hostNetwork) && "
+                           "!(has(object.spec.hostPID) && object.spec.hostPID) && !(has(object.spec.hostIPC) && object.spec.hostIPC)",
+             "message": "no host namespaces"},
+            {"expression": f"has(object.spec.securityContext.runAsUser) && object.spec.securityContext.runAsUser == {RUNNER_UID} "
+                           "&& has(object.spec.securityContext.runAsNonRoot) && object.spec.securityContext.runAsNonRoot",
+             "message": f"runs as uid {RUNNER_UID}, non-root"},
+            {"expression": "!has(object.spec.volumes) || object.spec.volumes.all(v, has(v.emptyDir))",
+             "message": "emptyDir volumes only"},
+            {"expression": f"{c}.all(x, !has(x.env) && !has(x.envFrom) && has(x.securityContext) "
+                           "&& has(x.securityContext.allowPrivilegeEscalation) && x.securityContext.allowPrivilegeEscalation == false "
+                           "&& !has(x.securityContext.runAsUser) && !(has(x.securityContext.privileged) && x.securityContext.privileged))",
+             "message": "no env, no privilege escalation, no per-container uid"},
+            # The rest of pod.json's guarantees (Prudence, PR 150 round 3): a pod the policy admits
+            # can't leave seccomp, capabilities, the read-only root, its group or its limits behind.
+            {"expression": f"has(object.spec.securityContext.runAsGroup) && object.spec.securityContext.runAsGroup == {RUNNER_UID} "
+                           f"&& has(object.spec.securityContext.fsGroup) && object.spec.securityContext.fsGroup == {RUNNER_UID} "
+                           "&& !has(object.spec.securityContext.supplementalGroups) "
+                           f"&& {c}.all(x, !has(x.securityContext.runAsGroup))",
+             "message": f"runs as gid {RUNNER_UID}, with no supplemental groups"},
+            {"expression": "has(object.spec.securityContext.seccompProfile) "
+                           "&& object.spec.securityContext.seccompProfile.type == 'RuntimeDefault' "
+                           f"&& {c}.all(x, !has(x.securityContext.seccompProfile) || x.securityContext.seccompProfile.type == 'RuntimeDefault')",
+             "message": "seccomp RuntimeDefault, with no container override"},
+            {"expression": "(!has(object.spec.securityContext.appArmorProfile) "
+                           "|| object.spec.securityContext.appArmorProfile.type != 'Unconfined') "
+                           f"&& {c}.all(x, !has(x.securityContext.appArmorProfile) || x.securityContext.appArmorProfile.type != 'Unconfined') "
+                           "&& (!has(object.metadata.annotations) || object.metadata.annotations.all(k, "
+                           "!k.startsWith('container.apparmor.security.beta.kubernetes.io/')))",
+             "message": "AppArmor is never Unconfined"},
+            {"expression": f"{c}.all(x, has(x.securityContext.capabilities) && has(x.securityContext.capabilities.drop) "
+                           "&& 'ALL' in x.securityContext.capabilities.drop && !has(x.securityContext.capabilities.add))",
+             "message": "all capabilities dropped, none added"},
+            {"expression": f"{c}.all(x, has(x.securityContext.readOnlyRootFilesystem) && x.securityContext.readOnlyRootFilesystem)",
+             "message": "read-only root filesystem"},
+            {"expression": f"{c}.all(x, !has(x.ports) || x.ports.all(q, !has(q.hostPort) || q.hostPort == 0))",
+             "message": "no host ports"},
+            {"expression": "has(object.spec.activeDeadlineSeconds) && object.spec.activeDeadlineSeconds <= 7200",
+             "message": "ends within 2 hours (activeDeadlineSeconds <= 7200)"},
+            {"expression": f"{c}.all(x, has(x.resources.limits) && 'cpu' in x.resources.limits && 'memory' in x.resources.limits "
+                           "&& quantity(x.resources.limits.cpu).compareTo(quantity('2')) <= 0 "
+                           "&& quantity(x.resources.limits.memory).compareTo(quantity('2Gi')) <= 0)",
+             "message": "cpu and memory limits at most 2 and 2Gi"},
+        ]
+
+    def runner(self) -> list[dict]:
+        rns, policy = self.runner_namespace(), f"{self.ns}-runner-template"
+        client = Path(__file__).with_name("k8s_runner.py").read_text()
+        return [
+            {"apiVersion": "v1", "kind": "Namespace", "metadata": _meta(rns, **{SET_LABEL: self.s.name}, **PSA)},
+            {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": _meta("deny-all", rns),
+             "spec": {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]}},
+            {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": _meta("prudence", self.ns)},
+            {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role", "metadata": _meta("runner", rns),
+             "rules": [{"apiGroups": [""], "resources": ["pods"], "verbs": ["create", "list", "watch"]},
+                       {"apiGroups": [""], "resources": ["pods"], "resourceNames": [RUNNER_POD], "verbs": ["get", "delete"]},
+                       {"apiGroups": [""], "resources": ["pods/exec"], "resourceNames": [RUNNER_POD],
+                        "verbs": ["create", "get"]}]},
+            {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding", "metadata": _meta("prudence-runner", rns),
+             "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "runner"},
+             "subjects": [{"kind": "ServiceAccount", "name": "prudence", "namespace": self.ns}]},
+            {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingAdmissionPolicy",
+             "metadata": _meta(policy),
+             "spec": {"failurePolicy": "Fail",
+                      "matchConstraints": {"resourceRules": [{"apiGroups": [""], "apiVersions": ["v1"],
+                                                              "operations": ["CREATE", "UPDATE"], "resources": ["pods"]}]},
+                      "validations": self.admission_rules()}},
+            {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingAdmissionPolicyBinding",
+             "metadata": _meta(policy),
+             "spec": {"policyName": policy, "validationActions": ["Deny"],
+                      "matchResources": {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": rns}}}}},
+            {"apiVersion": "v1", "kind": "ConfigMap", "metadata": _meta(f"{self.s.name}-runner-client", self.ns),
+             "data": {posixpath.basename(RUNNER_POD_CLIENT): client,
+                      "pod.json": json.dumps(self.pod_template(), indent=2) + "\n",
+                      "client.json": json.dumps({"namespace": rns, "kubectl": "kubectl"}) + "\n"}},
+        ]
+
+
+def dump(path: Path, docs: list[dict], profile: str) -> str:
+    import yaml  # PyYAML comes with the suite (daedalus depends on it)
+
+    class _Dumper(yaml.SafeDumper):
+        pass
+
+    def _str(dumper, value: str):
+        style = "|" if "\n" in value else None
+        return dumper.represent_scalar("tag:yaml.org,2002:str", value, style=style)
+
+    _Dumper.add_representer(str, _str)
+    return HEADER.format(path=path, profile=profile) + yaml.dump_all(
+        docs, Dumper=_Dumper, sort_keys=False, default_flow_style=False, width=120,
+        explicit_start=True)  # every document opens with ---, so concatenated files stay apart
+
+
+def write(s: Set, profile: str, out: Path) -> dict[str, str]:
+    """Render into `out`, replacing earlier renders' files (and only those). Returns the
+    Secrets the manifests name."""
+    r = Render(s, profile)
+    files = r.files()
+    out.mkdir(parents=True, exist_ok=True)
+    for old in out.glob("*.yaml"):
+        if old.name not in files and old.read_text().startswith("# Rendered by `ergon render`"):
+            old.unlink()
+    for name, docs in files.items():
+        (out / name).write_text(dump(s.path, docs, profile))
+    return secret_names(s, r.chosen)

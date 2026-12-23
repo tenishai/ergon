@@ -1,0 +1,44 @@
+# What image.yml's scan does not block on, and why. grype drops an ignored match from its
+# table, so this file is the only record: keep the reason with each entry. Every entry names
+# the exact version, so a change to that package brings the finding back for review.
+ignore:
+  # filelock's SQLite-backed ReadWriteLock reopens its lock database by name, so another local
+  # user who can write in that directory can make the lock user overwrite or unlink files
+  # (GHSA-v4x8-3wr5-3wq8, high; fixed in 4.2.1). Nothing in the image uses ReadWriteLock or
+  # AsyncReadWriteLock: its importers (cachecontrol, huggingface_hub, litellm, pip) take
+  # FileLock, SoftFileLock, BaseFileLock and Timeout only (checked 2026-12-01 in the image).
+  # The image runs as one user. litellm 1.104.2, which the suite pins, holds filelock below 4
+  # (`filelock>=3.16.1,<4.0`); tenishai/cabal (.grype.yaml) and tenishai/agents
+  # (fates/.grype.yaml) ignore the same entry. Remove it when the suite's litellm allows
+  # filelock 4.2.1.
+  - vulnerability: GHSA-v4x8-3wr5-3wq8
+    package:
+      name: filelock
+      version: 3.32.7
+  # kubectl v1.36.8 (the newest 1.36 patch on 2026-12-22) is built with Go 1.26.11 and
+  # golang.org/x/net v0.62.0, so it carries GO-2026-7037, GO-2026-7051 and GO-2026-7052 (high,
+  # fixed in Go 1.26.12 and x/net 0.64.0). All three are excessive CPU or memory: in multipart
+  # and media-type parsing (a server reading a request), in ReverseProxy forwarding trailers,
+  # and in IDNA processing of a host name. kubectl here is a client of one host, the cluster's
+  # own API server, named by the runner-pod client; it serves nothing and proxies nothing. Each
+  # entry is scoped to kubectl's path. Remove them when a kubectl built on Go 1.26.12 ships.
+  - vulnerability: GO-2026-7037
+    package:
+      name: stdlib
+      version: go1.26.11
+      location: /usr/local/bin/kubectl
+  - vulnerability: GO-2026-7051
+    package:
+      name: stdlib
+      version: go1.26.11
+      location: /usr/local/bin/kubectl
+  - vulnerability: GO-2026-7052
+    package:
+      name: stdlib
+      version: go1.26.11
+      location: /usr/local/bin/kubectl
+  - vulnerability: GO-2026-7051
+    package:
+      name: golang.org/x/net
+      version: v0.62.0
+      location: /usr/local/bin/kubectl

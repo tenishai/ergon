@@ -1,0 +1,10 @@
+# ergon's version set (docs/design.md §3, §3b): one exact release of each suite
+# package from PyPI. The smoke test installs exactly this, so a passing run means
+# this set co-installs. tenish-ergon's pyproject.toml carries the same pins
+# (tests/test_pins.py checks). PyPI refuses to replace a published file, so `==`
+# names one set of bytes.
+tenish-techne[vectors,security]==0.20.0
+tenish-cabal[full]==0.7.1
+tenish-liminal[memory]==0.12.0
+tenish-daedalus[techne,a2a,claude-code]==0.18.0
+tenish-kobo==0.3.86

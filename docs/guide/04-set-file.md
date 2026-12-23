@@ -1,0 +1,177 @@
+# 04 The set file
+
+One TOML file, usually `ergon.toml`, describes a set. Paths in it are relative to the file,
+except `[models.*] key_file` and `[fates] python`, which are read as written (a relative one
+resolves against the directory you run ergon from). ergon refuses unknown keys in `[deploy]`,
+`[limits]`, `[run]`, `[fates]`, `[[schedule]]` and `[claude_code]`; in `[set]`, `[cabal]`,
+`[liminal]`, `[models.*]` and `[[agent]]` a misspelt key is ignored. It passes `[cabal.review]` to cabal as given, and cabal
+ignores keys it doesn't know, so a misspelt review key fails silently: compare it against cabal's
+`identity.toml.example`.
+
+## A worked example
+
+A set with two coders on Claude Code and the three Fates reviewing their PRs, modelled on the
+wright set that ran on a laptop:
+
+```toml
+[set]
+name = "wright"
+
+[cabal]
+port = 17700
+dispatch_timeout_s = 43200          # how long cabal waits on an agent's answer
+meter = true                        # count every model call per task
+
+[cabal.review]                      # cabal's PR review engine (see 05)
+enabled = true
+max_running = 1
+seats_default = ["constance", "temperance", "prudence"]
+seat_kinds = { constance = "prepass", temperance = "prepass", prudence = "github_review" }
+prepare_command = ["env", "FATES_WORKSPACES=/home/me/.ergon/wright/workspaces",
+  "/path/to/agents/scripts/fates-dispatch.sh", "--prepare-only",
+  "--notes", "{notes}", "--prepass", "{prepass}", "{seat}", "{repo}", "{pr}", "{sha}"]
+
+[cabal.review.repos."tenishai/ergon"]
+merge = false                       # review only; a person merges
+
+[liminal]
+port = 19720
+
+[fates]
+post = true                         # Prudence posts her review on the PR
+
+[[agent]]
+name = "wright-secundus"
+bundle = "wright-secundus"
+port = 19721
+group = "wright"
+engine = "claude-code"
+
+[[agent]]
+name = "wright-tertius"
+bundle = "wright-tertius"
+port = 19722
+group = "wright"
+engine = "claude-code"
+
+[[agent]]
+name = "prudence"
+fate = "prudence"
+port = 19733
+group = "fates"
+engine = "claude-code"
+# ...constance and temperance the same way
+
+[claude_code]
+config = "claude-config"            # CLAUDE.md, settings.json, hooks/ copied into the set's config dir
+```
+
+## Tables and keys
+
+### `[set]`
+
+| Key | Required | Meaning |
+|---|---|---|
+| `name` | yes | The set's name: its state directory `~/.ergon/<name>/`, and its default namespace on Kubernetes |
+
+### `[cabal]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `port` | 7400 | cabal's port on loopback |
+| `dispatch_timeout_s` | 43200 when unset | How long cabal waits on an agent's answer. cabal's own default (30 s) fails long tasks, so ergon sends 12 hours. A hung task holds its seat that long |
+| `operator_token_ttl_s` | 30 days | Life of the operator login ergon makes. At least 8 days if the set has `[[schedule]]` |
+| `github_token_secret` | none | A file in `secrets/` holding a GitHub token. Under `ergon up` only cabal's daemon gets it. On Kubernetes the same Secret also goes to the render Job (to clone) and to Prudence's seat (to post) |
+| `meter` | false | Route model calls through cabal's token meter |
+| `meter_task_budget` | none | Tokens (input + output) per task; needs `meter` |
+| `meter_root_budget` | none | Tokens per task tree; needs `meter_task_budget` |
+
+`[cabal.review]` and `[cabal.review.repos."owner/name"]` are cabal's review settings, written into
+its `identity.toml` as `[review]`. See [05](05-fates.md).
+
+### `[liminal]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `port` | 9100 | liminal's port on loopback |
+| `knowledge` | `["archivist"]` | Which shared stores liminal serves: any of `archivist`, `documents`, `patterns` |
+
+### `[models.<source>]`
+
+A model source, which `[[agent]] model = "<source>/<id>"` points at.
+
+| Key | Meaning |
+|---|---|
+| `api_base` | The OpenAI-style base URL, e.g. a LiteLLM gateway's `http://<host>:4000/v1`. Required when a litellm or pi agent uses this source, and for a rendered seat |
+| `key_file` | A file holding the key. ergon reads it; on Kubernetes it becomes a Secret |
+| `tunnel` | macOS only: `user@host`, an ssh jump host. ergon picks a free local port and forwards it to `api_base` through that host |
+
+### `[[agent]]` (one per seat)
+
+| Key | Meaning |
+|---|---|
+| `name` | Unique in the set; not `cabal` or `liminal`. Give one of `archetype`, `bundle` or `fate` too |
+| `archetype` | One of ergon's own agents: `wright`, `primus`, or a Fate (`constance`, `temperance`, `prudence`) |
+| `bundle` | The bundle directory |
+| `fate` | `constance`, `temperance` or `prudence`: one of ergon's built-in Fates (or from `[fates] agents`); `archetype = "<Fate>"` says the same |
+| `port` | Its A2A port |
+| `group` | Lets `dispatch group:<name>` pick the first idle member |
+| `engine` | `litellm` (default), `claude-code` or `pi`. Rendered wrights need `pi`; a rendered Fate may use `claude-code` |
+| `model` | `<source>/<id>`, for litellm and pi agents (rendered wrights need one). A claude-code agent takes its model from its bundle or tiers file and is refused a `model` |
+| `tiers` | A tiers file (`DAEDALUS_TIERS`) mapping tier words like `fast` or `best` to models |
+| `ssh_key` | Wrights only: a private key's file name in the set's secrets dir (a deploy key). On Kubernetes it becomes a Secret and the seat pushes with git over SSH through the proxy |
+
+### `[fates]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `agents` | `"builtin"` | `"builtin"` (or no key, or no `[fates]` table) runs ergon's own Fates; a `tenishai/agents` release tag such as `"v0.1.4"` runs that release instead |
+| `post` | false | Prudence posts her review as `prudence-tenishai`, with the token in `secrets/prudence-gh-token` |
+| `models` | none | Seat to model id, for the rendered bundles |
+| `python` | | The interpreter for Prudence's tool server |
+| `repo` | | Where the release comes from; only with a release tag, refused with the built-in Fates |
+| `runner` | none | How Prudence runs PR code: a command prefix list, or `"pod"` (a fresh runner pod per review, Kubernetes only) |
+
+### `[claude_code]`
+
+`config = "<dir>"`: your `CLAUDE.md`, `settings.json` and `hooks/` for the set's Claude Code
+agents. `ergon up` copies them into `~/.ergon/<set>/claude` every start and leaves the login alone.
+A dir holding a login file is refused, and so is `config` when no agent has `engine = "claude-code"`.
+
+### `[[schedule]]`
+
+`name`, `at = "HH:MM"`, `days` (default every day), `tz` (IANA, default the machine's), `agents`,
+`message` or `message_file`, optional `metadata` table, optional `notify = "<agent>"`. See
+[03](03-using-ergon.md#scheduled-work).
+
+### `[limits]`
+
+Caps on what the set's agents use on a build host through `mash-run`: `runs` (2), `cpus` (4),
+`memory` (`"16g"`). Only add it once the build hosts have a `mash-run` with set slots.
+
+### `[run]`
+
+How `ergon run` delivers the primus's questions to you: `ask_command`, `ask_fallback_command`
+(argv lists with `{run}`, `{set}`, `{id}`, `{question}`, `{for_whom}`, `{deadline}`),
+`ask_deadline_h` (24) and `ask_max_open` (5). See [06](06-ergon-run.md).
+
+### `[deploy]` (Kubernetes only)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `image` | required | The ergon image, with a tag or digest: `ghcr.io/tenishai/ergon:<vX.Y.Z>` for a release, or `:<short sha>` for a build of main. `:main` moves, so pin a version or a sha |
+| `namespace` | the set name | The Kubernetes namespace |
+| `storage` | `"5Gi"` | The set's one volume |
+| `proxy_image` | ergon's pinned Smokescreen | The egress proxy |
+| `proxy_allow` | the three GitHub hosts | Hostnames the proxy lets through |
+| `wright_image` | | The `-dev` image a rendered wright seat runs; required when one renders |
+| `api_server` | read from the cluster | The API server as pods reach it, `<ipv4>:<port>`, for `[fates] runner = "pod"`. Left out, `ergon render` and `ergon apply` read it from the cluster's `kubernetes` EndpointSlice through `ERGON_KUBECTL` |
+
+## Things that catch people
+
+- **A set file can't name a host.** Every child binds to `127.0.0.1` under `ergon up`.
+- **Changing `[fates]` means re-rendering.** `ergon up` re-renders each Fate in memory and refuses
+  if it doesn't match what's on disk; run `ergon fates <set file>` again.
+- **A Fate's bundle must not set `engine.claude_code.config_dir`.** It would bypass the set's login
+  and files (ergon issue 29).
+- **`notify` names an agent of the set**, never a `command:`; a set file can't make cabal run a command.

@@ -1,0 +1,154 @@
+# 07 ergon on Kubernetes
+
+`ergon render` turns a set file into Kubernetes manifests, and `ergon apply` puts them into a
+cluster. The target is **standalone ergon**: cabal and a pod per seat in a k3s cluster, with no
+kobo. We run it in a k3s container built on bento's recipe (a privileged `rancher/k3s` container),
+and in bento's own k3s beside bento's suite. We chose k3s over kind because k3s needs no kind
+tooling installed.
+
+This page is current to ergon main `4e12432`.
+The README's `ergon render` and `ergon apply` paragraphs are the full specification.
+
+## Render
+
+```sh
+ergon render <set file> -o rendered/ [--profile fates|wrights|all]
+```
+
+`--profile` (or `ERGON_PROFILE`) picks the seats: `fates` (every `[[agent]]` with `fate =`),
+`wrights` (every other agent) or `all`. A set needs at least one Fate to render.
+
+The set file needs a `[deploy]` table:
+
+| Key | Default | What |
+|---|---|---|
+| `image` | required | The ergon image the cabal, Fate and Job pods run, `ghcr.io/tenishai/ergon:<version>` |
+| `wright_image` | | The `-dev` image (toolchains and pi), required when a wright seat renders |
+| `namespace` | the set name | Where it all goes; Prudence's runner pods go in `<namespace>-runners` |
+| `storage` | `5Gi` | The set's one volume |
+| `proxy_image`, `proxy_allow` | Smokescreen v1.0.1, the three GitHub hosts | The egress proxy; see [11 Egress](11-egress.md) |
+| `api_server` | read from the cluster | The API server as pods reach it, `<ip>:<port>`, for `[fates] runner = "pod"`. Left out, render and apply read it from the cluster's `kubernetes` EndpointSlice |
+
+Each seat runs on one of two model sources:
+
+- **A model gateway.** The seat names `model = "<source>/<id>"`, and the set has a
+  `[models.<source>]` table with `api_base` and `key_file`. The Fates run on daedalus's LiteLLM
+  engine and wrights on pi, each with the gateway key as a Secret. Spend is per token, on the key.
+- **Claude Code, on the operator's Claude login (Fates only, PR 185).** The seat says
+  `engine = "claude-code"` and names no `model`. See [Claude Code seats](#claude-code-seats).
+
+What render writes:
+
+| File | Objects | Purpose |
+|---|---|---|
+| `00-namespace.yaml` | Namespace, PersistentVolumeClaim | The set's state volume, laid out like `~/.ergon/<set>/` |
+| `05-egress.yaml` | NetworkPolicies, the Smokescreen proxy | Deny-all egress, then each role's paths ([11 Egress](11-egress.md)) |
+| `10-cabal.yaml` | ConfigMap, Deployment, Service | The set's broker and review engine; the ConfigMap holds cabal's `identity.toml` and the set file the render Job reads |
+| `15-render-job.yaml` | Job | Runs `ergon fates --bind-all`, writing the Fates' bundles onto the volume |
+| `20-seat-<name>.yaml` | Deployment, Service, NetworkPolicy (and ConfigMap for a wright) | One pod per seat, reachable only from cabal |
+| `25-register-job.yaml` | Job | Registers each seat in cabal (`cbl persona graduate`), skipping one already registered at its address |
+| `30-runner.yaml` | Namespace, NetworkPolicy, ServiceAccount, Role, RoleBinding, ConfigMap, ValidatingAdmissionPolicy and its binding | Prudence's runner pods, with `[fates] runner = "pod"`; the ConfigMap is her runner client |
+
+The files name the Secrets they need but never hold a value, so they are safe to print or commit.
+`ergon render` lists the Secrets and where each comes from.
+
+## Apply
+
+```sh
+ERGON_KUBECTL="docker exec -i <k3s container> kubectl" \
+  ergon apply <set file> rendered/ [--profile ...] [--drain | --force] [--timeout S] [--no-wait]
+```
+
+- It refuses a directory that isn't exactly what `ergon render` writes for the set now, so render
+  again after any set-file change.
+- It creates the Secrets from their sources on this host: the GitHub token from the set's secrets
+  dir, each model key from its `key_file` and each wright's push key, passed to kubectl on stdin
+  and never printed. A Secret whose source isn't on this host but already exists is kept. cabal's
+  master key is made once.
+- If the set is running and something would change, it refuses while tasks run (exit 75):
+  `--drain` stops cabal taking new work and waits, `--force` goes ahead and the tasks fail.
+- Files go in name order, network policies before the workloads they cover. A Job runs again only
+  when something else changed, its own spec changed or it hasn't completed. A Job that fails
+  fails the apply at once.
+- With Claude Code seats, it ends by checking the login (below).
+
+**cabal and the seats restart themselves when their config changes** (ergon PR 190). Each carries a
+hash of what it reads at start: cabal's `identity.toml`, and for a Fate seat, the set file and the
+image the render Job runs. Apply waits for the render Job before it puts the seats in. Under
+`--drain` it drains cabal again after cabal restarts, and ends the drain only once the seats are
+back. With `--no-wait` it can't wait for the Job, and it says the seats may need a restart.
+
+## Claude Code seats
+
+A Fate with `engine = "claude-code"` runs Claude Code on the operator's Claude
+subscription instead of a gateway key. It has been tested in a bento's k3s: after one sign-in per
+seat, a full round passed, with Prudence's runner pod on gVisor.
+
+- **One login per seat.** Each Claude Code seat has its own config directory, `claude/` in its
+  own home, as `CLAUDE_CONFIG_DIR`. Seats don't share one: a seat reads untrusted pull requests and
+  can run commands, so a shared, writable directory would let it read the others' credential or
+  plant the `CLAUDE.md`, settings and hooks they load (Prudence's review of PR 185). A seat can
+  still write its own directory (ergon issue 188).
+- **Each seat signs in once, in its pod.** At the end of `ergon apply`, ergon runs
+  `claude auth status` in every Claude Code seat, and prints for each one that isn't signed in:
+  `kubectl -n <namespace> exec -it deploy/<seat> -- claude auth login`. It prints a URL; open it,
+  sign in, and paste the code back. The login lives in the seat's home on the volume, so later
+  applies and restarts keep it. `apply --no-wait` returns before this check.
+- **Network.** These seats go through the egress proxy, which then also allows
+  `api.anthropic.com` and `platform.claude.com`. The proxy has one allowlist, so they can reach
+  the GitHub hosts too (ergon issue 187). `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` turns
+  off auto-update, telemetry and error reports.
+- **Model.** A Claude Code model id, by default the seat's own (`claude-sonnet-5-5` for Constance
+  and Temperance, `claude-opus-5-5` for Prudence). `[fates] models` can change it; a gateway route
+  such as `openai/claude-sonnet-5.5` is refused, because Claude Code would reject it on every task.
+- **Not yet:** wrights on Claude Code (they run pi), and a set's `[claude_code] config` files.
+
+### Moving a set between a gateway and Claude Code
+
+1. In the set file, for each Fate: to go to Claude Code, add `engine = "claude-code"` and remove
+   `model = "<source>/<id>"`. To go back, do the reverse, and keep a `[models.<source>]` table with
+   its `key_file`.
+2. Check `[fates] models`: a gateway takes a route (`openai/claude-sonnet-5.5`), Claude Code a
+   model id (`claude-sonnet-5-5`). With no entry, each engine uses its own default.
+3. `ergon render`, then `ergon apply --drain`. The seats restart with the new engine.
+4. Going to Claude Code the first time: sign each seat in when apply asks.
+
+Nothing is deleted either way. The gateway key's Secret stays, unused, and each seat's Claude login
+stays in its home, so a later return to Claude Code needs no new sign-in. Both directions were tested
+on 2026-12-22.
+
+## The security model
+
+| Control | What it does |
+|---|---|
+| Deny-all egress | Each pod reaches only what its role needs; the internet only through Smokescreen, by hostname ([11 Egress](11-egress.md)) |
+| Seat isolation | A Fate seat mounts only its own parts of the volume (the rendered Fates and review workspaces read-only, and its home, which holds its Claude login on Claude Code), never cabal's home or another seat's; a wright only its home. No two seats share a writable mount |
+| Ingress | A seat accepts connections only from cabal |
+| Pod Security | The set's namespace, and the runners namespace when `[fates] runner = "pod"`, enforce the `restricted` Pod Security Standard: non-root, no privilege escalation, all capabilities dropped, a seccomp profile |
+| Prudence's runner | A fresh pod per review in `<namespace>-runners`, which allows no network at all. It runs under gVisor (`runtimeClassName: gvisor`), and the client checks it reports a gVisor kernel before the checkout goes in. An admission policy holds every pod there to the rendered template: its image, one container, no token, no env, read-only root, emptyDir only, and at most 2 hours |
+
+The cluster needs a `gvisor` RuntimeClass for the runner pods. bento has had it since bento PR 29;
+on a cluster without it the runner pod is refused at creation and Prudence's review fails.
+
+## Wright seats
+
+A wright seat (an `[[agent]]` with a `bundle` and no `fate`) renders with:
+
+- `engine = "pi"`, on a gateway key; Claude Code wrights are refused for now;
+- `[deploy] wright_image`, the `-dev` image with toolchain packs (node, python, go, git-ssh) and pi;
+- the bundle carried as a ConfigMap and copied into the seat's home on each start, so it must be
+  flat text files under 900 KiB;
+- `ssh_key = "<file>"`, a private key in the set's secrets dir (a deploy key, say): apply makes it
+  a Secret, and the seat pushes with git over SSH to `ssh.github.com:443` through the proxy, with
+  GitHub's host keys pinned. After rotating the key, restart the seat.
+
+Tested on our scratch k3s: a pi wright cloned a scratch repo over SSH, made a change with tests and
+pushed a branch.
+
+## The image
+
+`ghcr.io/tenishai/ergon:<version>` carries ergon, cabal, daedalus, the built-in Fates, Claude Code,
+kubectl (for Prudence's runner client) and `runner-exec` at `/opt/ergon-fates/runner-exec`.
+`<version>-dev` adds toolchain packs and pi for wright seats. The `image.yml` workflow publishes
+`:vX.Y.Z` when a `v*` tag is pushed, and `:main` plus the short sha when run by hand on main; a run on
+any other branch builds and scans but doesn't publish.

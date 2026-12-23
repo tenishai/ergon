@@ -1,0 +1,29 @@
+# Every value ergon owns comes from an ERGON_* variable it sets for this agent alone.
+name: agent-b
+card: agent-card.json
+persona: persona.md
+
+model:
+  id: ${ERGON_MODEL}
+  api_base: ${ERGON_MODEL_API_BASE}
+  api_key_env: ERGON_MODEL_KEY
+  max_tokens: 1024
+
+transports:
+  - kind: a2a
+    host: 127.0.0.1
+    port: ${ERGON_A2A_PORT}
+    auth:
+      jwks_url: ${ERGON_JWKS_URL}
+      issuer: ${ERGON_ISSUER}
+      audience: ${ERGON_AUDIENCE}
+
+tools:
+  provider: liminal
+  liminal:
+    url: ${ERGON_LIMINAL_URL}
+    token_env: ERGON_LIMINAL_TOKEN
+  allow: ["files.*"]
+
+memory:
+  personal: techne

@@ -1,0 +1,92 @@
+# Prudence as a daedalus bundle (tenishai/agents#51, Fates design step 1): she reads
+# files and runs the PR's tests (review.run, as the runner user), on either engine.
+# prudence/review-daedalus.sh sets the PRUDENCE_* variables and runs it. `daedalus run prudence` directly loads with
+# no PRUDENCE_MODEL: model.id defaults to the tier word "best", resolved through
+# DAEDALUS_TIERS if it names a deployment's tiers file (daedalus.tiers,
+# tenishai/daedalus#129); otherwise it needs PRUDENCE_MODEL pinned.
+name: prudence
+card: agent-card.json
+# Her judgment alone (issue 86): the Claude Code seat's instructions are in seat.md,
+# which this bundle doesn't load. What she can do here (review-only.md) is in the brief.
+persona: persona.md
+# Seconds one task may run before daedalus fails it (704): a full review of a large PR runs past daedalus's 600 s default (techne-next PR 203, 2026-11-29); the wrapper bundle she ran from before ergon issue 37 had 3600. It stays under cabal's step_timeout_s (5400), so cabal still sees the timeout.
+task_timeout: "${PRUDENCE_TASK_TIMEOUT:-3600}"
+model:
+  # A LiteLLM route, a full Claude Code model id, or a tier word (fast/balanced/best),
+  # resolved through the deployment's DAEDALUS_TIERS file. The claude-code engine reads
+  # engine.claude_code.model instead, and only records this. review-daedalus.sh sets
+  # PRUDENCE_MODEL itself in pinned or default mode, and leaves it unset in tier mode, so
+  # the default here -- "best" -- is what resolves.
+  id: "${PRUDENCE_MODEL:-best}"
+  max_tokens: "${PRUDENCE_MAX_TOKENS:-16384}"
+transports:
+  - kind: cli
+tools:
+  provider: mcp
+  servers:
+    - name: review
+      command: ["${PRUDENCE_PYTHON:-python3}", "${PRUDENCE_HOME:-.}/review_mcp.py"]   # an argv list
+      env:
+        PRUDENCE_POST: "${PRUDENCE_POST:-}"
+        PRUDENCE_REPO: "${PRUDENCE_REPO:-}"
+        PRUDENCE_PR: "${PRUDENCE_PR:-}"
+        PRUDENCE_SHA: "${PRUDENCE_SHA:-}"
+        PRUDENCE_ENGINE: "${PRUDENCE_ENGINE:-litellm}"
+        PRUDENCE_MODEL_LABEL: "${PRUDENCE_MODEL_LABEL:-default}"
+        PRUDENCE_POST_STATUS: "${PRUDENCE_POST_STATUS:-}"
+        PRUDENCE_GH_TOKEN_FILE: "${PRUDENCE_GH_TOKEN_FILE:-}"
+        PRUDENCE_FOOTER_NOTE: "${PRUDENCE_FOOTER_NOTE:-}"
+        PRUDENCE_PERSONA_SHA: "${PRUDENCE_PERSONA_SHA:-}"
+        PRUDENCE_PERSONA_MODE: "${PRUDENCE_PERSONA_MODE:-}"
+        PRUDENCE_RUNNER: "${PRUDENCE_RUNNER:-}"
+        # Where run() finds a task's checkout to copy to the runner (issue 208).
+        PRUDENCE_WORKSPACES: "${PRUDENCE_WORKSPACES:-}"
+        PRUDENCE_SETUP: "${PRUDENCE_SETUP:-auto}"
+        PRUDENCE_SETUP_PYTHON: "${PRUDENCE_SETUP_PYTHON:-python3}"
+        PRUDENCE_SETUP_EXTRAS: "${PRUDENCE_SETUP_EXTRAS:-dev}"
+        PRUDENCE_SETUP_TIMEOUT: "${PRUDENCE_SETUP_TIMEOUT:-900}"
+        PRUDENCE_EXEC_TIMEOUT: "${PRUDENCE_EXEC_TIMEOUT:-300}"
+        # The MCP client starts this server with only HOME, LOGNAME, PATH, SHELL, TERM and USER
+        # plus this block, so a proxy must be passed on here for gh to reach GitHub where egress
+        # goes only through one (ergon's Kubernetes render). Empty means unset, to gh and Python.
+        HTTPS_PROXY: "${HTTPS_PROXY:-}"
+        HTTP_PROXY: "${HTTP_PROXY:-}"
+        NO_PROXY: "${NO_PROXY:-}"
+  # Each task names its workspace, a folder under this parent holding src/ (the checkout);
+  # review-daedalus.sh passes it with --metadata, cabal with the task (agents#171).
+  workspace:
+    parent: "${PRUDENCE_WORKSPACES:-.}"
+  # Where her post goes comes from the task, never from her or the code she runs.
+  bind:
+    review.post_review: {repo: review.repo, pr: review.pr, sha: review.sha, note: review.note}
+    # Which checkout run() gives the runner: the task's own (issue 208).
+    review.run: {workspace: daedalus_workspace}
+  builtin:
+    files:
+      roots: ["{workspace}/src"]
+      max_bytes: "${PRUDENCE_READ_BYTES:-40000}"   # one read must not swamp a small model's context
+  # No exec builtin: PR code runs only through review.run, as the runner user, which
+  # holds no credentials (issue 211). review.run exists only when the launcher found a
+  # runner, and review.post_review only when PRUDENCE_POST=1 (review_mcp.py).
+  allow: ["files.read", "files.list", "files.search", "review.run", "review.post_review"]
+  max_steps: "${PRUDENCE_MAX_STEPS:-80}"
+  on_exhausted: "${PRUDENCE_ON_EXHAUSTED:-wrap_up}"
+  # Stop reading before a local model server's memory ceiling. The default is
+  # effectively no limit; set it for a small model (prudence/README.md).
+  context_tokens: "${PRUDENCE_CONTEXT_TOKENS:-1000000000}"
+memory:
+  # Her own lessons, from techne at TECHNE_HOME (the image: its /techne volume), 5 of
+  # them recalled on the PR's title and changed paths (review-daedalus.sh, --recall).
+  personal: "${PRUDENCE_MEMORY:-none}"
+  team: none
+approvals:
+  ceiling:
+    write: false
+    exec: false
+engine:
+  claude_code:
+    builtin_tools: []   # her tools are the ones above; Claude Code's own stay off
+    # Empty (not a default id) so tier mode can leave this unset and let daedalus fill
+    # it from the tier's entry; review-daedalus.sh sets PRUDENCE_CLAUDE_MODEL itself
+    # (a full Claude model id, never an alias) in pinned or default mode.
+    model: "${PRUDENCE_CLAUDE_MODEL:-}"

@@ -1,0 +1,130 @@
+"""`ergon render` and `ergon apply` for Fate seats on Claude Code, signed in with the
+operator's Claude subscription (ergon issue 179)."""
+import pytest
+
+from ergon import k8s_apply
+from ergon.config import ConfigError, load
+from ergon.k8s import CLAUDE_HOSTS, CLAUDE_QUIET, Render
+
+from test_fates import home, release  # noqa: F401  (fixtures)
+from test_k8s import IMAGE, by_kind, rendered, set_file
+from test_k8s_apply import FakeKubectl
+
+
+
+def seat(files, name):
+    (dep,) = [d for d in by_kind(files, "Deployment") if d["metadata"]["name"] == name]
+    return dep["spec"]["template"]["spec"]
+
+
+def env(spec):
+    return {e["name"]: e.get("value", e.get("valueFrom")) for e in spec["containers"][0]["env"]}
+
+
+def acl(files):
+    import yaml
+    (cm,) = [d for d in by_kind(files, "ConfigMap") if "acl.yaml" in d.get("data", {})]
+    return yaml.safe_load(cm["data"]["acl.yaml"])["default"]["allowed_domains"]
+
+
+def test_a_claude_code_fate_has_its_own_login_in_its_home(tmp_path, release, home):
+    _, files = rendered(tmp_path, release, engine="claude-code", model="")
+    dirs = set()
+    for name in ("constance", "temperance", "prudence"):
+        spec = seat(files, name)
+        e = env(spec)
+        home_dir = f"/data/fates/homes/{name}"
+        assert e["CLAUDE_CONFIG_DIR"] == f"{home_dir}/claude" and e[CLAUDE_QUIET] == "1"
+        dirs.add(e["CLAUDE_CONFIG_DIR"])
+        assert e["DAEDALUS_ENGINE"] == "claude-code"
+        assert not any(k.startswith(("ERGON_MODEL", "OPENAI_")) for k in e)  # no gateway, no key
+        assert "HTTPS_PROXY" in e  # reaches Anthropic only through the proxy
+        # The config dir is inside the seat's own writable home, not a mount of its own.
+        (mount,) = [m for m in spec["containers"][0]["volumeMounts"] if m["mountPath"] == home_dir]
+        assert not mount.get("readOnly")
+        assert not [m for m in spec["containers"][0]["volumeMounts"] if "claude" in m["mountPath"]]
+    assert len(dirs) == 3
+    assert set(CLAUDE_HOSTS) <= set(acl(files))
+    assert not [s for s in by_kind(files, "Secret") if "model" in s["metadata"]["name"]]
+
+
+def test_a_gateway_set_reaches_no_claude_host(tmp_path, release, home):
+    _, files = rendered(tmp_path, release)
+    assert not set(CLAUDE_HOSTS) & set(acl(files))
+    assert "CLAUDE_CONFIG_DIR" not in env(seat(files, "temperance"))
+    assert "HTTPS_PROXY" not in env(seat(files, "temperance"))
+
+
+def test_claude_code_seats_carry_no_config_files(tmp_path, release, home):
+    # (A claude-code wright is refused in test_k8s_wright's test_a_wright_seat_that_cant_run_is_refused.)
+    cfg = tmp_path / "cc"
+    cfg.mkdir()
+    p = set_file(tmp_path, release, engine="claude-code", model="", extra=f'[claude_code]\nconfig = "{cfg}"\n')
+    with pytest.raises(ConfigError, match="doesn't carry the set's Claude Code config files"):
+        Render(load(p), "fates")
+
+
+class LoginKubectl(FakeKubectl):
+    def __init__(self, *, ready=0, status=0, **kw):
+        super().__init__(**kw)
+        self.ready, self.status = ready, status
+
+    def _answer(self, args, stdin):
+        a = list(args)
+        if "rollout" in a:
+            return self.ready, ""
+        if "exec" in a and "auth" in a:
+            return self.status, ""
+        return super()._answer(args, stdin)
+
+
+@pytest.mark.parametrize("ready,status,said", [
+    (0, 0, "prudence is signed in to Claude"),
+    (0, 1, "kubectl -n fates exec -it deploy/temperance -- claude auth login"),
+    (1, 1, "isn't ready, so its Claude login wasn't checked"),
+])
+def test_apply_says_whether_the_seats_are_signed_in(tmp_path, release, home, capsys, ready, status, said):
+    out, _ = rendered(tmp_path, release, engine="claude-code", model="")
+    p = tmp_path / "fates.toml"
+    k = LoginKubectl(ready=ready, status=status, exists=False, secrets={"fates-cabal", "fates-github"},
+                     jobs={})
+    from ergon.state import StateDir
+    StateDir("fates").ensure()
+    StateDir("fates").write_secret("gh-token", "x\n")
+    assert k8s_apply.apply(load(p), "fates", out, kubectl=k) == 0
+    assert said in capsys.readouterr().out
+
+
+def test_apply_checks_no_login_for_a_gateway_set(tmp_path, release, home):
+    out, _ = rendered(tmp_path, release)
+    from ergon.state import StateDir
+    StateDir("fates").ensure()
+    StateDir("fates").write_secret("gh-token", "x\n")
+    k = LoginKubectl(exists=False, jobs={})
+    assert k8s_apply.apply(load(tmp_path / "fates.toml"), "fates", out, kubectl=k) == 0
+    assert not [c for c, _ in k.calls if "auth" in c or "rollout" in c]
+
+
+def test_a_claude_code_fate_with_a_gateway_model_is_refused(tmp_path, release, home):
+    p = set_file(tmp_path, release, engine="claude-code", model="")
+    p.write_text(p.read_text().replace("[fates]\n", '[fates]\nmodels = { temperance = "openai/claude-sonnet-5.5" }\n', 1))
+    with pytest.raises(ConfigError, match="temperance runs on claude-code, so its model is a Claude Code model id"):
+        Render(load(p), "fates")
+
+
+@pytest.mark.parametrize("engine", ["claude-code", "litellm"])
+def test_no_two_seats_share_a_writable_mount(tmp_path, release, home, engine):
+    # ergon issue 153: every pod runs as one uid, so only the mounts keep seats apart. A shared
+    # writable path would let one seat plant what another reads (PR 185 review).
+    kw = {"engine": "claude-code", "model": ""} if engine == "claude-code" else {}
+    _, files = rendered(tmp_path, release, **kw)
+    seen = {}
+    for dep in by_kind(files, "Deployment"):
+        name = dep["metadata"]["name"]
+        if name in ("cabal", "egress-proxy"):
+            continue
+        for m in dep["spec"]["template"]["spec"]["containers"][0].get("volumeMounts", []):
+            if m.get("readOnly") or "subPath" not in m:
+                continue
+            assert m["subPath"] not in seen, f"{name} and {seen.get(m['subPath'])} both write {m['subPath']}"
+            seen[m["subPath"]] = name

@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+# ergon's copy of runner-exec, from tenishai/agents scripts/runner-exec at v0.1.4 (the same
+# file as at v0.1.3; agents issue 208). ergon maintains it from here on.
+"""Run a pull request's code as a separate user that holds no credentials (issue 211).
+
+A seat's launcher runs as `agent`, the user holding the GitHub token file and the
+model key. The PR's own code (its install, its tests, any command a Fate runs against
+it) runs here instead, as `runner`, through one sudo rule (scripts/runner.sudoers):
+
+  sudo -n -u runner runner-exec probe
+  tar -C src -cf - . | sudo -n -u runner runner-exec init [--reap] [--setup auto|none]
+                                        [--python PY] [--extras dev,x]
+  sudo -n -u runner runner-exec run [--timeout S] [--max-bytes N] [--cwd REL] -- ARGV...
+
+A different uid cannot read agent's files (mode 600 under a 700 home) or
+/proc/<pid>/environ of agent's processes, so the token, the model key and a Claude
+Code login stay out of reach. sudo resets the environment; `run` passes on only
+PATH, HOME, TMPDIR and LANG. `init --reap` first kills every process the runner has left
+running, but only when sudo itself ran this script as another user, and never as
+root. Otherwise it prints a "not reaping" note and carries on without killing
+anything. The network is not cut off here (issue 265).
+--ws DIR names the workspace instead of ~/ws; the tests use it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import os
+import pwd
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import threading
+from pathlib import Path
+
+EXTRAS = re.compile(r"[A-Za-z0-9_,-]+")
+
+
+def workspace(arg: str | None) -> Path:
+    return Path(arg) if arg else Path(pwd.getpwuid(os.getuid()).pw_dir) / "ws"
+
+
+def child_env(ws: Path) -> dict[str, str]:
+    venv_bin = ws / "venv" / "bin"
+    return {
+        "PATH": f"{venv_bin}:/usr/local/bin:/usr/bin:/bin",
+        "HOME": str(ws / "home"),
+        "TMPDIR": str(ws / "tmp"),
+        "LANG": "C.UTF-8",
+    }
+
+
+def reap_refusal() -> str | None:
+    """Why `init --reap` must not kill here, or None. SUDO_UID alone proves nothing: it is
+    inherited from any sudo up the tree. So also require that sudo's own command is this
+    script, and never reap as root, where kill(-1) reaches the whole machine."""
+    if os.getuid() == 0:
+        return "running as root"
+    caller = os.environ.get("SUDO_UID", "")
+    if not caller.isdigit() or int(caller) == os.getuid():
+        return "not run by sudo as another user"
+    cmd = os.environ.get("SUDO_COMMAND", "").split()
+    if not cmd or os.path.realpath(cmd[0]) != os.path.realpath(sys.argv[0]):
+        return "sudo's command is not this script"
+    return None
+
+
+def reap() -> None:
+    """Kill every process of this user but this one, so nothing a previous pull request
+    left running (a detached daemon) can touch the next checkout."""
+    why = reap_refusal()
+    if why:
+        print(f"runner-exec: not reaping: {why}", file=sys.stderr)
+        return
+    if os.environ.get("RUNNER_EXEC_REAP_DRY") == "1":  # tests; sudo's env_reset drops it
+        print("runner-exec: would reap", file=sys.stderr)
+        return
+    try:
+        os.kill(-1, signal.SIGKILL)  # never this process, and nothing of another uid
+    except ProcessLookupError:
+        pass
+
+
+def probe(_args: argparse.Namespace) -> int:
+    print(f"runner-exec: uid {os.getuid()} ({pwd.getpwuid(os.getuid()).pw_name})")
+    return 0
+
+
+def init(args: argparse.Namespace) -> int:
+    ws = workspace(args.ws)
+    if not hasattr(tarfile, "data_filter"):
+        print("runner-exec: this python has no tarfile data filter; refusing to unpack", file=sys.stderr)
+        return 2
+    if args.extras and not EXTRAS.fullmatch(args.extras):
+        print(f"runner-exec: --extras is comma-separated names, not '{args.extras}'", file=sys.stderr)
+        return 2
+    if args.reap:
+        reap()
+    shutil.rmtree(ws, ignore_errors=True)
+    for sub in ("src", "home", "tmp"):
+        (ws / sub).mkdir(parents=True, mode=0o700)
+    data = sys.stdin.buffer.read()
+    skipped: list[str] = []
+
+    def keep_safe(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo | None:
+        try:
+            return tarfile.data_filter(member, dest)
+        except tarfile.FilterError:  # a path or link out of the tree: leave it out
+            skipped.append(member.name)
+            return None
+
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
+            tar.extractall(ws / "src", filter=keep_safe)
+    except (tarfile.TarError, OSError) as err:
+        print(f"runner-exec: refusing the checkout archive: {err}", file=sys.stderr)
+        return 2
+    if skipped:
+        print(f"runner-exec: left out {len(skipped)} entries pointing outside the checkout: "
+              + ", ".join(skipped[:10]))
+    src = ws / "src"
+    if args.setup == "none" or not ((src / "pyproject.toml").exists() or (src / "setup.py").exists()):
+        print("runner-exec: unpacked; no project install")
+        return 0
+    return install(ws, args.python, args.extras or "dev")
+
+
+def install(ws: Path, python: str, extras: str) -> int:
+    env, src, venv = child_env(ws), ws / "src", ws / "venv"
+    log = ws / "setup.log"
+    with log.open("w") as out:
+        def step(*argv: str) -> bool:
+            return subprocess.run(argv, cwd=src, env=env, stdout=out, stderr=out).returncode == 0
+        if not step(python, "-m", "venv", str(venv)):
+            print("runner-exec: NOTE — could not create a venv; commands run without the project's dependencies")
+            return 0
+        pip = str(venv / "bin" / "pip")
+        ok = step(pip, "install", "-q", "-e", f".[{extras}]") or step(pip, "install", "-q", "-e", ".")
+        if ok and not step(str(venv / "bin" / "python"), "-c", "import pytest"):
+            ok = step(pip, "install", "-q", "pytest")
+    if not ok:
+        print("runner-exec: NOTE — installing the project failed; tests may not import")
+    tail = log.read_text(errors="replace").splitlines()[-3:]
+    print("\n".join(["runner-exec: installed the project into a venv"] + tail))
+    return 0
+
+
+def run(args: argparse.Namespace) -> int:
+    ws = workspace(args.ws)
+    src = (ws / "src").resolve()
+    if not src.is_dir():
+        print("runner-exec: no checkout here; init first", file=sys.stderr)
+        return 2
+    cwd = (src / args.cwd).resolve()
+    if cwd != src and src not in cwd.parents:
+        print(f"runner-exec: --cwd {args.cwd} is outside the checkout", file=sys.stderr)
+        return 2
+    argv = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
+    if not argv:
+        print("runner-exec: run needs a command", file=sys.stderr)
+        return 2
+    try:
+        proc = subprocess.Popen(argv, cwd=cwd, env=child_env(ws), stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                start_new_session=True)
+    except OSError as err:
+        print(f"runner-exec: could not start {argv[0]}: {err}")
+        return 127
+    chunks: list[bytes] = []
+
+    def pump() -> None:  # read on a thread, so the wait below can end at the exit
+        while block := proc.stdout.read1(65536):
+            chunks.append(block)
+
+    reader = threading.Thread(target=pump, daemon=True)
+    reader.start()
+    try:
+        rc = proc.wait(timeout=args.timeout)
+        timed_out = False
+    except subprocess.TimeoutExpired:
+        timed_out = True
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)  # the whole group: what the command left too
+    except ProcessLookupError:
+        pass
+    if timed_out:
+        proc.wait()
+        rc = 124
+    reader.join(5)  # only a process in another session can still hold the pipe now
+    out = b"".join(list(chunks))
+    if reader.is_alive():
+        out += b"\nrunner-exec: a detached process kept the output open; stopped reading\n"
+    if timed_out:
+        out += f"\nrunner-exec: killed after {args.timeout}s\n".encode()
+    if len(out) > args.max_bytes:
+        out = out[: args.max_bytes] + f"\n[runner-exec: output cut at {args.max_bytes} bytes]\n".encode()
+    sys.stdout.write(out.decode(errors="replace"))
+    return rc
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="runner-exec")
+    parser.add_argument("--ws")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("probe").set_defaults(fn=probe)
+    p = sub.add_parser("init")
+    p.add_argument("--setup", choices=["auto", "none"], default="auto")
+    p.add_argument("--python", default="python3")
+    p.add_argument("--extras", default="dev")
+    p.add_argument("--reap", action="store_true",
+                   help="first kill every process this user left (the launcher passes it)")
+    p.set_defaults(fn=init)
+    r = sub.add_parser("run")
+    r.add_argument("--timeout", type=int, default=300)
+    r.add_argument("--max-bytes", type=int, default=40000)
+    r.add_argument("--cwd", default=".")
+    r.add_argument("argv", nargs=argparse.REMAINDER)
+    r.set_defaults(fn=run)
+    args = parser.parse_args(argv)
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

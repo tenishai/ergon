@@ -1,0 +1,6 @@
+{
+  "name": "agent-b",
+  "description": "A lab agent that can read files.",
+  "version": "0.1.0",
+  "skills": [{"id": "files", "name": "File reader", "description": "A lab agent that can read files."}]
+}

@@ -1,0 +1,6 @@
+{
+  "name": "agent-c",
+  "description": "An agent outside the lab group, with no tools.",
+  "version": "0.1.0",
+  "skills": [{"id": "none", "name": "No tools", "description": "An agent outside the lab group, with no tools."}]
+}

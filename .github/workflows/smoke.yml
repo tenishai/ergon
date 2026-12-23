@@ -1,0 +1,47 @@
+name: smoke
+
+# The suite co-install smoke test (docs/design.md §6a): smoke/run.sh installs
+# ergon's version set (smoke/requirements.txt) from PyPI into one venv and checks
+# every package imports at its pinned release.
+#
+# Runs on push to main, on pull requests to main (fork PRs included), by hand,
+# and weekly. The weekly run is for the dependencies the set doesn't pin: they
+# come from PyPI and can move under an unchanged requirements.txt.
+#
+# GitHub-hosted runners only, so fork PRs run it too: a public repo must not reach a
+# self-hosted runner, because a fork PR runs its own copy of this file.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 9 * * 1"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        python: ["3.12", "3.13"]
+      fail-fast: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up Python ${{ matrix.python }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install uv
+        run: python -m pip install --upgrade uv
+      - name: Co-install smoke test
+        run: sh smoke/run.sh python${{ matrix.python }} "$RUNNER_TEMP/venv"

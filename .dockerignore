@@ -1,0 +1,12 @@
+# image/Dockerfile copies only these.
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!src
+!image/fates_entry.py
+!image/runner-exec
+!image/runner.sudoers
+!image/pi/package.json
+!image/pi/package-lock.json
+!image/toolchains

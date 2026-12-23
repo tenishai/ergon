@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tenish-ergon"
+version = "0.1.0"
+description = "Run the tenish suite (cabal, liminal, daedalus agents) on one machine as supervised processes."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+# ergon's version set: exactly smoke/requirements.txt (tests/test_pins.py keeps the two
+# identical). CI resolves it from PyPI. daedalus's claude-code extra is for agents with
+# engine = "claude-code"; with kobo 0.3.86 it resolves to mcp 1.30 (issue 34). daedalus's pi extra
+# (mcp>=2.2, for the bridge that serves daedalus tools to pi) can't join it while kobo holds
+# mcp<2, so a pi agent here runs on pi's own tools only; with daedalus tools it fails, naming
+# the extra.
+dependencies = [
+    "tenish-techne[vectors,security]==0.20.0",
+    "tenish-cabal[full]==0.7.1",
+    "tenish-liminal[memory]==0.12.0",
+    "tenish-daedalus[techne,a2a,claude-code]==0.18.0",
+    "tenish-kobo==0.3.86",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pyyaml>=6"]
+
+[project.scripts]
+ergon = "ergon.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ergon"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

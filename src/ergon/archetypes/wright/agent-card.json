@@ -1,0 +1,18 @@
+{
+  "name": "Wright",
+  "description": "A coding agent: takes one task on a git repository, changes the code on a branch, runs the tests for what it touched and pushes the branch. It never pushes to main and never force-pushes.",
+  "version": "0.1.0",
+  "provider": { "organization": "tenishai", "operator": "tenishai" },
+  "capabilities": ["code.change", "code.test", "git.push"],
+  "skills": [
+    {
+      "id": "code",
+      "name": "Change code and push a branch",
+      "description": "Clones or opens the repository, makes the smallest change the task needs on a branch named for it, runs the tests for the code it touched, commits and pushes the branch, and reports the branch, the commit and the test result.",
+      "tags": ["code", "git", "tests"]
+    }
+  ],
+  "memory": { "personal": "none: the task brief carries what the wright needs", "shared": "none" },
+  "runtimes": ["daedalus-pi", "daedalus-claude-code"],
+  "persona": "./persona.md"
+}

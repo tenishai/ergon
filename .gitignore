@@ -1,0 +1,7 @@
+scratch*.txt
+CLAUDE.local.md
+smoke/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/

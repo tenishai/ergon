@@ -1,0 +1,65 @@
+# 12 Glossary
+
+Every named thing in ergon and bento, in a sentence or two, with where to read more. Our own
+components come first, then the Kubernetes and outside pieces they're built on.
+
+## Our components
+
+| Term | What it is |
+|---|---|
+| **agents** (repo) | The private repo the Fates and the primus came from. ergon now ships its own copy of the Fates (`src/ergon/archetypes/fates/`); a set uses agents only if `[fates] agents` names a release tag. |
+| **apply** (`ergon apply`) | Puts a rendered set into a cluster, creates its Secrets and waits for its Jobs. [07](07-ergon-on-kubernetes.md#apply) |
+| **archetype** | An agent definition ergon ships: the Fates, the primus and a wright. A set file names one with `archetype =`. |
+| **bab** | One allow / approve / deny decision per tool call, on OpenFGA. In bento. |
+| **bento** | The whole suite in one container: k3s inside Docker, with kobo, cabal, liminal, agentgateway, sero and bab installed. [08](08-bento.md) |
+| **bundle** | One daedalus agent as a directory: `agent.yaml`, `persona.md`, `agent-card.json`, optional tools and skills. |
+| **cabal** | The broker every task goes through: checks the caller's token, records the task, dispatches it over A2A, schedules work, runs the PR review engine and meters model spend. One per set. |
+| **cbl** | cabal's command line. `ergon cbl --set <set> ...` runs it against a set's cabal with the operator's login. |
+| **Claude login dir** | A Claude Code config directory holding a Claude subscription login, plus the `CLAUDE.md`, settings and hooks Claude Code loads. Under `ergon up` a set's Claude Code agents share one (`~/.ergon/<set>/claude`, signed in with `ergon login`); a rendered Claude Code seat has its own, `claude/` in its home, signed in with `kubectl exec -it ... claude auth login`. |
+| **Constance** | The Fate that checks a claim holds the same everywhere it appears (docs, code, comments), not whether it's true. |
+| **daedalus** | The agent runtime. Loads a bundle, serves it over A2A, and runs its turns on an engine. |
+| **drain** | Telling cabal to start no new tasks and waiting for running ones to end. `ergon apply --drain` and `ergon restart --drain` use it. |
+| **engine** | How daedalus runs an agent's turns: `litellm` (its own loop, any model behind a gateway), `claude-code` (Claude Code through the Agent SDK, on a Claude login) or `pi` (the pi coding agent, used by rendered wrights). |
+| **ergon** | Runs a set: one cabal, one liminal and its agents, as local processes (`ergon up`, `ergon run`) or on Kubernetes (`ergon render`, `ergon apply`). |
+| **the Fates** | The three review agents: Temperance, Constance and Prudence. A labelled PR gets a review round from them. [05](05-fates.md) |
+| **kobo** | The web app where people make, deploy and talk to agents. bento's front page; it configures agentgateway for each agent. |
+| **liminal** | An MCP gateway: one connection per agent, many tool handlers behind it. In a set it serves the shared knowledge stores. |
+| **meter** | cabal counting each task's model tokens by passing the agent's model calls through itself (`[cabal] meter = true`). Not rendered on Kubernetes yet. |
+| **operator** | The person running a set. ergon logs them into cabal and uses that login for admin calls. |
+| **primus** | The seat that leads an `ergon run` job: hands out work, waits, and decides when it's done. It can't write code. [06](06-ergon-run.md) |
+| **profile** | Which seats a render or the image runs: `fates`, `wrights` or `all` (`--profile`, `ERGON_PROFILE`). |
+| **Prudence** | The Fate that reviews a diff for correctness and posts the review on GitHub as `prudence-tenishai`. She can run the PR's tests in a runner pod. Her approval is what a merge is pinned to. |
+| **register Job** | The Job that registers each rendered seat in cabal (`cbl persona graduate`), so cabal can dispatch to it. |
+| **render** (`ergon render`) | Writes a set as Kubernetes manifests. [07](07-ergon-on-kubernetes.md#render) |
+| **render Job** | The Job that runs `ergon fates --bind-all` inside the cluster, writing the Fates' bundles and config onto the set's volume. |
+| **review round** | One pass of the Fates over one PR head, seat by seat in the order the run names (`cbl review start` uses `[cabal.review] seats_default`, Temperance then Prudence when unset; `--seats` replaces the list), run by cabal's review engine. A later seat is skipped when an earlier one fails. A failed run can be queued again as its next round (`cbl review retry`). |
+| **room** | bento's word for one running box and the agents in it. |
+| **runner pod** | A fresh, network-less pod per review in which Prudence runs the PR's code, under gVisor, through `runner-exec`. [07](07-ergon-on-kubernetes.md#the-security-model) |
+| **seat** | One agent's place in a set: "Prudence's seat". On Kubernetes, one Deployment and Service. |
+| **sero** | Secrets on OpenBao. In bento it holds the agents' keys. |
+| **set**, **set file** | A group of agents run together with one cabal and one liminal, described by a TOML file (`ergon.toml`). [04](04-set-file.md) |
+| **techne** | Agent memory in SQLite. Each seat has its own techne home. |
+| **Temperance** | The first and cheapest Fate: checks that what a diff adds is true of the code it ships with. |
+| **workspace** | The checkout of a PR that a review runs in, under the set's `workspaces/`, read-only to the seats. |
+| **wright** | A coding agent. Rendered wrights run pi and push branches over SSH. |
+
+## What they're built on
+
+| Term | What it is, and how we use it |
+|---|---|
+| **A2A** | The agent-to-agent protocol cabal and daedalus speak: a task is sent, worked and answered over HTTP. |
+| **admission policy** | A Kubernetes `ValidatingAdmissionPolicy`: rules the API server checks before it accepts an object. Ours holds every pod in the runners namespace to the rendered runner template. |
+| **agentgateway** | An open-source gateway for models and MCP tools. In bento, kobo gives each agent a key and a spend limit on it. Rendered ergon sets don't use it yet. |
+| **Claude Code** | Anthropic's coding agent. daedalus's `claude-code` engine drives it; on a Claude subscription its usage counts against the plan, not per-token API spend. |
+| **config hash** | An annotation ergon puts on a Deployment with a hash of its ConfigMap, so a changed config restarts the pod. Used for cabal, the Fate seats, the egress proxy and wrights. |
+| **gVisor**, **RuntimeClass** | gVisor runs a pod against a user-space kernel, so code in it can't reach the host's kernel directly. A RuntimeClass named `gvisor` selects it; runner pods require it. |
+| **init step** | A seat's short first container that makes its directories on the volume before the seat starts. |
+| **k3s** | A small, single-binary Kubernetes. bento and our scratch clusters run it inside a Docker container. |
+| **kube-dns** | The cluster's DNS. Every pod may reach it, even under deny-all egress. |
+| **LiteLLM gateway** | An OpenAI-compatible proxy in front of model providers, with a budgeted key per use. Our house one serves the `fates` and `wrights` keys. A gateway seat calls it by IP. |
+| **MCP** | Model Context Protocol: how an agent reaches tools. A daedalus bundle lists its MCP servers; tool servers it starts see only part of the environment ([11](11-egress.md#gotchas)). |
+| **NetworkPolicy** | Kubernetes rules on which pods a pod may connect to or accept from, by label, namespace or IP. ergon denies all egress, then opens each role's paths. |
+| **pi** | A coding agent that daedalus can run as an engine. Rendered wrights use it. |
+| **Pod Security Standard** (`restricted`) | A namespace label that makes the API server refuse pods that run as root, escalate privilege, keep capabilities or skip seccomp. The set's namespace enforces it, and so does the runners namespace when there is one. |
+| **PVC**, **subPath** | A PersistentVolumeClaim is the set's one volume. A subPath mounts one directory of it, which is how each seat sees only its own parts. |
+| **Smokescreen** | Stripe's HTTP CONNECT proxy that allows or refuses each connection by hostname. A set's only way to the internet. [11](11-egress.md) |

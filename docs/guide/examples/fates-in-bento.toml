@@ -1,0 +1,65 @@
+# The three Fates in your own bento, on your own Claude login, reviewing your repos.
+# Walkthrough: docs/guide/13-first-install.md. Replace every <...> before you render.
+#
+# Render and apply from the machine that runs bento:
+#   export ERGON_KUBECTL="docker exec -i bento kubectl"
+#   ergon render fates-in-bento.toml --profile fates -o rendered
+#   ergon apply fates-in-bento.toml rendered --profile fates
+
+[set]
+name = "fates"                     # the namespace too; the paths below assume "fates"
+
+[deploy]
+image = "ghcr.io/tenishai/ergon:<version>"
+storage = "5Gi"
+# No api_server: render and apply read the k3s API's address from the cluster, through
+# ERGON_KUBECTL, so set that before rendering.
+
+[cabal]
+port = 7400
+# The file in ~/.ergon/fates/secrets/ that holds the reviewer account's GitHub token.
+# cabal watches your repos with it, and Prudence posts her reviews with it.
+github_token_secret = "gh-token"
+
+[cabal.review]
+enabled = true
+max_running = 1                    # one review at a time
+label = "ready-for-review"         # add this label to a PR to start a review
+watch_poll_seconds = 60
+github_token_env = "GH_TOKEN"
+seats_default = ["constance", "temperance", "prudence"]  # Prudence gets the last prepass seat's report: Temperance's
+seat_kinds = { constance = "prepass", temperance = "prepass", prudence = "github_review" }
+# The GitHub login Prudence posts as: whose review on the PR counts as hers. It must be the
+# account that owns the gh-token above. Default "prudence-tenishai".
+review_logins = { prudence = "<reviewer account login>" }
+prepare_command = ["env", "FATES_WORKSPACES=/data/fates/workspaces", "/data/fates/fates/agents-builtin/scripts/fates-dispatch.sh", "--prepare-only", "--notes", "{notes}", "--prepass", "{prepass}", "{seat}", "{repo}", "{pr}", "{sha}"]
+cleanup_command = ["env", "FATES_WORKSPACES=/data/fates/workspaces", "/data/fates/fates/agents-builtin/scripts/fates-cleanup.sh", "{workspace}"]
+
+# One table per repo the Fates watch. merge = false: they review, a person merges.
+[cabal.review.repos."<owner>/<repo>"]
+merge = false
+
+[fates]
+post = true                        # Prudence posts her review on the PR
+runner = "pod"                     # Prudence runs the PR's tests in a fresh gVisor pod
+
+[[agent]]
+name = "constance"
+fate = "constance"
+engine = "claude-code"
+port = 9201
+group = "fates"
+
+[[agent]]
+name = "temperance"
+fate = "temperance"
+engine = "claude-code"
+port = 9202
+group = "fates"
+
+[[agent]]
+name = "prudence"
+fate = "prudence"
+engine = "claude-code"
+port = 9203
+group = "fates"

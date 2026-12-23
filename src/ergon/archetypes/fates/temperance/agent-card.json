@@ -1,0 +1,22 @@
+{
+  "_note": "Draft A2A-style identity manifest, mirroring constance/agent-card.json (Phase 1 uses identity + capabilities only; no live A2A endpoint yet).",
+  "name": "Temperance",
+  "description": "The pre-pass. Reads what a diff ADDS and asks whether it is true of the code it ships with. Cheapest of the three seats and the first to run: Temperance checks a new assertion, Constance checks a claim's constancy, Prudence checks a diff's correctness.",
+  "version": "0.1.0",
+  "provider": { "organization": "tenishai", "operator": "tenishai" },
+  "capabilities": ["assertion-audit.added-claims", "assertion-audit.correction-risk"],
+  "skills": [
+    {
+      "id": "prepass-diff",
+      "name": "Pre-pass a diff's added assertions",
+      "description": "Enumerates every assertion a diff adds — code comments, docstrings, test names, commit message, PR body — and establishes each by a read-only probe recorded in the report, classing it CONFIRMED / WRONG / RISKY / MECHANICAL. Treats a rewritten assertion as the high-risk case, because the author measures the version being fixed and not the fix. Read-only by design: a claim needing a mutation or a suite run is reported RISKY with the exact command, not guessed at."
+    }
+  ],
+  "memory": {
+    "personal": "techne — per-agent TECHNE_HOME (episodic; she learns which assertion SHAPES turn out false)",
+    "shared": "none yet — no team sync until a second instance or machine exists"
+  },
+  "runtimes": ["standalone-claude-code"],
+  "persona": "./persona.md",
+  "spec": "../TEMPERANCE-SPEC.md"
+}

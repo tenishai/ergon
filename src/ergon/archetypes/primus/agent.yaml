@@ -1,0 +1,84 @@
+# The primus seat as a daedalus bundle (ergon issue 48; the design is docs/primus-seat.md).
+# ergon's copy, from tenishai/agents primus/ at v0.1.4 (see ../README.md); ergon maintains it now.
+# A long-lived Claude Code agent whose only tools are the work ledger: it turns a brief into
+# worker tasks, reads their outcomes, answers or raises questions and finishes the run. It is
+# shipped with ergon in src/ergon/archetypes/primus/. The model has a
+# default (claude-opus-5-5) that PRIMUS_MODEL and PRIMUS_CLAUDE_MODEL override, so no tiers
+# file is needed. PRIMUS_PYTHON (an interpreter that can `import ergon`) is set by `ergon run`
+# (ergon PR 89). The ERGON_*
+# variables below: `ergon run` sets ERGON_LEDGER_TOKEN, ERGON_RUN_ID, ERGON_PRIMUS and
+# ERGON_ROOT_TASK_FILE, ERGON_FINISH_FILE when the run has a finish file, and ERGON_ROOT_TASK
+# on a resume only (src/ergon/run.py). The run's budget is the root task's in cabal (issue 109),
+# so there is no ERGON_RUN_BUDGET. ERGON_FINISH_FILE is the file `finish`
+# writes: a run ends only when it exists, so a bundle that does not pass it through can never
+# finish a run, and the run exits 75 as quiet instead. Of the ledger server's variables, `ergon up` alone sets only
+# ERGON_CABAL_URL; the a2a transport's come from ERGON_A2A_PORT, ERGON_JWKS_URL, ERGON_ISSUER
+# and ERGON_AUDIENCE, which ergon sets for every agent.
+name: primus
+card: agent-card.json
+persona: persona.md
+task_timeout: "${PRIMUS_TASK_TIMEOUT:-1800}"
+model:
+  # A concrete model id, not a tier word, so no tiers file is needed. The claude-code engine
+  # reads engine.claude_code.model instead, and only records this; both defaults agree.
+  id: "${PRIMUS_MODEL:-claude-opus-5-5}"
+  max_tokens: "${PRIMUS_MAX_TOKENS:-16384}"
+# ergon waits for the agent card on ERGON_A2A_PORT and cabal dispatches over A2A, so the seat
+# serves a2a. No cli: it is an interactive REPL and a supervised process has no terminal.
+# Every value comes from an ERGON_* variable that ergon sets for this agent alone.
+transports:
+  - kind: a2a
+    host: 127.0.0.1
+    port: ${ERGON_A2A_PORT}
+    auth:
+      jwks_url: ${ERGON_JWKS_URL}
+      issuer: ${ERGON_ISSUER}
+      audience: ${ERGON_AUDIENCE}
+tools:
+  provider: mcp
+  servers:
+    - name: ledger
+      # The interpreter must be able to import ergon, as the Prudence server needs PRUDENCE_PYTHON.
+      command: ["${PRIMUS_PYTHON:-python3}", "-m", "ergon.ledger_mcp"]   # an argv list
+      # The server reads its configuration from this environment, never from tool arguments.
+      env:
+        ERGON_CABAL_URL: "${ERGON_CABAL_URL:-}"
+        ERGON_LEDGER_TOKEN: "${ERGON_LEDGER_TOKEN:-}"
+        ERGON_RUN_ID: "${ERGON_RUN_ID:-}"
+        ERGON_PRIMUS: "${ERGON_PRIMUS:-}"
+        ERGON_ROOT_TASK: "${ERGON_ROOT_TASK:-}"
+        ERGON_ROOT_TASK_FILE: "${ERGON_ROOT_TASK_FILE:-}"
+        ERGON_FINISH_FILE: "${ERGON_FINISH_FILE:-}"
+        ERGON_PRIMUS_SUB: "${ERGON_PRIMUS_SUB:-}"
+        ERGON_CONSULT_TIMEOUT_S: "${ERGON_CONSULT_TIMEOUT_S:-}"
+  # Exactly the nine ledger tools. An empty list would deny everything; a name not listed is
+  # refused when the tools are listed and again at call time.
+  allow:
+    - ledger.create_task
+    - ledger.outcome
+    - ledger.inbox
+    - ledger.answer
+    - ledger.ask
+    - ledger.brief
+    - ledger.finish
+    - ledger.consult
+    - ledger.wait_for
+  max_steps: "${PRIMUS_MAX_STEPS:-60}"
+  on_exhausted: "${PRIMUS_ON_EXHAUSTED:-wrap_up}"
+memory:
+  # The ledger is the seat's memory: each wake starts cold (persona.md).
+  personal: none
+  team: none
+approvals:
+  ceiling:
+    write: false
+    exec: false
+  gates:
+    # Refuses any Claude Code built-in (they are named claude.<Tool>), in case one is ever
+    # added to builtin_tools by mistake.
+    - match: "claude.*"
+engine:
+  claude_code:
+    builtin_tools: []        # none: no Read, Edit, Write, Bash or git
+    permission_mode: dontAsk # nothing is ever asked of anyone
+    model: "${PRIMUS_CLAUDE_MODEL:-claude-opus-5-5}"

@@ -1,0 +1,50 @@
+# 09 Troubleshooting
+
+Problems we have actually hit, and what fixed them.
+
+## ergon
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `ergon down` exits 75 | Tasks are running; it names them | Wait, `--drain`, or `--force` (they fail) |
+| A restart leaves the set down (seen before issue 60 was fixed on 2026-12-07) | The down half failed, so the up half never ran | Start it again: `nohup ergon up <set file> >> ~/.ergon/<set>/logs/ergon-up.log 2>&1 < /dev/null & disown`, then `ergon status --set <set>` |
+| `status` right after a restart still shows old pids | `down && nohup up & disown` backgrounds the whole `&&` list | Run `ergon down --set <set>` on its own, then start `up` |
+| An agent shows busy but nothing happens | Its daedalus process is wedged | `pgrep -P <daedalus pid>`: no child process means wedged, not working. Cancel the task, then restart |
+| `up` refuses: config dir not logged in | A claude-code set needs its own login | `ergon login <set file>` |
+| `up` refuses: Fates not rendered for agents vX | `[fates]` changed, or never rendered | `ergon fates <set file>` |
+| `pip install "ergon @ git+..."` fails with no matching distribution | The distribution is `tenish-ergon` | `pip install "tenish-ergon @ git+https://github.com/tenishai/ergon@<sha>"` |
+| Long tasks fail after 30 s | cabal's own dispatch timeout | Leave `[cabal] dispatch_timeout_s` unset (ergon sends 12 h) or set your own |
+| Scheduled tasks stop booking after a few weeks | The operator login that signs bookings expired | Restart the set within ~3 weeks, or raise `operator_token_ttl_s` |
+| Model calls fail with the meter on | cabal doesn't answer at `/meter`, or a litellm source has no `api_base` | Use cabal 0.7.1+, and give every metered source an `api_base` |
+| A task ends `failed` with reason 702 | The meter refused it for budget | Raise the budget, or the gateway key's limit |
+| An agent's answer to a question does nothing | The set was down; cabal starts the answered task at its next tick and fails it if the agent is down | Bring the set up, answer, wait for the task to end, then stop |
+
+## Reviews
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| The label was removed but no review ran | The head moved, or a run for that head already ended other than `failed` | Push, then label again |
+| A run fails at a prepass seat | Its reply had no `## Verdict` with an "N wrong" count | Read the seat's task (`ergon cbl task <id>`); it's retried once automatically |
+| Prudence "failed" though she wrote a review | Her seat kind is `github_review`, which passes only on a posted review, and she didn't post (her token can't post, or `review_logins` names another account) | Fix the token or `review_logins`. A set that shouldn't post needs `[fates] post = false` and `seat_kinds` prudence `"reply_review"`, as the image and `ergon init` write; `ergon check` refuses `post = false` with `github_review` (issue 68) |
+| A review's checkout is left behind | No `cleanup_command`, and none could be derived | Give `[cabal.review] cleanup_command`, or use `fates-dispatch.sh --prepare-only` so ergon derives it |
+
+## Kubernetes (`render` / `apply`)
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `apply` refuses the directory | It doesn't match what `render` writes for the set now | Render again after any set-file change |
+| `apply` waits 600 s on a Job | A Job's pod can't start (issue 168) | `kubectl describe` the Job's pod; fix and apply again |
+| A seat can't reach a host | Deny-all egress | Add the host to `[deploy] proxy_allow`, if it should be reachable at all |
+| gVisor pod refused with `hostUsers: false` | The kubelet refuses that combination | Use one or the other |
+
+## bento
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Never turns healthy | A phase failed | Find `FAILED` in the newest `config/logs/install-*.log`; lines starting `[N]` say why |
+| Healthy, but chat fails | A wrong model setting (the install never calls the model) | `MODEL_BASE` must not be `localhost`; the server must listen on the network; check the key |
+| `onigiri` shows failed in kobo | Its setup step failed | Open it to see which step; if the box is healthy, destroy it and make your own agent |
+| Browser certificate warning | The box makes its own CA | Trust `config/ca.crt` once |
+| Kubernetes certificates expired | They last a year and renew only on restart | Restart the box at least every three months |
+
+Start any bento investigation with `docker exec bento bento-check`.

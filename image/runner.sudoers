@@ -1,0 +1,3 @@
+# The one thing `agent` may run as `runner` (agents issue 208, from agents scripts/runner.sudoers):
+# image/runner-exec, which runs a pull request's code where agent's credentials can't be read.
+agent ALL=(runner) NOPASSWD: /opt/ergon-fates/runner-exec
