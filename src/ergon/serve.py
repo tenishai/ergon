@@ -18,8 +18,14 @@ review run (a wright coding, or a question) is keyed by its cabal task id: cabal
 no PR, so v1 doesn't join a wright's task to the PR it later opens.
 
 The MCP wire is JSON-RPC over HTTP POST, answered as `application/json` (the Streamable HTTP
-transport without a stream), written by hand for the reason ledger_mcp.py gives (issue 4). Every
-tool here only reads.
+transport without a stream), written by hand for the reason ledger_mcp.py gives (issue 4).
+
+Two tools write (issue 50): `request_review` and `cancel`. Their limits are held here, from the
+set's [serve] table, not left to the chat model: a repo outside `review_repos` is refused, and so
+is a review past `max_open_reviews` or `max_reviews_per_day`. Those caps count only reviews
+started through this server, which records each run it starts in the set's state dir
+(`serve/reviews.jsonl`), because cabal records every request as the operator. `cancel` stops only
+a review run or a task in the set's own cabal, for one of the set's agents.
 
 Security: off loopback the server refuses to start without ERGON_SERVE_TOKEN, and with a token
 every request but /healthz must carry it as a bearer. On loopback without a token, a request
@@ -67,6 +73,9 @@ PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26")
 SA_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 #: cabal's caller for the seat tasks a review run dispatches.
 REVIEW_CALLER = "cabal:reviews"
+#: A review run in one of these states counts against `max_open_reviews`.
+OPEN_RUN_STATES = ("queued", "running", "merging")
+CANCEL_REASON = "canceled from chat (ergon serve)"
 
 GROUPS = ("needs_you", "in_progress", "done_today")
 
@@ -125,6 +134,12 @@ class GitHub:
             raise SourceError(f"GitHub answered {exc.code} to {path}", exc.code) from exc
         except (urllib.error.URLError, OSError, ValueError) as exc:
             raise SourceError(f"GitHub unreachable: {exc.__class__.__name__}") from exc
+
+    def head(self, repo: str, number: int) -> tuple[str, str]:
+        """(state, full head sha) of a PR, read afresh: a review names the head it reviews."""
+        pull = self._get(f"/repos/{repo}/pulls/{number}")
+        state = "merged" if pull.get("merged") else str(pull.get("state", ""))
+        return state, str((pull.get("head") or {}).get("sha", ""))
 
     def pr(self, repo: str, number: int) -> dict[str, Any]:
         key = f"{repo}#{number}"
@@ -246,6 +261,13 @@ class Housed:
     state: StateDir
     in_cluster: bool = False
     pods: Pods = field(default_factory=Pods)
+    #: Held from a review cap's check to the record of the run it allowed, so two requests at
+    #: once can't both pass a cap with one place left.
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+
+    @property
+    def review_log(self) -> Path:
+        return self.state.root / "serve" / "reviews.jsonl"
 
     def cabal(self) -> Cabal:
         """A client for the set's cabal with the operator login, read afresh each time, since
@@ -486,6 +508,128 @@ def list_workers(housed: list[Housed], github: GitHub, set: str | None = None) -
     return {"sets": out}
 
 
+# -- the write tools (issue 50) -------------------------------------------------------------
+
+def _pr_key(key: str) -> tuple[str, int]:
+    repo, sep, num = key.rpartition("#")
+    if not sep or "/" not in repo or not num.isdigit() or int(num) < 1:
+        raise ToolError(f"a PR is owner/repo#N, not {key!r}")
+    return repo, int(num)
+
+
+def _started(h: Housed) -> list[dict[str, Any]]:
+    """The reviews this server started for the set, oldest first; a torn line is skipped."""
+    try:
+        lines = h.review_log.read_text().splitlines()
+    except FileNotFoundError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("run_id"):
+            out.append(row)
+    return out
+
+
+def _record(h: Housed, row: dict[str, Any]) -> None:
+    h.review_log.parent.mkdir(parents=True, exist_ok=True)
+    with h.review_log.open("a") as f:
+        f.write(json.dumps(row) + "\n")
+
+
+def request_review(housed: list[Housed], github: GitHub, pr: str, set: str | None = None) -> dict[str, Any]:  # noqa: A002
+    """Ask the set's Fates to review a PR's current head; returns the run at once."""
+    repo, number = _pr_key(pr)
+    chosen = [h for h in _pick(housed, set) if repo in h.set.serve.review_repos]
+    if not chosen:
+        raise ToolError(f"{repo} isn't in [serve] review_repos of "
+                        f"{set or 'any set this ergon serves'}; a person adds it to the set file")
+    if len(chosen) > 1:
+        raise ToolError(f"{repo} is reviewed by more than one set ({', '.join(h.set.name for h in chosen)}); "
+                        "name one with set")
+    h = chosen[0]
+    caps = h.set.serve
+    state, sha = github.head(repo, number)
+    if state != "open":
+        raise ToolError(f"{pr} is {state or 'not open'}; only an open PR is reviewed")
+    cabal = h.cabal()
+    same = next((r for r in cabal.get("/reviews", limit=1000).get("runs", []) if isinstance(r, dict)
+                 and (r.get("repo"), r.get("pr"), r.get("sha")) == (repo, number, sha)), None)
+    if same is not None and same.get("state") != "failed":
+        # cabal would return this run anyway; answering before the caps means a repeat of a
+        # request is never refused for the cap its own first run filled. A failed run is queued
+        # again by cabal, so that one goes through the caps.
+        return {"set": h.set.name, "key": f"{repo}#{number}", "run_id": same.get("id"), "state": same.get("state"),
+                "head": sha[:7], "seats": [st.get("seat") for st in same.get("steps") or []],
+                "note": "this head already has a review run; no new review was started"}
+    with h.lock:
+        started = _started(h)
+        today = datetime.now(UTC).date().isoformat()
+        n_today = sum(1 for r in started if str(r.get("at", "")).startswith(today))
+        if n_today >= caps.max_reviews_per_day:
+            raise ToolError(f"{h.set.name} has started {n_today} reviews from chat today, its "
+                            f"[serve] max_reviews_per_day; ask a person, or wait for tomorrow (UTC)")
+        mine = {r["run_id"] for r in started}
+        # `set` is the tool's argument here, so no set() call in this function.
+        open_ids = {run["id"] for st in OPEN_RUN_STATES
+                    for run in cabal.get("/reviews", state=st, limit=1000).get("runs", [])
+                    if isinstance(run, dict) and run.get("id") in mine}
+        if len(open_ids) >= caps.max_open_reviews:
+            raise ToolError(f"{h.set.name} has {len(open_ids)} reviews from chat still open, its [serve] "
+                            f"max_open_reviews; wait for one to end, or cancel one")
+        got = cabal.call("POST", "/reviews", body={"repo": repo, "pr": number, "sha": sha})
+        got = got if isinstance(got, dict) else {}
+        run = got.get("run") if isinstance(got.get("run"), dict) else {}
+        created = bool(got.get("created"))
+        if created:
+            _record(h, {"run_id": run.get("id"), "repo": repo, "pr": number, "sha": sha,
+                        "at": datetime.now(UTC).isoformat()})
+    log.info("request_review %s#%s at %s in %s: run %s (%s)", repo, number, sha[:7], h.set.name,
+             run.get("id"), "new" if created else "existing")
+    out = {"set": h.set.name, "key": f"{repo}#{number}", "run_id": run.get("id"), "state": run.get("state"),
+           "head": sha[:7], "seats": [st.get("seat") for st in run.get("steps") or []]}
+    if created:
+        out["note"] = "review queued; follow it with get_work"
+    else:
+        out["note"] = "this head already has a review run; no new review was started"
+    return out
+
+
+def cancel(housed: list[Housed], github: GitHub, key: str, set: str | None = None) -> dict[str, Any]:  # noqa: A002
+    """Stop a PR's open review run (key owner/repo#N) or a running task (key: its task id)."""
+    chosen = _pick(housed, set)
+    if "#" in key:
+        repo, number = _pr_key(key)
+        for h in chosen:
+            cabal = h.cabal()
+            runs = [r for st in OPEN_RUN_STATES for r in cabal.get("/reviews", state=st, limit=1000).get("runs", [])
+                    if isinstance(r, dict) and r.get("repo") == repo and r.get("pr") == number]
+            for run in runs:
+                got = cabal.call("POST", f"/reviews/{urllib.parse.quote(str(run['id']), safe='')}/cancel",
+                                 body={"reason": CANCEL_REASON})
+                log.info("cancel review run %s of %s in %s", run["id"], key, h.set.name)
+                return {"set": h.set.name, "key": key, "run_id": run["id"],
+                        "state": ((got or {}).get("run") or {}).get("state"), "seats_stopped": (got or {}).get("aborted")}
+        raise ToolError(f"{key} has no open review run in {set or 'the sets this ergon serves'}")
+    for h in chosen:
+        running = h.cabal().get("/admin/tasks/running").get("tasks", [])
+        task = next((t for t in running if isinstance(t, dict) and t.get("task_id") == key), None)
+        if task is None:
+            continue
+        if task.get("caller_agent") == REVIEW_CALLER:
+            raise ToolError(f"{key} is a review seat's task; cancel the review by its PR key instead")
+        if task.get("target_agent") not in {a.name for a in h.set.agents}:
+            raise ToolError(f"{key} belongs to {task.get('target_agent')}, which isn't one of {h.set.name}'s agents")
+        got = h.cabal().call("POST", f"/admin/tasks/{urllib.parse.quote(key, safe='')}/abort")
+        log.info("cancel task %s (%s) in %s", key, task.get("target_agent"), h.set.name)
+        return {"set": h.set.name, "key": key, "who": task.get("target_agent"),
+                "signalled": (got or {}).get("signalled")}
+    raise ToolError(f"no running task {key!r} in {set or 'the sets this ergon serves'}")
+
+
 def _schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
     return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
 
@@ -501,8 +645,15 @@ TOOLS: list[dict[str, Any]] = [
     {"name": "list_workers", "description": "Groups and seats that can take work, each seat's status and what "
      "it is working on.",
      "inputSchema": _schema({"set": _SET}, [])},
+    {"name": "request_review", "description": "Ask the Fates to review a PR's current head. Returns the run "
+     "id at once; follow it with get_work. Limited to the set's allowed repos and review caps.",
+     "inputSchema": _schema({"pr": {"type": "string", "description": "owner/repo#N"}, "set": _SET}, ["pr"])},
+    {"name": "cancel", "description": "Stop a PR's open review (key owner/repo#N) or a running task "
+     "(key: its id).",
+     "inputSchema": _schema({"key": {"type": "string"}, "set": _SET}, ["key"])},
 ]
-_FUNCS = {"list_work": list_work, "get_work": get_work, "list_workers": list_workers}
+_FUNCS = {"list_work": list_work, "get_work": get_work, "list_workers": list_workers,
+          "request_review": request_review, "cancel": cancel}
 _ARGS = {t["name"]: (set(t["inputSchema"]["properties"]), set(t["inputSchema"]["required"])) for t in TOOLS}
 
 

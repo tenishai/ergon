@@ -369,7 +369,8 @@ def test_mcp_initialize_list_and_call(world):
         assert code == 200 and body["result"]["protocolVersion"] == "2025-03-26"
         assert http(base + "/mcp", {"jsonrpc": "2.0", "method": "notifications/initialized"}, auth) == (202, None)
         code, body = http(base + "/mcp", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, auth)
-        assert [t["name"] for t in body["result"]["tools"]] == ["list_work", "get_work", "list_workers"]
+        assert [t["name"] for t in body["result"]["tools"]] == ["list_work", "get_work", "list_workers",
+                                                             "request_review", "cancel"]
         code, body = http(base + "/mcp", {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                                           "params": {"name": "list_work", "arguments": {}}}, auth)
         res = body["result"]

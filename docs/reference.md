@@ -153,10 +153,21 @@ ergon serve <set file> [<set file> ...] [--listen 127.0.0.1:8090]
 `ergon serve` answers what the named sets are doing, in two forms built by the same code, so they can't disagree (issues 48 and 49). It stores nothing and reads every source afresh on each request.
 
 - `GET /work` returns JSON: one block per set (`?set=<name>` for one), with the seats (status, ready, restarts, age, and what each is working on), the work items grouped as `needs_you`, `in_progress` and `done_today`, and `errors`, which names any source that failed. A failed source's fields come back empty, never stale.
-- `POST /mcp` is an MCP server with three read-only tools: `list_work`, `get_work` (one item, with each reviewer's reply or a task's reply, cut after 4,000 characters, or a question, cut after 500; a cut ends in `...[cut]`) and `list_workers`. It answers JSON-RPC as plain JSON, the Streamable HTTP transport without a stream, so Open WebUI, Claude Code and other MCP clients can connect to it.
+- `POST /mcp` is an MCP server with three read tools, `list_work`, `get_work` (one item, with each reviewer's reply or a task's reply, cut after 4,000 characters, or a question, cut after 500; a cut ends in `...[cut]`) and `list_workers`, and two that write: `request_review` and `cancel` (issue 50). It answers JSON-RPC as plain JSON, the Streamable HTTP transport without a stream, so Open WebUI, Claude Code and other MCP clients can connect to it.
 
 A work item is keyed by its PR (`owner/repo#N`) once cabal has a review run for it, and only the PR's newest run counts. Runs that ended more than 7 days ago are left out. An approved PR waits on your merge, and a failed review waits on you; a task that stopped with a question is keyed by its task id and waits on your answer. A running task that isn't a review seat's is keyed by its task id too: cabal's task rows don't name a PR, so a wright's coding task isn't joined to the PR it opens later. Title, state and checks come from GitHub, cached for 60 seconds, with `GITHUB_TOKEN` or `GH_TOKEN` if set (without one, only public repositories answer). A PR that GitHub shows merged or closed today counts as done today; one closed earlier is left out. "Today" is the UTC day, which in New York starts at 19:00 or 20:00 the evening before.
 
 The seats come from the processes `ergon up` recorded, or, when `ergon serve` runs in the cluster beside a rendered set (`KUBERNETES_SERVICE_HOST` is set and the set has `[deploy]`), from the set's pods through the pod's ServiceAccount, which needs only to list pods in the set's namespace. cabal is read with the operator login in the set's cabal home; that token never leaves for anywhere but cabal.
+
+`request_review` takes a PR as `owner/repo#N`, reads its current head from GitHub, and asks the set's cabal for a review of it; it returns the run id at once. The limits are the set's `[serve]` table, held by the server, not by the chat model:
+
+```toml
+[serve]
+review_repos = ["owner/name"]   # repos whose PRs it may send to the Fates; empty or unset allows none
+max_open_reviews = 2            # reviews it started that may be open at once
+max_reviews_per_day = 10        # reviews it may start per UTC day
+```
+
+The caps count only reviews started through `ergon serve`, which records each run it starts in `~/.ergon/<set>/serve/reviews.jsonl`, because cabal records every request as the operator. A head that already has a run gets that run back, and nothing new is started or counted. `cancel` takes a PR key, and cancels that PR's open review run, or a task id, and aborts that task. It stops only work in the set's own cabal: a task must belong to one of the set's agents, and a review seat's task is stopped by cancelling its review. There is no merge, deploy or restart tool, and no tool that changes a limit.
 
 On loopback it needs no token, and refuses a request whose `Host` or browser `Origin` isn't loopback, so a web page can't read it by rebinding its own name to 127.0.0.1. Anywhere else it refuses to start without `ERGON_SERVE_TOKEN`, and then every request but `GET /healthz` must carry that token as a bearer. One token means cabal records every request as the operator; per-person sign-in comes before a second person uses it.

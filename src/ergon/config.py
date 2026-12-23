@@ -235,6 +235,42 @@ def _run_table(raw: dict) -> RunConfig:
 
 
 @dataclass(frozen=True)
+class ServeConfig:
+    """[serve]: what `ergon serve`'s write tools may do for this set (ergon issue 50). The limits
+    are the server's, not the prompt's: a small chat model will sometimes misread a request."""
+    # Repos (owner/name) whose PRs `request_review` may send to the Fates. Empty allows none.
+    review_repos: tuple[str, ...] = ()
+    # Reviews started through `ergon serve` that may be open at once, and per UTC day.
+    max_open_reviews: int = 2
+    max_reviews_per_day: int = 10
+
+
+_SERVE_KEYS = ("review_repos", "max_open_reviews", "max_reviews_per_day")
+_OWNER_REPO = re.compile(r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")
+
+
+def _serve_table(raw: dict) -> ServeConfig:
+    table = raw.get("serve")
+    if table is None:
+        return ServeConfig()
+    if not isinstance(table, dict):
+        raise ConfigError("[serve] must be a table")
+    unknown = set(table) - set(_SERVE_KEYS)
+    if unknown:
+        raise ConfigError(f"[serve]: unknown key {min(unknown)!r}; known: {', '.join(_SERVE_KEYS)}")
+    repos = table.get("review_repos", [])
+    if not isinstance(repos, list) or not all(isinstance(r, str) and _OWNER_REPO.match(r) for r in repos):
+        raise ConfigError(f"[serve] review_repos must be a list of owner/name, got {repos!r}")
+    caps = {}
+    for key, default in (("max_open_reviews", 2), ("max_reviews_per_day", 10)):
+        v = table.get(key, default)
+        if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+            raise ConfigError(f"[serve] {key} must be a whole number, 0 or more, got {v!r}")
+        caps[key] = v
+    return ServeConfig(tuple(sorted(set(repos))), caps["max_open_reviews"], caps["max_reviews_per_day"])
+
+
+@dataclass(frozen=True)
 class Set:
     name: str
     path: Path
@@ -277,6 +313,8 @@ class Set:
     schedules: tuple[Schedule, ...] = ()
     # [run]: where a primus's questions go (issue 116, part 2).
     run: RunConfig = field(default_factory=RunConfig)
+    # [serve]: the limits on `ergon serve`'s write tools (issue 50).
+    serve: ServeConfig = field(default_factory=ServeConfig)
 
     def fate_seats(self) -> dict[str, str]:
         """Seat -> engine for each Fate agent."""
@@ -647,6 +685,7 @@ def load(path: str | Path, bind_all: bool = False) -> Set:
         deploy=_deploy(raw, name),
         schedules=_schedules(raw, base, {a.name for a in agents}),
         run=_run_table(raw),
+        serve=_serve_table(raw),
     )
     if s.schedules and s.operator_token_ttl_s < SCHEDULE_MIN_TTL_S:
         # cabal refuses a not-before after the caller's token expires, and ergon books
