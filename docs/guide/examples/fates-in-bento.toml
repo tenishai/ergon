@@ -45,21 +45,21 @@ runner = "pod"                     # Prudence runs the PR's tests in a fresh gVi
 
 [[agent]]
 name = "constance"
-fate = "constance"
+archetype = "constance"
 engine = "claude-code"
 port = 9201
 group = "fates"
 
 [[agent]]
 name = "temperance"
-fate = "temperance"
+archetype = "temperance"
 engine = "claude-code"
 port = 9202
 group = "fates"
 
 [[agent]]
 name = "prudence"
-fate = "prudence"
+archetype = "prudence"
 engine = "claude-code"
 port = 9203
 group = "fates"

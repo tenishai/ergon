@@ -76,7 +76,7 @@ post = true                           # no agents = ...: the Fates built into er
 
 [[agent]]
 name = "constance"
-fate = "constance"
+archetype = "constance"
 port = 9201
 group = "fates"
 # ...temperance and prudence the same way

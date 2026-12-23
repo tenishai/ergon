@@ -73,26 +73,28 @@ prints it.
 
 ## 4. Write the set file
 
-Copy [`examples/fates-in-bento.toml`](examples/fates-in-bento.toml) and fill in its `<...>`:
-
-| Placeholder | What goes there |
-|---|---|
-| `image = "ghcr.io/tenishai/ergon:<version>"` | The release from step 2 |
-| `review_logins = { prudence = "<...>" }` | The login of the account from decision 1 |
-| `[cabal.review.repos."<owner>/<repo>"]` | One table per repo from decision 2, each with `merge = false` |
-
-Then check it:
-
 ```sh
-ergon check fates-in-bento.toml
+ergon init --bento ghcr.io/tenishai/ergon:<version> \
+  --watch <owner>/<repo> --reviewer <reviewer account login>
 ```
+
+Give the release from step 2, one `--watch` per repo from decision 2, and the login of the account
+from decision 1. It writes `~/.config/ergon/fates/ergon.toml` (`--name` and `--dir` change that) and
+prints the next steps. Each watched repo gets `merge = false`, so a person merges. With `--no-post`,
+Prudence replies in cabal instead of posting, and needs no `--reviewer`.
+[`examples/fates-in-bento.toml`](examples/fates-in-bento.toml) is the same file with comments, if
+you'd rather write it by hand.
+
+Skip `ergon check` here (issue #53): it tests the ports `ergon up` would use on this machine, which a rendered
+set doesn't use (`ergon render` checks the set file itself in the next step).
 
 ## 5. Render and apply
 
 ```sh
+cd ~/.config/ergon/fates
 export ERGON_KUBECTL="docker exec -i bento kubectl"
-ergon render fates-in-bento.toml --profile fates -o rendered
-ergon apply fates-in-bento.toml rendered --profile fates
+ergon render ergon.toml --profile fates -o rendered
+ergon apply ergon.toml rendered --profile fates
 ```
 
 `render` writes the Kubernetes manifests into `rendered/`; they name the Secrets they need but hold
@@ -148,8 +150,8 @@ first:
 
 ```sh
 export ERGON_KUBECTL="docker exec -i bento kubectl"
-ergon render fates-in-bento.toml --profile fates -o rendered
-ergon apply fates-in-bento.toml rendered --profile fates --drain
+ergon render ergon.toml --profile fates -o rendered
+ergon apply ergon.toml rendered --profile fates --drain
 ```
 
 cabal and the seats restart by themselves when their config changes. To add a repo, add its table;
