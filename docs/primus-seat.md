@@ -72,7 +72,7 @@ as Prudence's is (agents `prudence/agent.yaml:28`); `ledger_mcp` does not read i
 optional, `ERGON_FINISH_FILE` (where `finish` writes the run's end), `ERGON_RUN_BUDGET` (removed in issue 109: the run's
 budget is now the root's `cabal_root_budget`, held by cabal's meter), `ERGON_PRIMUS_SUB` (the subject cabal records as the caller of the server's
 dispatches; unset, it is read from the token) and `ERGON_CONSULT_TIMEOUT_S`. At the time of the survey ergon
-set one of the ten (`ergon run` now sets more: see the README's `ergon run` section),
+set one of the ten (`ergon run` now sets more: see the `ergon run` section of [the reference](reference.md#running-a-set-as-a-job)),
 `ERGON_CABAL_URL` (`suite.py:427`). Ergon also sets `ERGON_LIMINAL_URL` and `ERGON_LIMINAL_TOKEN`
 (`suite.py:425-426`), but `ledger_mcp` does not read them; only the bundle's other tools could (see the
 Archivist row in question 4). The other nine are new: three always required (`ERGON_LEDGER_TOKEN`, `ERGON_RUN_ID`,

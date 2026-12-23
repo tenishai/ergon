@@ -2,7 +2,7 @@
 
 `ergon up` keeps a team running. `ergon run` gives the team one job and stops it when the job is
 done, with an exit code that says how it went. This is the newest and most detailed part of ergon;
-the README's "Running a set as a job" section is the full specification.
+the "Running a set as a job" section of [the reference](../reference.md#running-a-set-as-a-job) is the full specification.
 
 ## The brief
 

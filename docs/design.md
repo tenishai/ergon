@@ -8,7 +8,7 @@ Rejected: `ergonic` (an adjective; nothing else in the scheme is one) and revivi
 
 ## Packaging the tenish suite for trial — design, for review
 
-> **A design record, not the current docs.** This file kept ergon's design decisions as they were made, from September 2026 on, and much of it has since been built or changed. For what ergon does today, read the [README](../README.md).
+> **A design record, not the current docs.** This file kept ergon's design decisions as they were made, from September 2026 on, and much of it has since been built or changed. For what ergon does today, read the [README](../README.md) and the [command reference](reference.md).
 
 **Status** (2026-09-19): proposal, nothing built. Written at Richard's request.
 **Ask, verbatim**: *"this was made to be installed as a platform, but I would like people to easily try out our concepts, even in a limited fashion, or we have a management images and an agents playground image or something."*
