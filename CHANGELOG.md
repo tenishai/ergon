@@ -7,6 +7,11 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Added
 
+- A wright's commits run the target repo's own commit checks (`scripts/check_*.sh`), as our own
+  checkouts do: ergon points git's `core.hooksPath` at a loader it installs, through the agent's
+  environment under `ergon up` and `ergon run`, and through the seat's gitconfig when rendered. `ergon check` warns
+  about a local agent whose bundle doesn't pass the hooks path to its engine (issue 61).
+
 - **`ergon serve`** answers what a set is doing, for a person or a chat client (issues 48 and 49).
   `GET /work` returns the seats and the work, grouped as needs you, in progress and done today.
   `POST /mcp` is an MCP server with the same data as tools: `list_work`, `get_work` and

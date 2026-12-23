@@ -13,9 +13,9 @@ from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
 
-from . import EX_CONFIG, fates, work, worktrees
+from . import EX_CONFIG, fates, githooks, work, worktrees
 from .childenv import child_env
-from .config import LOOPBACK, ConfigError, Set, load
+from .config import LOOPBACK, ConfigError, Set, bundle_spec, load
 from .schedule import Scheduler
 from .state import Holder, StateDir
 from .suite import DISPATCH_TIMEOUT_FILE, Suite, copy_claude_config, tool
@@ -75,9 +75,43 @@ def cmd_check(args) -> int:
         print(f"ergon: {p}", file=sys.stderr)
     if problems:
         return EX_CONFIG
+    if not s.deploy:
+        for w in hooks_unpassed(s):
+            print(f"ergon: warning: {w}", file=sys.stderr)
     where = f"namespace {s.deploy.namespace}" if s.deploy else f"ports {s.ports()}"
     print(f"{s.name}: {len(s.agents)} agents, {where}, state {state.root}")
     return 0
+
+
+#: The engines that run commands, by the key their table has in agent.yaml.
+SHELL_ENGINES = {"pi": "pi", "claude-code": "claude_code"}
+
+
+def hooks_unpassed(s: Set) -> list[str]:
+    """Local agents whose engine won't pass on the hooks path `ergon up` sets (ergon issue 61).
+    daedalus hands an engine only the variables its engine table lists, so without the three
+    GIT_CONFIG_* names the agent's commits skip the repo's commit checks."""
+    out = []
+    for a in s.agents:
+        key = SHELL_ENGINES.get(a.engine)
+        if a.fate or key is None:
+            continue
+        where = f"[[agent]] {a.name}"
+        try:
+            table = (bundle_spec(a.bundle, where).get("engine") or {}).get(key) or {}
+        except (ConfigError, OSError):
+            continue  # `ergon up` reports a bundle it can't read
+        if not isinstance(table, dict):
+            table = {}
+        tools = table.get("builtin_tools")
+        if isinstance(tools, list) and not any(str(t).lower() == "bash" for t in tools):
+            continue  # no shell, so no git and no commits (the primus)
+        names = set(table.get("env") or [])
+        missing = [n for n in githooks.env(Path()) if n not in names]
+        if missing:
+            out.append(f"{where}: engine.{key}.env in {a.bundle / 'agent.yaml'} doesn't list "
+                       f"{', '.join(missing)}, so its commits skip the repo's commit checks")
+    return out
 
 
 DEFAULT_SET = "lab-6b"

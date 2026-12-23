@@ -56,6 +56,7 @@ import tomllib
 from urllib.parse import urlsplit
 from pathlib import Path
 
+from . import githooks
 from .config import BIND_ALL, DEFAULT_DISPATCH_TIMEOUT_S, Agent, ConfigError, Set, bundle_spec
 from .fates import DEFAULT_MODELS, RUNNER_POD_CLIENT, SEATS, bundle_dir
 from .state import StateDir
@@ -238,6 +239,10 @@ GITHUB_HOST_KEYS = (
 )
 
 
+#: The files `ergon render` adds to a wright's bundle; a bundle of its own can't use the names.
+RENDERED = ("models.json", "ssh_config", "known_hosts", "gitconfig", "git-hook")
+
+
 def wright_files(a: Agent) -> dict[str, str]:
     """A wright's bundle as ConfigMap data: every file in its directory, flat, as text.
 
@@ -253,9 +258,9 @@ def wright_files(a: Agent) -> dict[str, str]:
             continue
         if not f.is_file():
             raise ConfigError(f"{where}: {f.name} is a directory; a rendered wright's bundle is flat files")
-        if not re.fullmatch(r"[-._a-zA-Z0-9]+", f.name) or f.name in ("models.json", "ssh_config", "known_hosts", "gitconfig"):
+        if not re.fullmatch(r"[-._a-zA-Z0-9]+", f.name) or f.name in RENDERED:
             raise ConfigError(f"{where}: {f.name}: a rendered wright's file names are letters, digits, '-', "
-                              "'_' and '.', and models.json, ssh_config, known_hosts and gitconfig are the render's own")
+                              "'_' and '.', and " + ", ".join(RENDERED) + " are the render's own")
         try:
             out[f.name] = f.read_text()
         except UnicodeDecodeError:
@@ -779,8 +784,11 @@ class Render:
             files["known_hosts"] = "".join(f"[{GITHUB_SSH_HOST}]:443 {k}\n" for k in GITHUB_HOST_KEYS)
         # git reads $HOME/.gitconfig; ssh finds ~ from the passwd entry, not $HOME, so git
         # hands ssh its config by path.
+        # core.hooksPath: the repo's own commit checks run on the wright's commits (ergon issue 61).
+        files["git-hook"] = githooks.LOADER
         files["gitconfig"] = (f"[user]\n  name = {a.name}\n  email = {a.name}@{self.s.name}.ergon.invalid\n"
-                              + (f"[core]\n  sshCommand = ssh -F {home}/.ssh/config\n" if a.ssh_key else ""))
+                              f"[core]\n  hooksPath = {home}/git-hooks\n"
+                              + (f"  sshCommand = ssh -F {home}/.ssh/config\n" if a.ssh_key else ""))
         return files
 
     def wright_seat(self, a: Agent) -> list[dict]:
@@ -791,11 +799,13 @@ class Render:
         # The bundle is copied fresh into the home on every start: pi writes into its agent
         # dir, and a ConfigMap mount is read-only. Only the seat's own home is mounted.
         steps = [f"rm -rf {home}/bundle", f"mkdir -p {home}/bundle {home}/work {home}/pi-agent",
-                 f"for f in {BUNDLE_MOUNT}/*; do case \"${{f##*/}}\" in models.json|ssh_config|known_hosts|gitconfig) ;; "
+                 f"for f in {BUNDLE_MOUNT}/*; do case \"${{f##*/}}\" in {'|'.join(RENDERED)}) ;; "
                  f"*) cp \"$f\" {home}/bundle/ ;; esac; done"]
         if "models.json" in files:
             steps.append(f"cp {BUNDLE_MOUNT}/models.json {home}/pi-agent/models.json")
         steps.append(f"cp {BUNDLE_MOUNT}/gitconfig {home}/.gitconfig")
+        steps.append(f"mkdir -p {home}/git-hooks && for n in {' '.join(githooks.NAMES)}; do "
+                     f"install -m 755 {BUNDLE_MOUNT}/git-hook {home}/git-hooks/$n; done")
         mounts = [{"name": "data", "mountPath": str(home), "subPath": str(home.relative_to(DATA))},
                   {"name": "bundle", "mountPath": BUNDLE_MOUNT, "readOnly": True}]
         volumes: list[dict] = [{"name": "bundle", "configMap": {"name": cm}}]

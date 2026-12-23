@@ -80,3 +80,17 @@ and clean them up later ([page 03](03-using-ergon.md#worktrees)).
 image, with node, python and go). It mounts only its own home. Its internet goes through the egress
 proxy, and it pushes with the deploy key named by `ssh_key` ([page 08](08-ergon-on-kubernetes.md#wright-seats)),
 so it can push only where that key can. Wrights on Claude Code in a rendered set aren't built yet.
+
+## Commit checks
+
+A wright's commits run the target repo's own commit checks, the ones in its `scripts/` folder:
+`check_staged_symlinks.sh` and `check_comment_blocks.sh` before each commit, and
+`check_commit_msg_paths.sh` on its message. A repo without them isn't checked. ergon points git's
+`core.hooksPath` at a loader it installs: under `ergon up` and `ergon run` through the agent's environment, at
+`~/.ergon/<set>/git-hooks/`, and in a rendered seat through the seat's gitconfig (ergon issue 61).
+
+Unlike a person's checkout, a repo needs no opt-in for its checks to run: the wright already
+runs each repo's test suite, so its check scripts give it no new reach. daedalus passes an engine
+only the variables its table lists, so a wright bundle of your own needs
+`env: [GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0, GIT_CONFIG_VALUE_0]` under `engine.pi` or
+`engine.claude_code`. The built-in wright has it, and `ergon check` warns about a bundle without it.

@@ -719,3 +719,19 @@ def test_liminal_gets_cabal_url_and_a_secrets_fetch_token(tmp_path, monkeypatch)
     assert mint[mint.index("--aud") + 1] == "cabal-core"
     assert mint[mint.index("--sub") + 1] == "service:liminal-team"
     assert "--persona" not in mint
+
+
+def test_an_agent_that_isnt_a_fate_gets_the_commit_hooks(tmp_path):
+    """ergon issue 61: core.hooksPath through git's environment, at an installed loader."""
+    import dataclasses
+
+    from ergon import githooks
+
+    suite, _ = team(tmp_path, "linux")
+    env = suite.agent_env(suite.s.agents[2], "tok")
+    hooks = suite.state.root / "git-hooks"
+    assert env["GIT_CONFIG_COUNT"] == "1" and env["GIT_CONFIG_KEY_0"] == "core.hooksPath"
+    assert env["GIT_CONFIG_VALUE_0"] == str(hooks)
+    assert sorted(p.name for p in hooks.iterdir()) == sorted(githooks.NAMES)
+    fate = suite.agent_env(dataclasses.replace(suite.s.agents[2], fate="prudence"), "tok")
+    assert "GIT_CONFIG_KEY_0" not in fate
