@@ -170,6 +170,25 @@ max_reviews_per_day = 10        # reviews it may start per UTC day
 
 The caps count only reviews started through `ergon serve`, which records each run it starts in `~/.ergon/<set>/serve/reviews.jsonl`, because cabal records every request as the operator. A head that already has a run gets that run back, and nothing new is started or counted. A failed run is the exception: cabal queues it again, so that request goes through the caps. `cancel` takes a PR key, and cancels that PR's open review run, or a task id, and aborts that task. It stops only work in the set's own cabal: a task must belong to one of the set's agents, and a review seat's task is stopped by cancelling its review. There is no merge, deploy or restart tool, and no tool that changes a limit.
 
-On loopback it needs no token, and refuses a request whose `Host` or browser `Origin` isn't loopback, so a web page can't read it by rebinding its own name to 127.0.0.1. Anywhere else it refuses to start without `ERGON_SERVE_TOKEN`, and then every request but `GET /healthz` must carry that token as a bearer. One token means cabal records every request as the operator; per-person sign-in comes before a second person uses it.
+On loopback with no token and no sign-in, it refuses a request whose `Host` or browser `Origin` isn't loopback, so a web page can't read it by rebinding its own name to 127.0.0.1. Anywhere else it refuses to start without `ERGON_SERVE_TOKEN` or a sign-in, and then every request but `GET /healthz` and the sign-in pages says who is asking, in one of three ways:
+
+- `Authorization: Bearer <ERGON_SERVE_TOKEN>` acts as the operator. Claude Code and scripts use it.
+- `Authorization: Bearer <token>` with a token from the sign-in's OpenID Connect provider, made out to one of `ERGON_SERVE_OIDC_AUDIENCES`. Open WebUI sends the signed-in person's provider token this way when its tool connection uses `system_oauth`.
+- The Work page's session cookie, after signing in at `/work/auth/login`. It's good for `GET` only, so another site can't make a browser `POST` to `/mcp` with it.
+
+A provider token is checked against the provider's published keys (RS256 only), with its `iss`, `aud`, `exp` (60 seconds of leeway) and an `email`. The page's sign-in is the authorization code flow with PKCE, a state and a nonce; ergon then sets its own cookie, `__Host-ergon-session` over https, holding only the email, for 8 hours. `/work/auth/logout` clears it and sends the browser to the provider's sign-out. For now anyone the provider signs in may use every tool. A write records who asked, as `by` in `serve/reviews.jsonl` and in the log. cabal still records every request as the operator, because cabal has no per-person identity.
+
+| Variable | Meaning |
+|---|---|
+| `ERGON_SERVE_TOKEN` | The shared bearer token; acts as the operator |
+| `ERGON_SERVE_OIDC_ISSUER` | The provider's issuer, e.g. `https://<box>/dex`; setting it turns sign-in on |
+| `ERGON_SERVE_OIDC_INTERNAL_URL` | The same provider as this server reaches it, when the issuer's address isn't reachable from the pod; discovery, keys and the code exchange go there |
+| `ERGON_SERVE_OIDC_CLIENT_ID` | ergon's client at the provider, default `ergon` |
+| `ERGON_SERVE_OIDC_CLIENT_SECRET` | That client's secret |
+| `ERGON_SERVE_OIDC_AUDIENCES` | Comma-separated `aud` values a bearer token may carry, default the client id; in bento, `ergon,open-webui` |
+| `ERGON_SERVE_PUBLIC_URL` | The Work page as a browser reaches it, e.g. `https://<box>/work`; the callback is `/work/auth/callback` on the same host |
+| `ERGON_SERVE_SESSION_KEY` | At least 32 bytes that sign the page's cookies |
+
+Every door also answers under `/work`, for an ingress that routes only that prefix: `GET /work/api` is `GET /work`, and `/work/mcp` is `/mcp`.
 
 In a rendered set, `ergon render` runs `ergon serve` for you when the set file has a `[serve]` table: a Deployment `ergon-serve` and a Service on port 8090 in the set's namespace (`40-serve.yaml`). `[serve] token_secret` names a file in the set's secrets dir; `ergon apply` puts it in the Secret `<set>-serve`, which the pod reads as `ERGON_SERVE_TOKEN`, and a `[serve]` table without `token_secret` is refused. The pod lists the set's pods through its own ServiceAccount, whose Role may only get and list pods, and reaches only cabal, the API server, DNS, and GitHub through `egress-proxy`. It mounts the set's volume read-only, except `<set>/serve`, where `request_review` records the runs it starts; an init step makes that directory. It runs with `--bind-all`, which lets it load a set whose a2a transports bind every interface, as rendered seats do; `ergon up` and `ergon run` still refuse such a bundle. The render needs `[deploy] api_server`, or reads it from the cluster as for `runner = "pod"`.

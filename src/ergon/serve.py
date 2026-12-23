@@ -27,10 +27,21 @@ started through this server, which records each run it starts in the set's state
 (`serve/reviews.jsonl`), because cabal records every request as the operator. `cancel` stops only
 a review run or a task in the set's own cabal, for one of the set's agents.
 
-Security: off loopback the server refuses to start without ERGON_SERVE_TOKEN, and with a token
-every request but /healthz must carry it as a bearer. On loopback without a token, a request
-whose Host or browser Origin isn't loopback is refused, so a web page can't read it through DNS
-rebinding. The cabal operator token is never sent anywhere but cabal.
+Security: off loopback the server refuses to start without ERGON_SERVE_TOKEN or a sign-in
+(signin.py, ERGON_SERVE_OIDC_ISSUER). Then every request but /healthz and the sign-in pages says
+who is asking, one of three ways:
+- `Authorization: Bearer <ERGON_SERVE_TOKEN>`, which acts as the operator (Claude Code, scripts);
+- `Authorization: Bearer <a token from the sign-in's provider>`, made out to one of its audiences
+  (chat through Open WebUI);
+- the Work page's session cookie, for GET only, so a cross-site POST can't ride on it.
+Anyone the provider signs in may do anything for now (Rich, 2026-12-23); a write records who asked
+(`by` in serve/reviews.jsonl, and the log). On loopback with neither, a request whose Host or
+browser Origin isn't loopback is refused, so a web page can't read it through DNS rebinding. The
+cabal operator token is never sent anywhere but cabal.
+
+Paths: `/work` and `/mcp`, and the same under the Work page's prefix for an ingress that routes
+only `/work` (kobo owns `/mcp` on bento's host): `/work/api` and `/work/mcp`. The sign-in's own
+pages are `/work/auth/login`, `/work/auth/callback` and `/work/auth/logout`.
 """
 from __future__ import annotations
 
@@ -54,6 +65,7 @@ from typing import Any
 
 from . import work
 from .cabal_client import Cabal, CabalError
+from .signin import AUTH_PATHS, CALLBACK_PATH, LOGIN_PATH, LOGOUT_PATH, SignIn, SignInError
 from .config import LOOPBACK_HOSTS, Set
 from .k8s import SET_LABEL
 from .state import StateDir
@@ -541,7 +553,8 @@ def _record(h: Housed, row: dict[str, Any]) -> None:
         f.write(json.dumps(row) + "\n")
 
 
-def request_review(housed: list[Housed], github: GitHub, pr: str, set: str | None = None) -> dict[str, Any]:  # noqa: A002
+def request_review(housed: list[Housed], github: GitHub, pr: str, set: str | None = None,  # noqa: A002
+                   by: str = "operator") -> dict[str, Any]:
     """Ask the set's Fates to review a PR's current head; returns the run at once."""
     repo, number = _pr_key(pr)
     chosen = [h for h in _pick(housed, set) if repo in h.set.serve.review_repos]
@@ -587,8 +600,8 @@ def request_review(housed: list[Housed], github: GitHub, pr: str, set: str | Non
         created = bool(got.get("created"))
         if created:
             _record(h, {"run_id": run.get("id"), "repo": repo, "pr": number, "sha": sha,
-                        "at": datetime.now(UTC).isoformat()})
-    log.info("request_review %s#%s at %s in %s: run %s (%s)", repo, number, sha[:7], h.set.name,
+                        "at": datetime.now(UTC).isoformat(), "by": by})
+    log.info("request_review %s#%s at %s in %s by %s: run %s (%s)", repo, number, sha[:7], h.set.name, by,
              run.get("id"), "new" if created else "existing")
     out = {"set": h.set.name, "key": f"{repo}#{number}", "run_id": run.get("id"), "state": run.get("state"),
            "head": sha[:7], "seats": [st.get("seat") for st in run.get("steps") or []]}
@@ -599,7 +612,8 @@ def request_review(housed: list[Housed], github: GitHub, pr: str, set: str | Non
     return out
 
 
-def cancel(housed: list[Housed], github: GitHub, key: str, set: str | None = None) -> dict[str, Any]:  # noqa: A002
+def cancel(housed: list[Housed], github: GitHub, key: str, set: str | None = None,  # noqa: A002
+           by: str = "operator") -> dict[str, Any]:
     """Stop a PR's open review run (key owner/repo#N) or a running task (key: its task id).
     Without `set`, a set whose cabal can't be read is skipped, as get_work does (issue 63)."""
     chosen = _pick(housed, set)
@@ -625,7 +639,7 @@ def cancel(housed: list[Housed], github: GitHub, key: str, set: str | None = Non
             for run in runs:
                 got = cabal.call("POST", f"/reviews/{urllib.parse.quote(str(run['id']), safe='')}/cancel",
                                  body={"reason": CANCEL_REASON})
-                log.info("cancel review run %s of %s in %s", run["id"], key, h.set.name)
+                log.info("cancel review run %s of %s in %s by %s", run["id"], key, h.set.name, by)
                 return {"set": h.set.name, "key": key, "run_id": run["id"],
                         "state": ((got or {}).get("run") or {}).get("state"), "seats_stopped": (got or {}).get("aborted")}
         raise ToolError(f"{key} has no open review run in {set or 'the sets this ergon serves'}")
@@ -642,7 +656,7 @@ def cancel(housed: list[Housed], github: GitHub, key: str, set: str | None = Non
         if task.get("target_agent") not in {a.name for a in h.set.agents}:
             raise ToolError(f"{key} belongs to {task.get('target_agent')}, which isn't one of {h.set.name}'s agents")
         got = h.cabal().call("POST", f"/admin/tasks/{urllib.parse.quote(key, safe='')}/abort")
-        log.info("cancel task %s (%s) in %s", key, task.get("target_agent"), h.set.name)
+        log.info("cancel task %s (%s) in %s by %s", key, task.get("target_agent"), h.set.name, by)
         return {"set": h.set.name, "key": key, "who": task.get("target_agent"),
                 "signalled": (got or {}).get("signalled")}
     raise ToolError(f"no running task {key!r} in {set or 'the sets this ergon serves'}")
@@ -673,9 +687,11 @@ TOOLS: list[dict[str, Any]] = [
 _FUNCS = {"list_work": list_work, "get_work": get_work, "list_workers": list_workers,
           "request_review": request_review, "cancel": cancel}
 _ARGS = {t["name"]: (set(t["inputSchema"]["properties"]), set(t["inputSchema"]["required"])) for t in TOOLS}
+#: The tools that act; they're told who asked, and record it.
+_WRITES = frozenset({"request_review", "cancel"})
 
 
-def call_tool(housed: list[Housed], github: GitHub, name: str, args: Any) -> tuple[str, bool]:
+def call_tool(housed: list[Housed], github: GitHub, name: str, args: Any, by: str = "operator") -> tuple[str, bool]:
     """(text, is_error) for one tools/call."""
     if name not in _FUNCS:
         return f"unknown tool {name}", True
@@ -685,7 +701,8 @@ def call_tool(housed: list[Housed], github: GitHub, name: str, args: Any) -> tup
     if set(args) - allowed or required - set(args) or not all(isinstance(v, str) for v in args.values()):
         return f"{name} takes string arguments {sorted(allowed)}, requires {sorted(required)}", True
     try:
-        return json.dumps(_FUNCS[name](housed, github, **args)), False
+        extra = {"by": by} if name in _WRITES else {}
+        return json.dumps(_FUNCS[name](housed, github, **args, **extra)), False
     except (ToolError, CabalError, SourceError) as e:
         return str(e), True
     except Exception as e:  # noqa: BLE001 -- a tool never takes the server down
@@ -693,7 +710,7 @@ def call_tool(housed: list[Housed], github: GitHub, name: str, args: Any) -> tup
         return f"{name} failed: {e.__class__.__name__}", True
 
 
-def handle_rpc(housed: list[Housed], github: GitHub, msg: Any) -> dict[str, Any] | None:
+def handle_rpc(housed: list[Housed], github: GitHub, msg: Any, by: str = "operator") -> dict[str, Any] | None:
     """One JSON-RPC message in, the response out (None for a notification)."""
     if not isinstance(msg, dict) or "method" not in msg:
         return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "invalid request"}}
@@ -715,7 +732,7 @@ def handle_rpc(housed: list[Housed], github: GitHub, msg: Any) -> dict[str, Any]
     elif method == "tools/call":
         if not isinstance(params, dict):
             return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "params must be an object"}}
-        text, is_error = call_tool(housed, github, str(params.get("name")), params.get("arguments") or {})
+        text, is_error = call_tool(housed, github, str(params.get("name")), params.get("arguments") or {}, by)
         result = {"content": [{"type": "text", "text": text}], "isError": is_error}
     else:
         return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"no method {method}"}}
@@ -731,10 +748,11 @@ def parse_listen(value: str) -> tuple[str, int]:
     return host.strip("[]"), int(port)
 
 
-def check_listen(host: str, token: str | None) -> None:
-    """Off loopback, a token is required."""
-    if host not in LOOPBACK_HOSTS and not token:
-        raise ValueError(f"ergon serve listens on {host}, off loopback, so it needs a token in {TOKEN_ENV}")
+def check_listen(host: str, token: str | None, signin: SignIn | None = None) -> None:
+    """Off loopback, a token or a sign-in is required."""
+    if host not in LOOPBACK_HOSTS and not token and signin is None:
+        raise ValueError(f"ergon serve listens on {host}, off loopback, so it needs a token in {TOKEN_ENV} "
+                         "or a sign-in (ERGON_SERVE_OIDC_ISSUER)")
 
 
 def _loopback_host(host_header: str) -> bool:
@@ -748,8 +766,13 @@ def _loopback_origin(origin: str) -> bool:
     return host in LOOPBACK_HOSTS
 
 
-def make_server(housed: list[Housed], github: GitHub, host: str, port: int, token: str | None) -> ThreadingHTTPServer:
-    check_listen(host, token)
+#: The same doors under the Work page's prefix, for an ingress that routes only /work.
+WORK_PATHS = {"/work": "/work", "/work/api": "/work", "/mcp": "/mcp", "/work/mcp": "/mcp"}
+
+
+def make_server(housed: list[Housed], github: GitHub, host: str, port: int, token: str | None,
+                signin: SignIn | None = None) -> ThreadingHTTPServer:
+    check_listen(host, token, signin)
 
     class H(BaseHTTPRequestHandler):
         server_version = "ergon-serve"
@@ -757,49 +780,107 @@ def make_server(housed: list[Housed], github: GitHub, host: str, port: int, toke
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 -- the base class's name
             log.debug("%s %s", self.address_string(), format % args)
 
-        def _send(self, status: int, body: Any = None) -> None:
+        def _send(self, status: int, body: Any = None, headers: list[tuple[str, str]] = ()) -> None:
             data = b"" if body is None else json.dumps(body).encode()
             self.send_response(status)
             if body is not None:
                 self.send_header("Content-Type", "application/json")
+            for k, v in headers:
+                self.send_header(k, v)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
 
-        def _allowed(self) -> bool:
-            if token:
-                got = self.headers.get("Authorization", "")
-                if not hmac.compare_digest(got.encode(), f"Bearer {token}".encode()):
-                    self._send(401, {"error": "a bearer token is required"})
-                    return False
-            else:
-                host_header = self.headers.get("Host")
-                if host_header is not None and not _loopback_host(host_header):
-                    self._send(403, {"error": "host refused"})
-                    return False
-                origin = self.headers.get("Origin")
-                if origin and not _loopback_origin(origin):
-                    self._send(403, {"error": "origin refused"})
-                    return False
-            return True
+        def _redirect(self, where: str, cookies: list[str]) -> None:
+            self._send(302, None, [("Location", where), ("Cache-Control", "no-store")]
+                       + [("Set-Cookie", c) for c in cookies])
+
+        def _who(self, method: str) -> str | None:
+            """Who is asking: "operator", or the email a sign-in vouches for. None once a refusal
+            has been sent."""
+            got = self.headers.get("Authorization", "")
+            if got:
+                if token and hmac.compare_digest(got.encode(), f"Bearer {token}".encode()):
+                    return "operator"
+                scheme, _, value = got.partition(" ")
+                if signin is not None and scheme.lower() == "bearer" and value:
+                    try:
+                        return signin.check_bearer(value.strip())
+                    except SignInError as e:
+                        log.info("refused a bearer token: %s", e)
+                    except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+                        log.warning("can't check a bearer token, the provider didn't answer: %s", e)
+                        self._send(503, {"error": "the sign-in provider can't be reached"})
+                        return None
+                self._send(401, {"error": "a valid bearer token is required"},
+                           [("WWW-Authenticate", 'Bearer error="invalid_token"')])
+                return None
+            if signin is not None and method == "GET":
+                email = signin.session_email(self.headers.get("Cookie"))
+                if email:
+                    return email
+            if token or signin is not None:
+                self._send(401, {"error": "a bearer token or a sign-in is required"},
+                           [("WWW-Authenticate", "Bearer")])
+                return None
+            host_header = self.headers.get("Host")
+            if host_header is not None and not _loopback_host(host_header):
+                self._send(403, {"error": "host refused"})
+                return None
+            origin = self.headers.get("Origin")
+            if origin and not _loopback_origin(origin):
+                self._send(403, {"error": "origin refused"})
+                return None
+            return "operator"
+
+        def _auth_page(self, path: str, query: str) -> None:
+            """The Work page's sign-in, sign-in callback and sign-out (signin.py)."""
+            assert signin is not None
+            try:
+                if path == LOGIN_PATH:
+                    nxt = urllib.parse.parse_qs(query).get("next", ["/work"])[0]
+                    where, cookie = signin.login(nxt)
+                    return self._redirect(where, [cookie])
+                if path == CALLBACK_PATH:
+                    _, nxt, cookies = signin.callback(urllib.parse.parse_qs(query), self.headers.get("Cookie"))
+                    return self._redirect(nxt, cookies)
+                where, cookie = signin.logout()
+                return self._redirect(where, [cookie])
+            except SignInError as e:
+                log.info("sign-in refused: %s", e)
+                return self._send(400, {"error": f"sign-in failed: {e}"})
+            except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+                log.warning("sign-in: the provider didn't answer: %s", e)
+                return self._send(503, {"error": "the sign-in provider can't be reached"})
 
         def do_GET(self) -> None:  # noqa: N802
             url = urllib.parse.urlsplit(self.path)
             if url.path == "/healthz":
                 return self._send(200, {"ok": True})
-            if not self._allowed():
+            if signin is not None and url.path in AUTH_PATHS:
+                return self._auth_page(url.path, url.query)
+            door = WORK_PATHS.get(url.path)
+            if door is None:
+                return self._send(404, {"error": "not found"})
+            if (signin is not None and door == "/work" and not self.headers.get("Authorization")
+                    and "text/html" in self.headers.get("Accept", "")
+                    and not signin.session_email(self.headers.get("Cookie"))):
+                # A browser without a session goes to sign in, and comes back here.
+                where = f"{LOGIN_PATH}?{urllib.parse.urlencode({'next': self.path})}"
+                return self._redirect(where, [])
+            if self._who("GET") is None:
                 return None
-            if url.path == "/work":
+            if door == "/work":
                 only = urllib.parse.parse_qs(url.query).get("set", [None])[0]
                 return self._send(200, build(housed, github, only))
-            if url.path == "/mcp":  # no server-sent stream: the transport allows refusing it
-                return self._send(405, {"error": "POST JSON-RPC to /mcp"})
-            return self._send(404, {"error": "not found"})
+            # /mcp: no server-sent stream; the transport allows refusing it
+            return self._send(405, {"error": "POST JSON-RPC to /mcp"})
 
         def do_POST(self) -> None:  # noqa: N802
-            if urllib.parse.urlsplit(self.path).path != "/mcp":
+            if WORK_PATHS.get(urllib.parse.urlsplit(self.path).path) != "/mcp":
                 return self._send(404, {"error": "not found"})
-            if not self._allowed():
+            by = self._who("POST")
+            if by is None:
                 return None
             try:
                 n = int(self.headers.get("Content-Length") or 0)
@@ -813,9 +894,9 @@ def make_server(housed: list[Housed], github: GitHub, host: str, port: int, toke
                 return self._send(400, {"jsonrpc": "2.0", "id": None,
                                         "error": {"code": -32700, "message": "parse error"}})
             if isinstance(msg, list):
-                replies = [r for r in (handle_rpc(housed, github, m) for m in msg) if r is not None]
+                replies = [r for r in (handle_rpc(housed, github, m, by) for m in msg) if r is not None]
                 return self._send(200, replies) if replies else self._send(202)
-            reply = handle_rpc(housed, github, msg)
+            reply = handle_rpc(housed, github, msg, by)
             return self._send(202) if reply is None else self._send(200, reply)
 
         def do_DELETE(self) -> None:  # noqa: N802 -- no sessions to end

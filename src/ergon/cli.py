@@ -266,15 +266,20 @@ def cmd_serve(args) -> int:
     from . import serve
 
     sets = [load(resolve_set_file(f), bind_all=args.bind_all) for f in args.set_files]
+    from .signin import signin_from
+
     token = os.environ.get(serve.TOKEN_ENV) or None
     try:
+        signin = signin_from()
         host, port = serve.parse_listen(args.listen)
-        server = serve.make_server(serve.housed_from(sets), serve.github_from(), host, port, token)
+        server = serve.make_server(serve.housed_from(sets), serve.github_from(), host, port, token, signin)
     except (ValueError, OSError) as e:
         print(f"ergon: {e}", file=sys.stderr)
         return EX_CONFIG
+    doors = [d for d, on in (("bearer token", token), (f"sign-in through {signin.issuer if signin else ''}", signin)) if on]
     print(f"ergon: serving {', '.join(s.name for s in sets)} on http://{args.listen} "
-          f"(GET /work, POST /mcp; {'bearer token required' if token else 'no token, loopback only'})", flush=True)
+          f"(GET /work, POST /mcp; {' or '.join(doors) + ' required' if doors else 'no token, loopback only'})",
+          flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

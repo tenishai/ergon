@@ -30,6 +30,12 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   `40-serve.yaml`, with a Service on port 8090, a ServiceAccount that may only get and list the set's pods,
   egress to cabal, the API server and `egress-proxy`, and its token from `[serve] token_secret`.
   `ergon serve --bind-all` loads a set whose seats bind every interface, as rendered seats do.
+- **Sign-in for `ergon serve`** through an OpenID Connect provider such as bento's Dex (issues 48
+  and 51). A chat client can send the person's own provider token, as Open WebUI does with
+  `system_oauth`, and a browser can sign in to the Work page and get a session cookie. Each is
+  checked against the provider's keys. A write records who asked. For now anyone the provider signs
+  in may use every tool. Set `ERGON_SERVE_OIDC_ISSUER` and its companions to turn it on; the shared
+  `ERGON_SERVE_TOKEN` still works. Every door also answers under `/work` (`/work/api`, `/work/mcp`).
 - The README describes the wrights and the primus beside the Fates, and the guide has a page on the
   wrights.
 
