@@ -23,7 +23,7 @@ tool here only reads.
 
 Security: off loopback the server refuses to start without ERGON_SERVE_TOKEN, and with a token
 every request but /healthz must carry it as a bearer. On loopback without a token, a request
-carrying a browser Origin that isn't loopback is refused, so a web page can't read it through DNS
+whose Host or browser Origin isn't loopback is refused, so a web page can't read it through DNS
 rebinding. The cabal operator token is never sent anywhere but cabal.
 """
 from __future__ import annotations
@@ -544,6 +544,8 @@ def handle_rpc(housed: list[Housed], github: GitHub, msg: Any) -> dict[str, Any]
     elif method == "tools/list":
         result = {"tools": TOOLS}
     elif method == "tools/call":
+        if not isinstance(params, dict):
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "params must be an object"}}
         text, is_error = call_tool(housed, github, str(params.get("name")), params.get("arguments") or {})
         result = {"content": [{"type": "text", "text": text}], "isError": is_error}
     else:
@@ -564,6 +566,12 @@ def check_listen(host: str, token: str | None) -> None:
     """Off loopback, a token is required."""
     if host not in LOOPBACK_HOSTS and not token:
         raise ValueError(f"ergon serve listens on {host}, off loopback, so it needs a token in {TOKEN_ENV}")
+
+
+def _loopback_host(host_header: str) -> bool:
+    """A Host header naming loopback. A page that rebound its own name to 127.0.0.1 still sends that
+    name here, and its same-origin GETs carry no Origin, so this is the check that stops it."""
+    return (urllib.parse.urlsplit("//" + host_header).hostname or "") in LOOPBACK_HOSTS
 
 
 def _loopback_origin(origin: str) -> bool:
@@ -596,6 +604,10 @@ def make_server(housed: list[Housed], github: GitHub, host: str, port: int, toke
                     self._send(401, {"error": "a bearer token is required"})
                     return False
             else:
+                host_header = self.headers.get("Host")
+                if host_header is not None and not _loopback_host(host_header):
+                    self._send(403, {"error": "host refused"})
+                    return False
                 origin = self.headers.get("Origin")
                 if origin and not _loopback_origin(origin):
                     self._send(403, {"error": "origin refused"})
@@ -620,7 +632,10 @@ def make_server(housed: list[Housed], github: GitHub, host: str, port: int, toke
                 return self._send(404, {"error": "not found"})
             if not self._allowed():
                 return None
-            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
             if n <= 0 or n > MCP_BODY_MAX:
                 return self._send(413 if n > MCP_BODY_MAX else 400, {"error": "a JSON-RPC body is required"})
             try:

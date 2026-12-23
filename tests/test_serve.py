@@ -330,6 +330,36 @@ def test_without_a_token_a_foreign_browser_origin_is_refused(world):
         srv.server_close()
 
 
+def test_without_a_token_a_rebound_host_is_refused_even_with_no_origin(world):
+    # After DNS rebinding the page is same-origin with the server, so its GET carries no Origin.
+    srv, base = start(world)
+    port = srv.server_address[1]
+    try:
+        assert http(base + "/work", headers={"Host": f"evil.example:{port}"})[0] == 403
+        assert http(base + "/work", headers={"Host": f"localhost:{port}"})[0] == 200
+        assert http(base + "/work", headers={"Host": f"[::1]:{port}"})[0] == 200
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_a_bad_content_length_or_params_gets_an_answer_not_a_dropped_connection(world):
+    from http.client import HTTPConnection
+    srv, base = start(world)
+    try:
+        c = HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+        c.putrequest("POST", "/mcp")
+        c.putheader("Content-Length", "abc")
+        c.endheaders()
+        assert c.getresponse().status == 400
+        c.close()
+        code, body = http(base + "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": [1]})
+        assert code == 200 and body["error"]["code"] == -32602
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 def test_mcp_initialize_list_and_call(world):
     srv, base = start(world, token="tok")
     auth = {"Authorization": "Bearer tok"}
