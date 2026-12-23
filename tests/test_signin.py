@@ -14,7 +14,7 @@ from joserfc import jwt
 from joserfc.jwk import KeySet, RSAKey
 
 from ergon import serve
-from ergon.signin import CALLBACK_PATH, LOGIN_PATH, SignIn, SignInError, signin_from
+from ergon.signin import CALLBACK_PATH, LOGIN_PATH, ProviderError, SignIn, SignInError, safe_next, signin_from
 
 ISSUER = "https://box.example/dex"
 NOW = 1_800_000_000
@@ -76,6 +76,9 @@ def test_a_provider_token_for_an_accepted_audience_names_its_person(dex):
     ({"exp": NOW - 120}, "claims"),
     ({"email": None}, "no email"),
     ({"email_verified": False}, "isn't verified"),
+    ({"email_verified": "false"}, "isn't verified"),
+    ({"email_verified": "true"}, "isn't verified"),
+    ({"email_verified": 0}, "isn't verified"),
 ])
 def test_a_provider_token_with_the_wrong_claims_is_refused(dex, claims, why):
     with pytest.raises(SignInError, match=why):
@@ -179,6 +182,101 @@ def test_a_login_never_sends_the_browser_off_the_page(dex):
         dex.id_claims = {"aud": "ergon", "nonce": q["nonce"]}
         _, back, _ = s.callback({"code": ["c"], "state": [q["state"]]}, cookies_of([memo]))
         assert back == "/work"
+
+
+@pytest.mark.parametrize("nxt", [
+    "/work/../x", "/work/%2e%2e/x", "/work/%2E%2E", "/work/./x", "/work/..",
+    "/work?\r\nSet-Cookie: x=y", "/work/\nX: y", "/work?a b", "/work/\\evil.example", "/work?\u20ac", "/work\x00",
+])
+def test_a_next_that_could_leave_the_page_or_add_a_header_is_the_work_page(dex, nxt):
+    s = make(dex)
+    where, memo = s.login(nxt)
+    q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(where).query))
+    dex.id_claims = {"aud": "ergon", "nonce": q["nonce"]}
+    _, back, _ = s.callback({"code": ["c"], "state": [q["state"]]}, cookies_of([memo]))
+    assert back == "/work"
+
+
+def test_a_next_under_the_work_page_is_kept():
+    for nxt in ("/work", "/work/", "/work/runs", "/work?set=fates&q=a%20b", "/work/runs?x=1"):
+        assert safe_next(nxt) == nxt
+    assert safe_next(None) == "/work"
+
+
+@pytest.mark.parametrize("where", ["state", "nonce"])
+def test_a_non_ascii_state_or_nonce_is_a_refusal_not_a_crash(dex, where):
+    s = make(dex)
+    url, memo = s.login("/work")
+    q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+    dex.id_claims = {"aud": "ergon", "nonce": "\u00e9" if where == "nonce" else q["nonce"]}
+    with pytest.raises(SignInError):
+        s.callback({"code": ["c"], "state": ["\u00e9" if where == "state" else q["state"]]}, cookies_of([memo]))
+
+
+@pytest.mark.parametrize("meta", [
+    {"issuer": None}, {"issuer": 5}, {"jwks_uri": None}, {"token_endpoint": 7},
+    {"authorization_endpoint": ["x"]}, {"end_session_endpoint": 1},
+])
+def test_a_discovery_document_of_the_wrong_shape_is_a_provider_error(dex, meta):
+    s = make(dex)
+    good = dex.fetch
+
+    def fetch(url, body, headers):
+        got = good(url, body, headers)
+        return got | meta if url.endswith("/openid-configuration") else got
+    s.fetch = fetch
+    with pytest.raises(ProviderError):
+        s.discovery()
+
+
+@pytest.mark.parametrize("claims", [
+    {"exp": "9999999999"}, {"aud": [1]}, {"iss": ["x"]}, {"exp": None}, {"aud": None}, {"nbf": 10**10},
+])
+def test_a_claim_of_the_wrong_type_is_a_refusal_not_a_crash(dex, claims):
+    with pytest.raises(SignInError):
+        make(dex).check_bearer(dex.token(**claims))
+
+
+def _raw(header, payload):
+    b = lambda o: base64.urlsafe_b64encode(json.dumps(o).encode()).rstrip(b"=").decode()  # noqa: E731
+    return f"{b(header)}.{b(payload)}.AAAA"
+
+
+@pytest.mark.parametrize("token", [_raw({"alg": 1}, {}), _raw({"alg": "none"}, {}), "..", "abc",
+                                   "eyJhbGciOiJSUzI1NiJ9.bm90anNvbg.AAAA"])
+def test_a_malformed_token_is_a_refusal_not_a_crash(dex, token):
+    with pytest.raises(SignInError):
+        make(dex).check_bearer(token)
+
+
+def test_a_provider_with_no_keys_is_a_provider_error(dex):
+    s = make(dex)
+    good = dex.fetch
+    s.fetch = lambda url, body, headers: {"keys": []} if url.endswith("/keys") else good(url, body, headers)
+    with pytest.raises(ProviderError):
+        s.check_bearer(dex.token())
+
+
+@pytest.mark.parametrize("fault, raises", [
+    (urllib.error.HTTPError("u", 400, "invalid_grant", {}, None), SignInError),
+    (urllib.error.HTTPError("u", 502, "bad gateway", {}, None), ProviderError),
+    (urllib.error.URLError("refused"), ProviderError),
+    (TimeoutError("timed out"), ProviderError),
+    (ValueError("not json"), ProviderError),
+])
+def test_a_refused_code_is_a_sign_in_error_and_a_provider_fault_is_a_provider_error(dex, fault, raises):
+    s = make(dex)
+    good = dex.fetch
+
+    def fetch(url, body, headers):
+        if url.endswith("/token"):
+            raise fault
+        return good(url, body, headers)
+    s.fetch = fetch
+    url, memo = s.login("/work")
+    q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+    with pytest.raises(raises):
+        s.callback({"code": ["c"], "state": [q["state"]]}, cookies_of([memo]))
 
 
 def test_a_session_cookie_is_ergons_own_and_runs_out(dex):
@@ -322,6 +420,25 @@ def test_fetch_json_calls_a_non_object_a_provider_error(monkeypatch):
     monkeypatch.setattr(signin_mod.urllib.request, "urlopen", lambda *a, **k: R())
     with pytest.raises(signin_mod.ProviderError, match="JSON object"):
         signin_mod._fetch_json("https://box.example/dex/keys", None, {})
+
+
+def test_a_header_value_holding_cr_or_lf_is_never_sent(served, monkeypatch):
+    base, _ = served
+    monkeypatch.setattr(SignIn, "login", lambda self, nxt: ("/work\r\nSet-Cookie: x=y", "c=1"))
+    code, body, headers = http(base + LOGIN_PATH)
+    assert code == 500 and headers.get("Set-Cookie") is None and headers.get("Location") is None
+
+
+def test_plain_loopback_ignores_an_authorization_header(tmp_path, monkeypatch):
+    monkeypatch.setattr(serve, "build", lambda housed, github, only: {"sets": [], "only": only})
+    srv = serve.make_server([], None, "127.0.0.1", 0, None, None)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        code, _, _ = http(f"http://127.0.0.1:{srv.server_address[1]}/work", headers={"Authorization": "Bearer x"})
+        assert code == 200
+    finally:
+        srv.shutdown()
+        srv.server_close()
 
 
 def test_a_failed_callback_is_a_400_that_names_no_token(served):

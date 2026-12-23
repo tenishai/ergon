@@ -14,7 +14,7 @@ shared secret; the page's session cookie is ergon's own, signed with ERGON_SERVE
   keeps one session for all its clients, so someone signed in to kobo isn't asked again.
 
 What is checked on every provider token: the signature (RS256 only) against a key in the JWKS,
-`iss`, `aud`, `exp` (60 s of leeway), an `email`, and `email_verified` unless it is absent. The JWKS is cached and fetched again when a
+`iss`, `aud`, `exp` (60 s of leeway), an `email`, and `email_verified`, true if present. The JWKS is cached and fetched again when a
 token names a key it doesn't hold, at most once a minute.
 
 In a cluster the provider's issuer is the box's outside address, which a pod may not reach (the
@@ -93,6 +93,19 @@ def _fetch_json(url: str, body: bytes | None, headers: dict[str, str]) -> dict:
     return got
 
 
+def safe_next(path: object) -> str:
+    """`path` if it is the Work page or a path under it, else "/work". Printable ASCII only (no
+    space, CR, LF or backslash, so it can't add a header or be read as another host), and no dot
+    segment in the path, encoded or not, so a browser can't resolve it out of /work."""
+    if not isinstance(path, str) or not all("!" <= c <= "~" and c != "\\" for c in path):
+        return "/work"
+    p, _, _ = path.partition("?")
+    segments = urllib.parse.unquote(p).split("/")
+    if p != "/work" and not p.startswith("/work/") or "%" in p or any(s in (".", "..") for s in segments):
+        return "/work"
+    return path
+
+
 def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
@@ -131,8 +144,14 @@ class SignIn:
     def discovery(self) -> dict[str, Any]:
         if self._meta is None:
             meta = self.fetch(self._inside(self.issuer + "/.well-known/openid-configuration"), None, {})
-            if meta.get("issuer", "").rstrip("/") != self.issuer:
-                raise ProviderError(f"the provider says its issuer is {meta.get('issuer')!r}, not {self.issuer!r}")
+            issuer = meta.get("issuer")
+            if not isinstance(issuer, str) or issuer.rstrip("/") != self.issuer:
+                raise ProviderError(f"the provider says its issuer is {issuer!r}, not {self.issuer!r}")
+            for field in ("jwks_uri", "authorization_endpoint", "token_endpoint"):
+                if not isinstance(meta.get(field), str):
+                    raise ProviderError(f"the provider's discovery has no {field}")
+            if not isinstance(meta.get("end_session_endpoint", ""), str):
+                raise ProviderError("the provider's end_session_endpoint isn't a URL")
             self._meta = meta
         return self._meta
 
@@ -171,7 +190,7 @@ class SignIn:
         email = claims.get("email")
         if not isinstance(email, str) or "@" not in email:
             raise SignInError("the token carries no email")
-        if claims.get("email_verified") is False:
+        if "email_verified" in claims and claims["email_verified"] is not True:
             raise SignInError("the token's email isn't verified")
         return email.lower()
 
@@ -226,8 +245,7 @@ class SignIn:
     # -- the page's sign-in ----------------------------------------------------------------
     def login(self, next_path: str) -> tuple[str, str]:
         """(where to send the browser, the Set-Cookie that remembers this sign-in)."""
-        if not (next_path == "/work" or next_path.startswith(("/work/", "/work?"))):
-            next_path = "/work"  # only the Work page, never another path or host
+        next_path = safe_next(next_path)
         state, nonce, verifier = (secrets.token_urlsafe(24) for _ in range(3))
         challenge = _b64(hashlib.sha256(verifier.encode()).digest())
         query = urllib.parse.urlencode({
@@ -251,7 +269,7 @@ class SignIn:
         memo = self._own(memo_value, SIGNIN_TYP) if memo_value else None
         if memo is None:
             raise SignInError("no sign-in in progress in this browser, or it took too long; start again")
-        if not secrets.compare_digest(str(memo["state"]), (query.get("state") or [""])[0]):
+        if not secrets.compare_digest(str(memo["state"]).encode(), (query.get("state") or [""])[0].encode()):
             raise SignInError("the sign-in's state doesn't match")
         code = (query.get("code") or [""])[0]
         if not code:
@@ -263,18 +281,22 @@ class SignIn:
         try:
             got = self.fetch(self._inside(self.discovery()["token_endpoint"]), body,
                              {"Authorization": f"Basic {basic}", "Content-Type": "application/x-www-form-urlencoded"})
+        except urllib.error.HTTPError as e:
+            if 400 <= e.code < 500:  # the provider refused the code: the person starts again
+                raise SignInError(f"the provider refused the code: HTTP {e.code}") from e
+            raise ProviderError(f"the code exchange failed: HTTP {e.code}") from e
         except (urllib.error.URLError, OSError, ValueError) as e:
-            raise SignInError(f"the code exchange failed: {e.__class__.__name__}") from e
+            raise ProviderError(f"the code exchange failed: {e.__class__.__name__}") from e
         id_token = got.get("id_token")
         if not isinstance(id_token, str):
             raise SignInError("the provider returned no ID token")
         claims = self._decode(id_token)
         email = self._claims(claims, (self.client_id,))
-        if not secrets.compare_digest(str(claims.get("nonce", "")), str(memo["nonce"])):
+        if not secrets.compare_digest(str(claims.get("nonce", "")).encode(), str(memo["nonce"]).encode()):
             raise SignInError("the ID token's nonce doesn't match this sign-in")
         session = self._sign({"aud": SESSION_AUD, "typ": SESSION_TYP, "sub": email}, SESSION_S)
         log.info("signed in %s to the Work page", email)
-        return email, str(memo["next"]), [self._set_cookie("session", session, SESSION_S),
+        return email, safe_next(memo.get("next")), [self._set_cookie("session", session, SESSION_S),
                                           self._set_cookie("signin", "", 0)]
 
     def logout(self) -> tuple[str, str]:

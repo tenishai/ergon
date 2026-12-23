@@ -21,8 +21,9 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   `GET /work` returns the seats and the work, grouped as needs you, in progress and done today.
   `POST /mcp` is an MCP server with the same data as tools: `list_work`, `get_work` and
   `list_workers`. On loopback with no token and no sign-in, it refuses a request whose `Host` or
-  browser `Origin` isn't loopback. Anywhere else it needs `ERGON_SERVE_TOKEN` or a sign-in (below),
-  and with either set, every request but `GET /healthz` and the sign-in pages says who is asking.
+  browser `Origin` isn't loopback, and ignores an `Authorization` header. Anywhere else it needs
+  `ERGON_SERVE_TOKEN` or a sign-in (below), and with either set, every request but `GET /healthz`
+  and the sign-in pages says who is asking.
 - **`request_review` and `cancel`**, the first MCP tools that act (issue 50). A chat client can ask
   the Fates to review a pull request, or cancel a review or a task. The set file's new `[serve]`
   table limits them: which repos (`review_repos`, none by default), how many reviews may be open at
@@ -34,10 +35,11 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   `ergon serve --bind-all` loads a set whose seats bind every interface, as rendered seats do.
 - **Sign-in for `ergon serve`** through an OpenID Connect provider such as bento's Dex (issues 48
   and 51). A chat client can send the person's own provider token, as Open WebUI does with
-  `system_oauth`, and a browser can sign in to the Work page and get a session cookie. A provider
-  token is checked against the provider's keys; the cookie is signed with ergon's own key. A write
-  records who asked. For now anyone the provider signs in may use every tool. Set
-  `ERGON_SERVE_OIDC_ISSUER` to turn it on, with `ERGON_SERVE_OIDC_CLIENT_SECRET`,
+  `system_oauth` (the token's `aud` must be in `ERGON_SERVE_OIDC_AUDIENCES`, by default the client
+  id), and a browser can sign in to the Work page and get a session cookie. A provider token is
+  checked against the provider's keys; the cookie is signed with ergon's own key. A review request
+  records who asked, and every write logs it. For now anyone the provider signs in may use every
+  tool. Set `ERGON_SERVE_OIDC_ISSUER` to turn it on, with `ERGON_SERVE_OIDC_CLIENT_SECRET`,
   `ERGON_SERVE_PUBLIC_URL` and `ERGON_SERVE_SESSION_KEY`. A rendered set doesn't pass these yet. The
   shared `ERGON_SERVE_TOKEN` still works. Every door also answers under `/work` (`/work/api`,
   `/work/mcp`).

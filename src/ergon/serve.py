@@ -28,15 +28,17 @@ started through this server, which records each run it starts in the set's state
 a review run or a task in the set's own cabal, for one of the set's agents.
 
 Security: off loopback the server refuses to start without ERGON_SERVE_TOKEN or a sign-in
-(signin.py, ERGON_SERVE_OIDC_ISSUER). Then every request but /healthz and the sign-in pages says
-who is asking, one of three ways:
+(signin.py, ERGON_SERVE_OIDC_ISSUER). With either set, on loopback too, every request but /healthz
+and the sign-in pages says who is asking, one of three ways:
 - `Authorization: Bearer <ERGON_SERVE_TOKEN>`, which acts as the operator (Claude Code, scripts);
 - `Authorization: Bearer <a token from the sign-in's provider>`, made out to one of its audiences
   (chat through Open WebUI);
 - the Work page's session cookie, for GET only, so a cross-site POST can't ride on it.
-Anyone the provider signs in may do anything for now (Rich, 2026-12-23); a write records who asked
-(`by` in serve/reviews.jsonl, and the log). On loopback with neither, a request whose Host or
-browser Origin isn't loopback is refused, so a web page can't read it through DNS rebinding. The
+A browser GET to /work that asks for HTML without one is redirected to /work/auth/login instead.
+Anyone the provider signs in may do anything for now (Rich, 2026-12-23). A review request that
+starts a run records who asked (`by`) in its serve/reviews.jsonl row, and every write logs it. On
+loopback with neither, an Authorization header is ignored and a request whose Host or browser
+Origin isn't loopback is refused, so a web page can't read it through DNS rebinding. The
 cabal operator token is never sent anywhere but cabal.
 
 Paths: `/work` and `/mcp`, and the same under the Work page's prefix for an ingress that routes
@@ -781,6 +783,9 @@ def make_server(housed: list[Housed], github: GitHub, host: str, port: int, toke
             log.debug("%s %s", self.address_string(), format % args)
 
         def _send(self, status: int, body: Any = None, headers: list[tuple[str, str]] = ()) -> None:
+            if any("\r" in k + v or "\n" in k + v for k, v in headers):
+                log.error("refused to send a header value holding CR or LF")
+                status, body, headers = 500, {"error": "internal error"}, []
             data = b"" if body is None else json.dumps(body).encode()
             self.send_response(status)
             if body is not None:
@@ -799,7 +804,7 @@ def make_server(housed: list[Housed], github: GitHub, host: str, port: int, toke
             """Who is asking: "operator", or the email a sign-in vouches for. None once a refusal
             has been sent."""
             got = self.headers.get("Authorization", "")
-            if got:
+            if got and (token or signin is not None):  # with neither set, a header is ignored, as before
                 if token and hmac.compare_digest(got.encode(), f"Bearer {token}".encode()):
                     return "operator"
                 scheme, _, value = got.partition(" ")

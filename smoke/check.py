@@ -4,7 +4,8 @@
 
 Exit 0 only if every suite package imports, each is installed at exactly the
 version requirements.txt pins and from an index (not a URL, VCS or local
-path), and `pip check` finds no broken requirements.
+path), each extra that requirements.txt pins (joserfc) is installed at that version, and
+`pip check` finds no broken requirements.
 """
 
 from __future__ import annotations
