@@ -768,8 +768,8 @@ class Render:
         # The bundle is copied fresh into the home on every start: pi writes into its agent
         # dir, and a ConfigMap mount is read-only. Only the seat's own home is mounted.
         steps = [f"rm -rf {home}/bundle", f"mkdir -p {home}/bundle {home}/work {home}/pi-agent",
-                 f"for f in {BUNDLE_MOUNT}/*; do case \"${{f##*/}}\" in models.json|ssh_config|known_hosts|gitconfig) ;; "
-                 f"git-hook) ;; *) cp \"$f\" {home}/bundle/ ;; esac; done"]
+                 f"for f in {BUNDLE_MOUNT}/*; do case \"${{f##*/}}\" in {'|'.join(RENDERED)}) ;; "
+                 f"*) cp \"$f\" {home}/bundle/ ;; esac; done"]
         if "models.json" in files:
             steps.append(f"cp {BUNDLE_MOUNT}/models.json {home}/pi-agent/models.json")
         steps.append(f"cp {BUNDLE_MOUNT}/gitconfig {home}/.gitconfig")

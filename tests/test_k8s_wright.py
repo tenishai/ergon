@@ -96,7 +96,7 @@ def test_a_wright_seat_runs_the_wright_image_on_its_rewritten_bundle(tmp_path, r
     assert data["git-hook"] == githooks.LOADER
     assert f"hooksPath = {home_dir}/git-hooks" in data["gitconfig"]
     assert f"install -m 755 /bundle/git-hook {home_dir}/git-hooks/$n" in c["command"][-1]
-    assert "git-hook) ;;" in c["command"][-1]  # not copied into the bundle dir
+    assert "known_hosts|gitconfig|git-hook) ;;" in c["command"][-1]  # the render's own files stay out of bundle/
 
 
 def test_the_push_key_is_a_secret_and_github_is_reached_over_ssh_through_the_proxy(tmp_path, release, home):

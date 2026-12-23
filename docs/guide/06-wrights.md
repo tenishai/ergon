@@ -86,7 +86,7 @@ so it can push only where that key can. Wrights on Claude Code in a rendered set
 A wright's commits run the target repo's own commit checks, the ones in its `scripts/` folder:
 `check_staged_symlinks.sh` and `check_comment_blocks.sh` before each commit, and
 `check_commit_msg_paths.sh` on its message. A repo without them isn't checked. ergon points git's
-`core.hooksPath` at a loader it installs: under `ergon up` through the agent's environment, at
+`core.hooksPath` at a loader it installs: under `ergon up` and `ergon run` through the agent's environment, at
 `~/.ergon/<set>/git-hooks/`, and in a rendered seat through the seat's gitconfig (ergon issue 61).
 
 Unlike a person's checkout, a repo needs no opt-in for its checks to run: the wright already
