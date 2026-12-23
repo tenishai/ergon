@@ -12,7 +12,7 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
   `<set>/cabal` (ergon issue 42); a Fate seat mounts only subPaths: `<set>/fates` read-only, its
   own home, and `<set>/workspaces` read-only (ergon issue 153); a wright seat's container mounts
   only its own home (each seat's init step mounts the volume to make the home,
-  and a Claude Code Fate's also scrubs its config dir, ergon issue 47);
+  and a Claude Code seat's also scrubs its config dir, ergon issue 47);
 - a ConfigMap with cabal's identity.toml and the set file without the wrights' [[agent]] tables
   or any [[schedule]] (the render Job loads it; a wright's bundle and a schedule's message file
   are host paths, and a schedule may name a wright);
@@ -28,11 +28,12 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
   Code seat also their proxy; cabal the seats and its proxy; the render Job its proxy. A proxy
   (Smokescreen) is the only
   way to the internet, one per allowlist (ergon issue 46): `egress-proxy` allows only [deploy]
-  proxy_allow, plus ssh.github.com when a wright has a push key, for cabal, the render Job,
-  serve, Prudence on a gateway and the wrights; `egress-proxy-claude` only CLAUDE_HOSTS, for a
-  Claude Code Fate other than Prudence; `egress-proxy-github-claude` both, for Prudence on
-  Claude Code. Each proxy and each wright carry a hash of their ConfigMap, so a change rolls
-  them (Smokescreen reads its ACL only at start). DNS to kube-dns stays open to every pod, and kube-dns
+  proxy_allow, plus ssh.github.com when a pi wright has a push key, for cabal, the render Job,
+  serve, Prudence on a gateway and the pi wrights; `egress-proxy-claude` only CLAUDE_HOSTS, for a
+  Claude Code Fate other than Prudence; `egress-proxy-github-claude` both, plus ssh.github.com when
+  a Claude Code wright has a push key, for Prudence and the wrights on Claude Code (ergon
+  issue 45). Each proxy and each wright carry a hash of their ConfigMap, so a change rolls them
+  (Smokescreen reads its ACL only at start). DNS to kube-dns stays open to every pod, and kube-dns
   forwards upstream, so a pod can still leak data in DNS queries;
 - with `[fates] runner = "pod"`: Prudence's ServiceAccount, the `<namespace>-runners` namespace
   (deny-all networking), RBAC that lets her create pods there but get, delete and exec only
@@ -84,8 +85,9 @@ MODEL_KEY_VARS = ("ERGON_MODEL_KEY", "OPENAI_API_KEY")
 PROXY = "egress-proxy"
 #: Smokescreen picks an ACL by the client's TLS certificate, so one proxy can't give pods
 #: different allowlists without a certificate per pod. Instead each allowlist gets its own proxy
-#: (ergon issue 46): GitHub for cabal, the render Job, serve, Prudence on a gateway and the
-#: wrights; Claude for a Claude Code Fate other than Prudence; both for Prudence on Claude Code.
+#: (ergon issue 46): GitHub for cabal, the render Job, serve, Prudence on a gateway and the pi
+#: wrights; Claude for a Claude Code Fate other than Prudence; both for Prudence and the wrights
+#: on Claude Code.
 #: Only a proxy with clients is rendered.
 PROXY_CLAUDE = f"{PROXY}-claude"
 PROXY_BOTH = f"{PROXY}-github-claude"
@@ -146,23 +148,21 @@ def _check(s: Set, chosen: list[Agent]) -> None:
         raise ConfigError(f"{s.path}: `ergon render` needs a [fates] table and at least one agent with "
                           "`fate =`; it doesn't render a set of wrights alone yet")
     for a in chosen:
-        if a.engine == "claude-code" and not a.fate:
-            raise ConfigError(f"[[agent]] {a.name}: a rendered wright runs on engine = \"pi\"; only a "
-                              "Fate seat can run on claude-code")
         if a.engine == "claude-code" and s.claude_config:
             raise ConfigError("[claude_code] config: `ergon render` doesn't carry the set's Claude Code "
                               "config files yet")
         if a.tiers:
             raise ConfigError(f"[[agent]] {a.name}: tiers files are host paths; `ergon render` doesn't carry them")
         if not a.fate:
-            if a.engine != "pi":
-                raise ConfigError(f"[[agent]] {a.name}: a rendered wright seat runs on engine = \"pi\"")
+            if a.engine not in WRIGHT_ENGINES:
+                raise ConfigError(f"[[agent]] {a.name}: a rendered wright seat runs on engine = \"pi\" or "
+                                  "\"claude-code\"")
             if not s.deploy.wright_image:
                 raise ConfigError(f"[[agent]] {a.name}: a wright seat needs [deploy] wright_image (the -dev "
                                   "image, with pi and the toolchains)")
             wright_files(a)  # refuses a bundle that can't travel in a ConfigMap
         if a.engine == "claude-code":
-            if "/" in s.fates.model(a.fate):
+            if a.fate and "/" in s.fates.model(a.fate):
                 # A gateway route (openai/claude-...) reaches Claude Code as-is and fails every task.
                 raise ConfigError(f"[fates] models: {a.fate} runs on claude-code, so its model is a Claude "
                                   f"Code model id (such as {DEFAULT_MODELS[a.fate]}), not "
@@ -190,7 +190,7 @@ def _check(s: Set, chosen: list[Agent]) -> None:
 BUNDLE_MAX_BYTES = 900 * 1024
 #: Where a wright's bundle is mounted, read-only, before the seat copies it into its home.
 BUNDLE_MOUNT = "/bundle"
-#: git over SSH reaches GitHub on port 443 at this host, through egress-proxy (HTTP CONNECT).
+#: git over SSH reaches GitHub on port 443 at this host, through the wright's proxy (HTTP CONNECT).
 GITHUB_SSH_HOST = "ssh.github.com"
 #: What a Claude Code seat signed in with a Claude subscription reaches: the API, and the host
 #: that exchanges and refreshes its OAuth token (code.claude.com/docs/en/network-config, read
@@ -202,6 +202,11 @@ CLAUDE_HOSTS = ("api.anthropic.com", "platform.claude.com")
 #: its proxy denies, so a Claude Code seat's proxy allows CLAUDE_HOSTS and nothing else Claude
 #: Code calls (Prudence's also allows the GitHub list).
 CLAUDE_QUIET = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
+
+
+#: The engines a rendered wright runs on, and the agent.yaml engine table each reads. A Claude
+#: Code wright works on the operator's Claude login, as a Claude Code Fate does (ergon issue 45).
+WRIGHT_ENGINES = {"pi": "pi", "claude-code": "claude_code"}
 
 
 def claude_dir(state: StateDir, seat: str) -> Path:
@@ -268,8 +273,9 @@ def wright_files(a: Agent) -> dict[str, str]:
         size += len(out[f.name].encode())
     if size > BUNDLE_MAX_BYTES:
         raise ConfigError(f"{where} is {size} bytes; a ConfigMap carries at most {BUNDLE_MAX_BYTES}")
-    if a.engine == "pi" and not isinstance((bundle_spec(a.bundle, where).get("engine") or {}).get("pi"), dict):
-        raise ConfigError(f"{where}: engine = \"pi\" needs an engine.pi table in agent.yaml")
+    table = WRIGHT_ENGINES.get(a.engine)
+    if table and not isinstance((bundle_spec(a.bundle, where).get("engine") or {}).get(table), dict):
+        raise ConfigError(f"{where}: engine = \"{a.engine}\" needs an engine.{table} table in agent.yaml")
     return out
 
 
@@ -555,10 +561,11 @@ class Render:
         """The pods (by app label) that reach the internet, all through a proxy: cabal and
         the render Job (GitHub), `ergon serve` (GitHub, for PR state and heads), Prudence
         (GitHub, to post and read), every wright (GitHub, to clone and push), and every Claude
-        Code seat (CLAUDE_HOSTS, and Prudence GitHub as well). proxy_of says which proxy each uses."""
+        Code seat (CLAUDE_HOSTS; Prudence and the wrights GitHub as well), each listed once.
+        proxy_of says which proxy each uses."""
         return ["cabal", self.job, *([SERVE] if self.serve else []), *(a.name for a in self.chosen if a.fate == "prudence"),
                 *(a.name for a in self.chosen if not a.fate),
-                *(a.name for a in self.chosen if a.fate != "prudence" and a.engine == "claude-code")]
+                *(a.name for a in self.chosen if a.fate and a.fate != "prudence" and a.engine == "claude-code")]
 
     def proxy_of(self, client: str) -> str:
         """The proxy whose allowlist is exactly what this client needs (PROXY_CLAUDE)."""
@@ -636,12 +643,15 @@ class Render:
 
     def allowed_domains(self, proxy: str = PROXY) -> list[str]:
         """What this proxy allows: for GitHub, [deploy] proxy_allow, and GitHub's SSH host when a
-        wright pushes over SSH; for Claude, CLAUDE_HOSTS; PROXY_BOTH proxy_allow and CLAUDE_HOSTS."""
+        wright that uses it pushes over SSH; for Claude, CLAUDE_HOSTS; PROXY_BOTH proxy_allow and
+        CLAUDE_HOSTS."""
         out: list[str] = []
         if proxy != PROXY_CLAUDE:
             out += self.deploy.proxy_allow
-            # Only a wright pushes over SSH, and wrights use PROXY alone.
-            if proxy == PROXY and any(a.ssh_key and not a.fate for a in self.chosen) and GITHUB_SSH_HOST not in out:
+            # Only a wright pushes over SSH: a pi wright through PROXY, a Claude Code one through
+            # PROXY_BOTH (ergon issue 45).
+            if any(a.ssh_key and not a.fate and self.proxy_of(a.name) == proxy for a in self.chosen) \
+                    and GITHUB_SSH_HOST not in out:
                 out.append(GITHUB_SSH_HOST)
         if proxy != PROXY:
             out += [h for h in CLAUDE_HOSTS if h not in out]
@@ -751,8 +761,9 @@ class Render:
         knows rewritten. The a2a transport binds every interface (the seat's ingress policy
         admits only cabal). Under pi, the agent dir and working dir move into the seat's home,
         pi talks to the set's gateway through a generated models.json, and the gateway key
-        is passed to pi by name. With a push key, an ssh config and GitHub's pinned host keys
-        send git over SSH through egress-proxy."""
+        is passed to pi by name. Under Claude Code, the working dir moves into the home, and
+        the model is the bundle's own (the seat's Claude login, never a gateway). With a push key, an ssh config and GitHub's pinned host keys
+        send git over SSH through the seat's proxy (proxy_of)."""
         import yaml  # as in dump()
 
         home = self.state.home(a.name)
@@ -772,6 +783,8 @@ class Render:
             files["models.json"] = json.dumps({"providers": {"gateway": {
                 "api": "openai-completions", "baseUrl": src.api_base, "apiKey": "$OPENAI_API_KEY",
                 "models": [{"id": model_id, "name": model_id}]}}}, indent=2) + "\n"
+        elif a.engine == "claude-code":
+            spec["engine"]["claude_code"]["cwd"] = f"{home}/work"
         files["agent.yaml"] = yaml.safe_dump(spec, sort_keys=False)
         if a.ssh_key:
             proxy = f"{self.proxy_of(a.name)}.{self.ns}.svc.cluster.local:{PROXY_PORT}"
@@ -798,7 +811,8 @@ class Render:
         cm = f"{s.name}-bundle-{a.name}"
         # The bundle is copied fresh into the home on every start: pi writes into its agent
         # dir, and a ConfigMap mount is read-only. Only the seat's own home is mounted.
-        steps = [f"rm -rf {home}/bundle", f"mkdir -p {home}/bundle {home}/work {home}/pi-agent",
+        steps = [f"rm -rf {home}/bundle",
+                 f"mkdir -p {home}/bundle {home}/work" + (f" {home}/pi-agent" if a.engine == "pi" else ""),
                  f"for f in {BUNDLE_MOUNT}/*; do case \"${{f##*/}}\" in {'|'.join(RENDERED)}) ;; "
                  f"*) cp \"$f\" {home}/bundle/ ;; esac; done"]
         if "models.json" in files:
@@ -820,8 +834,12 @@ class Render:
             volumes.append({"name": "ssh", "secret": {"secretName": ssh_secret(s, a), "defaultMode": 0o400,
                                                       "items": [{"key": "key", "path": "key"}]}})
         cmd = " && ".join([*steps, f"cd {home}", f"exec daedalus run {home}/bundle"])
+        # A Claude Code wright's config dir is scrubbed down to its login on each start, as a
+        # Fate's is: the wright runs commands in repositories it doesn't control, so anything
+        # Claude Code would load from that dir was put there by something else (ergon issue 47).
         init = {"name": "dirs", "image": self.image, "securityContext": _container_security(),
-                "command": ["mkdir", "-p", str(home)],
+                "command": (["sh", "-c", _SCRUB_START, "scrub", str(claude_dir(self.state, a.name)), str(home)]
+                            if a.engine == "claude-code" else ["mkdir", "-p", str(home)]),
                 "volumeMounts": [{"name": "data", "mountPath": str(DATA)}]}
         labels = {"app": a.name, SET_LABEL: s.name, SEAT_LABEL: a.name}
         dep = self.deployment(a.name, labels, {

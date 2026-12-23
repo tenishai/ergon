@@ -46,7 +46,8 @@ so it can't be used to reach the cluster's or the house network's internal servi
 | Prudence (gateway) | its port | | yes, by IP | yes: GitHub, to read the PR and post her review | the API server, with `runner = "pod"` |
 | Constance, Temperance (Claude Code) | its port | | none | yes: only `api.anthropic.com`, `platform.claude.com` | |
 | Prudence (Claude Code) | its port | | none | yes: GitHub, and the two Claude hosts | the API server, with `runner = "pod"` |
-| A wright | its port | | yes, by IP | yes: GitHub, plus `ssh.github.com` with a push key | |
+| A wright (pi) | its port | | yes, by IP | yes: GitHub, plus `ssh.github.com` with a push key | |
+| A wright (Claude Code) | its port | | none | yes: GitHub, plus `ssh.github.com` with a push key, and the two Claude hosts | |
 | Prudence's runner pod | nothing | | | nothing | its namespace denies all traffic |
 
 "By IP" means `ergon render` resolves the gateway's `api_base` host and writes one `/32` rule
@@ -61,12 +62,12 @@ only the ones a set's pods use. Each has its own ConfigMap (`acl.yaml`, one `def
 
 | Proxy | Clients | Hosts |
 |---|---|---|
-| `egress-proxy` | cabal, the render Job, `ergon serve`, Prudence on a gateway, the wrights | GitHub: `[deploy] proxy_allow`, plus `ssh.github.com` when a wright has `ssh_key` |
+| `egress-proxy` | cabal, the render Job, `ergon serve`, Prudence on a gateway, the pi wrights | GitHub: `[deploy] proxy_allow`, plus `ssh.github.com` when a pi wright has `ssh_key` |
 | `egress-proxy-claude` | a Fate on Claude Code other than Prudence | `api.anthropic.com` (the API) and `platform.claude.com` (Claude sign-in and token refresh) |
-| `egress-proxy-github-claude` | Prudence on Claude Code | both |
+| `egress-proxy-github-claude` | Prudence on Claude Code, the Claude Code wrights | both, plus `ssh.github.com` when a Claude Code wright has `ssh_key` |
 
 `[deploy] proxy_allow` defaults to `github.com`, `api.github.com` and `codeload.github.com`. A
-wright with `ssh_key` uses git over SSH on port 443, through `egress-proxy` with `nc -X connect`.
+wright with `ssh_key` uses git over SSH on port 443, through its proxy with `nc -X connect`.
 
 To allow another host, add it to `proxy_allow`, render and apply. Smokescreen reads its ACL only
 when it starts, so each proxy Deployment carries a hash of the ConfigMap as an annotation, and a
@@ -102,8 +103,8 @@ What we've seen refused so far, and why it is fine to leave refused:
   bundle lists for that server. A tool server that needs the internet must list `HTTPS_PROXY` in
   its bundle's server `env`, or it connects directly and is refused. Prudence's bundle does this
   for her GitHub tools; without it she couldn't post reviews.
-- **Prudence on Claude Code reaches both lists.** Her one `HTTPS_PROXY` serves both her GitHub
-  tools and Claude Code, so her proxy allows both.
+- **Prudence and the wrights on Claude Code reach both lists.** One `HTTPS_PROXY` serves both
+  GitHub and Claude Code, so their proxy allows both.
 - **The hostname is the only check.** A pod allowed `api.github.com` can make any GitHub API call
   its token permits. The token's own scope is what limits it.
 - **DNS is open.** Every pod can query kube-dns, which forwards upstream, so a pod can still leak

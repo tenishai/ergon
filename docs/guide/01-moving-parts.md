@@ -87,5 +87,5 @@ flowchart LR
 |---|---|---|---|
 | Isolation between agents | none: one Unix user, the operator's `HOME` (ergon issue 26) | a pod per seat, own volume parts, NetworkPolicy | a namespace per agent |
 | Who defines agents | the set file and bundle dirs | the set file, ergon's built-in Fates and wright bundle dirs | kobo |
-| Wright seats | yes | yes, on pi | designed |
+| Wright seats | yes | yes, on pi or Claude Code | designed |
 | Web UI | none (CLI only) | none | kobo |

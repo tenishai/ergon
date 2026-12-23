@@ -19,7 +19,7 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | **Constance** | The Fate that checks a claim holds the same everywhere it appears (docs, code, comments), not whether it's true. |
 | **daedalus** | The agent runtime. Loads a bundle, serves it over A2A, and runs its turns on an engine. |
 | **drain** | Telling cabal to start no new tasks and waiting for running ones to end. `ergon apply --drain` and `ergon restart --drain` use it. |
-| **engine** | How daedalus runs an agent's turns: `litellm` (its own loop, any model behind a gateway), `claude-code` (Claude Code through the Agent SDK, on a Claude login) or `pi` (the pi coding agent, used by rendered wrights). |
+| **engine** | How daedalus runs an agent's turns: `litellm` (its own loop, any model behind a gateway), `claude-code` (Claude Code through the Agent SDK, on a Claude login) or `pi` (the pi coding agent, which rendered wrights can use). |
 | **ergon** | Runs a set: one cabal, one liminal and its agents, as local processes (`ergon up`, `ergon run`) or on Kubernetes (`ergon render`, `ergon apply`). |
 | **the Fates** | The three review agents: Constance, Temperance and Prudence. A labelled PR gets a review round from them. [05](05-fates.md) |
 | **kobo** | The web app where people make, deploy and talk to agents. bento's front page; it configures agentgateway for each agent. |
@@ -41,7 +41,7 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | **techne** | Agent memory in SQLite. Each seat has its own techne home. |
 | **Temperance** | The Fate between Constance and Prudence: checks that what a diff adds is true of the code it ships with. |
 | **workspace** | The checkout of a PR that a review runs in, under the set's `workspaces/`, read-only to the seats. |
-| **wright** | A coding agent. Rendered wrights run pi and push branches over SSH. |
+| **wright** | A coding agent. Rendered wrights run pi or Claude Code and push branches over SSH. |
 
 ## What they're built on
 
@@ -53,13 +53,13 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | **Claude Code** | Anthropic's coding agent. daedalus's `claude-code` engine drives it; on a Claude subscription its usage counts against the plan, not per-token API spend. |
 | **config hash** | An annotation ergon puts on a Deployment with a hash of its ConfigMap, so a changed config restarts the pod. Used for cabal, the Fate seats, the egress proxies and wrights. |
 | **gVisor**, **RuntimeClass** | gVisor runs a pod against a user-space kernel, so code in it can't reach the host's kernel directly. A RuntimeClass named `gvisor` selects it; runner pods require it. |
-| **init step** | A seat's short first container that makes its directories on the volume before the seat starts. A Claude Code Fate's also removes everything in its Claude login dir but the login (ergon issue 47). |
+| **init step** | A seat's short first container that makes its directories on the volume before the seat starts. A Claude Code seat's also removes everything in its Claude login dir but the login (ergon issue 47). |
 | **k3s** | A small, single-binary Kubernetes. bento and our scratch clusters run it inside a Docker container. |
 | **kube-dns** | The cluster's DNS. Every pod may reach it, even under deny-all egress. |
 | **LiteLLM gateway** | An OpenAI-compatible proxy in front of model providers, with a budgeted key per use. Our house one serves the `fates` and `wrights` keys. A gateway seat calls it by IP. |
 | **MCP** | Model Context Protocol: how an agent reaches tools. A daedalus bundle lists its MCP servers; tool servers it starts see only part of the environment ([09](09-egress.md#gotchas)). |
 | **NetworkPolicy** | Kubernetes rules on which pods a pod may connect to or accept from, by label, namespace or IP. ergon denies all egress, then opens each role's paths. |
-| **pi** | A coding agent that daedalus can run as an engine. Rendered wrights use it. |
+| **pi** | A coding agent that daedalus can run as an engine. Rendered wrights can use it, on a gateway. |
 | **Pod Security Standard** (`restricted`) | A namespace label that makes the API server refuse pods that run as root, escalate privilege, keep capabilities or skip seccomp. The set's namespace enforces it, and so does the runners namespace when there is one. |
 | **PVC**, **subPath** | A PersistentVolumeClaim is the set's one volume. A subPath mounts one directory of it, which is how each seat sees only its own parts. |
 | **Smokescreen** | Stripe's HTTP CONNECT proxy that allows or refuses each connection by hostname. A set's only way to the internet, one proxy per allowlist. [09](09-egress.md) |

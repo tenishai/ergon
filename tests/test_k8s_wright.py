@@ -1,5 +1,5 @@
-"""`ergon render` and `ergon apply` for a wright seat (deployed design, step 4): a coder on pi
-that pushes over SSH through the set's proxy."""
+"""`ergon render` and `ergon apply` for a wright seat (deployed design, step 4): a coder on pi or
+Claude Code that pushes over SSH through its proxy."""
 import json
 
 import pytest
@@ -56,8 +56,8 @@ model = "gateway/claude-sonnet-5.5"
 
 
 def test_only_the_github_proxy_allows_github_ssh(tmp_path, release, home):
-    # A wright pushes over SSH through egress-proxy; Prudence's proxy on Claude Code needn't
-    # allow it too (Constance on PR 76).
+    # A pi wright pushes over SSH through egress-proxy (a Claude Code one through
+    # egress-proxy-github-claude); Prudence's proxy needn't allow it for her (Constance on PR 76).
     p = wright_set(tmp_path, release)
     text = p.read_text()
     block = 'name = "prudence"\nfate = "prudence"\nport = 9203\ngroup = "fates"\nengine = "litellm"\nmodel = "gateway/claude-sonnet-5.5"\n'
@@ -177,7 +177,8 @@ def test_the_fates_profile_leaves_the_wright_out(tmp_path, release, home):
 @pytest.mark.parametrize("change, message", [
     ({"deploy": f'image = "{IMAGE}"\napi_server = "172.17.0.7:6443"'}, "needs \\[deploy\\] wright_image"),
     ({"bundle": "name: wright\nengine:\n  litellm: {}\n"}, "needs an engine.pi table"),
-    ({"engine": "claude-code"}, "only a Fate seat can run on claude-code"),
+    ({"engine": "claude-code"}, "needs an engine.claude_code table"),
+    ({"engine": "litellm"}, 'runs on engine = "pi" or "claude-code"'),
 ])
 def test_a_wright_seat_that_cant_run_is_refused(tmp_path, release, home, capsys, change, message):
     kw = dict(change)
@@ -279,12 +280,6 @@ def test_a_set_of_wrights_alone_is_refused(tmp_path, release, home, capsys):
     assert not (tmp_path / "o").exists()
 
 
-def test_a_rendered_wright_must_run_on_pi(tmp_path, release, home, capsys):
-    p = wright_set(tmp_path, release, engine="litellm")
-    assert main(["render", str(p), "-o", str(tmp_path / "o"), "--profile", "wrights"]) == EX_CONFIG
-    assert 'runs on engine = "pi"' in capsys.readouterr().err
-
-
 def test_fates_only_keeps_any_string_and_key():
     s = "a\U0001F600b \u00e9 \x7f \x01 \\ \" \n tab\t"
     raw = _stripped('[cabal.review]\nlabel = "a\\U0001F600b \\u00e9 \\u007f \\u0001 \\\\ \\" \\n tab\\t"\n')
@@ -294,3 +289,65 @@ def test_fates_only_keeps_any_string_and_key():
                     '[[agent]]\nname = "p"\nfate = "p"\n[agent."x\\U0001F600"]\ny = 1\n')
     assert raw == {"cabal": {"review": {"repos": {e: {"k\U0001F600": {"i\U0001F600": 1}}}}},
                    "agent": [{"name": "p", "fate": "p", "x\U0001F600": {"y": 1}}]}
+
+
+CLAUDE_BUNDLE = """name: wright
+transports:
+  - kind: a2a
+    host: 127.0.0.1
+    port: ${ERGON_A2A_PORT}
+engine:
+  claude_code:
+    model: claude-sonnet-5-5
+    builtin_tools: [Read, Edit, Bash]
+    cwd: ~/working/somewhere
+"""
+
+
+def claude_wright(tmp_path, release, **kw):
+    p = wright_set(tmp_path, release, bundle=CLAUDE_BUNDLE, engine="claude-code", **kw)
+    p.write_text(p.read_text().replace('engine = "claude-code"\nmodel = "gateway/claude-sonnet-5.5"',
+                                       'engine = "claude-code"'))
+    return p
+
+
+def test_a_claude_code_wright_works_on_its_own_login_in_its_home(tmp_path, release, home):
+    # ergon issue 45: a wright on the operator's Claude login, as a Claude Code Fate is.
+    out = tmp_path / "out"
+    assert main(["render", str(claude_wright(tmp_path, release)), "-o", str(out), "--profile", "all"]) == 0
+    files = {f.name: list(yaml.safe_load_all(f.read_text())) for f in sorted(out.glob("*.yaml"))}
+    (dep,) = [d for d in by_kind(files, "Deployment") if d["metadata"]["name"] == "wright"]
+    spec = dep["spec"]["template"]["spec"]
+    (c,) = spec["containers"]
+    env = {e["name"]: e.get("value") for e in c["env"]}
+    seat_home = "/data/fates/homes/wright"
+    assert env["DAEDALUS_ENGINE"] == "claude-code"
+    assert env["CLAUDE_CONFIG_DIR"] == f"{seat_home}/claude"
+    assert env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
+    assert "egress-proxy-github-claude" in env["HTTPS_PROXY"]
+    assert not {"OPENAI_API_KEY", "ERGON_MODEL", "OPENAI_API_BASE"} & set(env)  # no gateway
+    assert "pi-agent" not in c["command"][-1]
+    (init,) = spec["initContainers"]
+    assert init["command"][:2] == ["sh", "-c"] and f"{seat_home}/claude" in init["command"]
+    (cm,) = [d for d in by_kind(files, "ConfigMap") if d["metadata"]["name"].endswith("-bundle-wright")]
+    assert "models.json" not in cm["data"]
+    agent = yaml.safe_load(cm["data"]["agent.yaml"])
+    assert agent["engine"]["claude_code"]["cwd"] == f"{seat_home}/work"
+    assert agent["engine"]["claude_code"]["model"] == "claude-sonnet-5-5"
+    assert agent["transports"][0]["host"] == "0.0.0.0"
+
+
+def test_a_claude_code_wright_pushes_over_ssh_through_the_both_proxy(tmp_path, release, home):
+    out = tmp_path / "out"
+    assert main(["render", str(claude_wright(tmp_path, release)), "-o", str(out), "--profile", "all"]) == 0
+    files = {f.name: list(yaml.safe_load_all(f.read_text())) for f in sorted(out.glob("*.yaml"))}
+    acls = {d["metadata"]["name"]: yaml.safe_load(d["data"]["acl.yaml"])["default"]["allowed_domains"]
+            for d in by_kind(files, "ConfigMap") if "acl.yaml" in d.get("data", {})}
+    assert GITHUB_SSH_HOST in acls["egress-proxy-github-claude"]
+    assert GITHUB_SSH_HOST not in acls["egress-proxy"]  # no pi wright pushes in this set
+    # each client once: a Claude Code wright isn't also counted as a Claude Code Fate
+    (pol,) = [d for d in by_kind(files, "NetworkPolicy") if d["metadata"]["name"] == "egress-proxy-github-claude"]
+    froms = [f["podSelector"]["matchLabels"]["app"] for f in pol["spec"]["ingress"][0]["from"]]
+    assert sorted(froms) == ["wright"]
+    (cm,) = [d for d in by_kind(files, "ConfigMap") if d["metadata"]["name"].endswith("-bundle-wright")]
+    assert "egress-proxy-github-claude" in cm["data"]["ssh_config"]

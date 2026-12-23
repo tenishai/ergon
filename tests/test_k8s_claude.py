@@ -85,7 +85,7 @@ def test_a_gateway_set_renders_only_the_github_proxy(tmp_path, release, home):
 
 
 def test_claude_code_seats_carry_no_config_files(tmp_path, release, home):
-    # (A claude-code wright is refused in test_k8s_wright's test_a_wright_seat_that_cant_run_is_refused.)
+    # (A Claude Code wright renders; see test_k8s_wright.py.)
     cfg = tmp_path / "cc"
     cfg.mkdir()
     p = set_file(tmp_path, release, engine="claude-code", model="", extra=f'[claude_code]\nconfig = "{cfg}"\n')

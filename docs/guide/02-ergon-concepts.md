@@ -31,7 +31,7 @@ dispatch to "the first idle agent in the group") and an **engine**:
 |---|---|---|
 | `litellm` (default) | daedalus's own tool loop | `model = "<source>/<id>"` with a `[models.<source>]` table, or the bundle's own |
 | `claude-code` | Claude Code through the Agent SDK | the set's own Claude Code login (its calls pass through cabal's meter when that is on) |
-| `pi` | the pi coding agent over RPC | `model = "<source>/<id>"` on a gateway; what rendered wright seats run |
+| `pi` | the pi coding agent over RPC | `model = "<source>/<id>"` on a gateway; one of the two engines a rendered wright runs (the other is `claude-code`) |
 
 ## The two shapes
 
@@ -40,12 +40,12 @@ dispatch to "the first idle agent in the group") and an **engine**:
 | Runs as | child processes of ergon on `127.0.0.1` | Kubernetes objects in a k3s cluster |
 | Good for | developing ergon itself, quick local trials | the deployed Fates on a shared server, and the wrights next |
 | Isolation | none between agents; they run as you | a pod per seat, deny-all egress, own volume parts |
-| Seats supported | all | Fates (gateway or Claude Code) and wrights (pi) |
+| Seats supported | all | Fates (gateway or Claude Code) and wrights (pi or Claude Code) |
 | Lifecycle | `up`, `status`, `down`, `restart` | `render`, then `apply`; re-`apply` to change |
 
 Both read the same set file, but render takes less of it. It needs a `[deploy]` table, and a
 `model` for each seat on the gateway (a Claude Code seat names none). It refuses what it can't
-render yet: `[cabal] meter`, `[claude_code] config`, and wrights on Claude Code.
+render yet: `[cabal] meter` and `[claude_code] config`.
 
 ## Up versus run
 
