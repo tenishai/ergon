@@ -28,7 +28,7 @@ def test_serve_is_rendered_with_its_token_github_and_a_read_only_pod_role(tmp_pa
     assert spec["serviceAccountName"] == SERVE and "automountServiceAccountToken" not in spec
     (c,) = spec["containers"]
     assert c["image"] == IMAGE
-    assert c["command"] == ["ergon", "serve", "/config/set.toml", "--listen", f"0.0.0.0:{SERVE_PORT}"]
+    assert c["command"] == ["ergon", "serve", "/config/set.toml", "--bind-all", "--listen", f"0.0.0.0:{SERVE_PORT}"]
     env = {e["name"]: e for e in c["env"]}
     assert env["ERGON_HOME"]["value"] == "/data"
     assert env["ERGON_SERVE_TOKEN"]["valueFrom"]["secretKeyRef"] == {"name": "fates-serve", "key": "token"}

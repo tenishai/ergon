@@ -227,7 +227,7 @@ def cmd_serve(args) -> int:
     """`GET /work` and `/mcp` for the sets named (issues 48, 49), until stopped."""
     from . import serve
 
-    sets = [load(resolve_set_file(f)) for f in args.set_files]
+    sets = [load(resolve_set_file(f), bind_all=args.bind_all) for f in args.set_files]
     token = os.environ.get(serve.TOKEN_ENV) or None
     try:
         host, port = serve.parse_listen(args.listen)
@@ -798,6 +798,8 @@ def main(argv: list[str] | None = None) -> int:
     sv.add_argument("set_files", nargs="+", metavar="set_file", help="a set file, or the name of a packaged set")
     sv.add_argument("--listen", default="127.0.0.1:8090",
                     help="HOST:PORT (default 127.0.0.1:8090); off loopback it needs ERGON_SERVE_TOKEN")
+    sv.add_argument("--bind-all", action="store_true",
+                    help="accept seats that bind 0.0.0.0, as a rendered set's do (ergon render passes it)")
     sv.set_defaults(func=cmd_serve)
     lo = sub.add_parser("login", help="log in the Claude Code config dir of a set with claude-code agents")
     lo.add_argument("set_file", help="a set file, or the name of a packaged set")

@@ -799,7 +799,8 @@ class Render:
              "spec": {"selector": {"app": SERVE}, "ports": [{"name": "http", "port": SERVE_PORT}]}},
             self.deployment(SERVE, labels, {
                 "name": SERVE, "image": self.image,
-                "command": ["ergon", "serve", "/config/set.toml", "--listen", f"0.0.0.0:{SERVE_PORT}"],
+                # --bind-all: a rendered seat's bundle binds 0.0.0.0, which load() refuses otherwise.
+                "command": ["ergon", "serve", "/config/set.toml", "--bind-all", "--listen", f"0.0.0.0:{SERVE_PORT}"],
                 "env": env, "ports": [{"containerPort": SERVE_PORT}],
                 "readinessProbe": {"httpGet": {"path": "/healthz", "port": SERVE_PORT}, "periodSeconds": 10},
                 "volumeMounts": [{"name": "data", "mountPath": str(DATA), "readOnly": True},
