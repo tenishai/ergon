@@ -119,6 +119,15 @@ def test_the_internal_url_is_used_for_fetches_and_the_issuer_for_the_check(dex):
     assert seen and all(u.startswith("http://dex.bento.svc:5556/dex/") for u in seen)
 
 
+def test_a_provider_whose_keys_cant_be_read_is_a_provider_error_not_a_bad_token(dex):
+    from ergon.signin import ProviderError
+    s = make(dex)
+    good = dex.fetch
+    s.fetch = lambda url, body, headers: {"keys": "not a list"} if url.endswith("/keys") else good(url, body, headers)
+    with pytest.raises(ProviderError):
+        s.check_bearer(dex.token())
+
+
 def test_a_provider_naming_another_issuer_is_refused(dex):
     s = make(dex, issuer="https://elsewhere.example/dex")
     with pytest.raises(SignInError, match="issuer"):
@@ -163,7 +172,7 @@ def test_a_callback_that_doesnt_match_its_sign_in_is_refused(dex, bad):
 
 def test_a_login_never_sends_the_browser_off_the_page(dex):
     s = make(dex)
-    for nxt in ("https://evil.example/", "//evil.example/work", "/elsewhere"):
+    for nxt in ("https://evil.example/", "//evil.example/work", "/elsewhere", "/workshop", "/work-other"):
         where, memo = s.login(nxt)
         q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(where).query))
         dex.id_claims = {"aud": "ergon", "nonce": q["nonce"]}
@@ -277,6 +286,20 @@ def test_a_session_cookie_cant_post_to_mcp(served, dex):
     assert http(base + "/work/api", headers={"Cookie": session})[0] == 200
     assert http(base + "/work/mcp", {"jsonrpc": "2.0", "id": 1, "method": "ping"}, {"Cookie": session})[0] == 401
     assert seen == []
+
+
+def test_a_provider_that_cant_be_read_is_a_503_not_a_401(tmp_path, dex, monkeypatch):
+    s = make(dex)
+    good = dex.fetch
+    s.fetch = lambda url, body, headers: {"keys": "not a list"} if url.endswith("/keys") else good(url, body, headers)
+    srv = serve.make_server([], None, "127.0.0.1", 0, None, s)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        code, _, _ = http(f"http://127.0.0.1:{srv.server_address[1]}/work/api", headers={"Authorization": f"Bearer {dex.token()}"})
+        assert code == 503
+    finally:
+        srv.shutdown()
+        srv.server_close()
 
 
 def test_a_failed_callback_is_a_400_that_names_no_token(served):

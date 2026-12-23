@@ -76,6 +76,10 @@ class SignInError(Exception):
     """A token or a sign-in that doesn't check out. The message never holds a token."""
 
 
+class ProviderError(Exception):
+    """The provider answered with something that isn't discovery or a key set."""
+
+
 Fetch = Callable[[str, "bytes | None", "dict[str, str]"], dict]
 
 
@@ -136,14 +140,20 @@ class SignIn:
         now = self.clock()
         if self._keys is None or (refresh and now - self._keys_at >= JWKS_REFETCH_S):
             jwks = self.fetch(self._inside(self.discovery()["jwks_uri"]), None, {})
-            self._keys, self._keys_at = KeySet.import_key_set(jwks), now
+            try:
+                self._keys, self._keys_at = KeySet.import_key_set(jwks), now
+            except (JoseError, ValueError, KeyError, TypeError) as e:
+                raise ProviderError(f"the provider's keys can't be read: {e.__class__.__name__}") from e
         return self._keys
 
     def _decode(self, token: str) -> dict[str, Any]:
-        """The verified claims of a provider token, refetching the JWKS once for a new key."""
+        """The verified claims of a provider token, refetching the JWKS once for a new key. A
+        provider that can't be read raises from keys(), outside this check, so the caller can
+        tell it from a bad token."""
         for refresh in (False, True):
+            keys = self.keys(refresh)
             try:
-                return dict(jwt.decode(token, self.keys(refresh), algorithms=["RS256"]).claims)
+                return dict(jwt.decode(token, keys, algorithms=["RS256"]).claims)
             except (JoseError, ValueError, KeyError) as e:
                 if refresh:
                     raise SignInError(f"the token's signature doesn't check: {e.__class__.__name__}") from e
@@ -215,8 +225,8 @@ class SignIn:
     # -- the page's sign-in ----------------------------------------------------------------
     def login(self, next_path: str) -> tuple[str, str]:
         """(where to send the browser, the Set-Cookie that remembers this sign-in)."""
-        if not next_path.startswith("/work") or next_path.startswith("//"):
-            next_path = "/work"
+        if not (next_path == "/work" or next_path.startswith(("/work/", "/work?"))):
+            next_path = "/work"  # only the Work page, never another path or host
         state, nonce, verifier = (secrets.token_urlsafe(24) for _ in range(3))
         challenge = _b64(hashlib.sha256(verifier.encode()).digest())
         query = urllib.parse.urlencode({

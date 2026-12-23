@@ -65,7 +65,7 @@ from typing import Any
 
 from . import work
 from .cabal_client import Cabal, CabalError
-from .signin import AUTH_PATHS, CALLBACK_PATH, LOGIN_PATH, LOGOUT_PATH, SignIn, SignInError
+from .signin import AUTH_PATHS, CALLBACK_PATH, LOGIN_PATH, LOGOUT_PATH, ProviderError, SignIn, SignInError
 from .config import LOOPBACK_HOSTS, Set
 from .k8s import SET_LABEL
 from .state import StateDir
@@ -808,7 +808,7 @@ def make_server(housed: list[Housed], github: GitHub, host: str, port: int, toke
                         return signin.check_bearer(value.strip())
                     except SignInError as e:
                         log.info("refused a bearer token: %s", e)
-                    except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+                    except (ProviderError, urllib.error.URLError, OSError, ValueError, KeyError) as e:
                         log.warning("can't check a bearer token, the provider didn't answer: %s", e)
                         self._send(503, {"error": "the sign-in provider can't be reached"})
                         return None
@@ -849,7 +849,7 @@ def make_server(housed: list[Housed], github: GitHub, host: str, port: int, toke
             except SignInError as e:
                 log.info("sign-in refused: %s", e)
                 return self._send(400, {"error": f"sign-in failed: {e}"})
-            except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+            except (ProviderError, urllib.error.URLError, OSError, ValueError, KeyError) as e:
                 log.warning("sign-in: the provider didn't answer: %s", e)
                 return self._send(503, {"error": "the sign-in provider can't be reached"})
 
