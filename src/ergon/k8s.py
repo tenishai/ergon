@@ -5,7 +5,7 @@ The output names the Secrets it needs but never holds a secret value, so it's sa
 commit, or drop into k3s's auto-apply manifests folder. In bento, kobo supplies the seats, so
 bento doesn't use this.
 
-Layout, in the set's namespace (Pod Security Standard `restricted`), every pod but the proxy
+Layout, in the set's namespace (Pod Security Standard `restricted`), every pod but the proxies
 running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
 - one PVC, `<set>-data`, holding the set's state dir as `ergon up` lays it out. cabal and the
   render Job mount all of it at /data (ERGON_HOME); the register Job's container mounts only
@@ -24,8 +24,9 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
 - cabal, and one Deployment and Service per seat in the profile. A seat's pod mounts only its
   own Secrets and accepts connections only from cabal (an ingress NetworkPolicy);
 - egress (05-egress.yaml): denied for every pod but DNS, then opened per role. Seats reach cabal
-  and their model gateway; Prudence also the proxy and the API server; a wright also the proxy;
-  cabal the seats and the proxy; the render Job the proxy. A proxy (Smokescreen) is the only
+  and their model gateway; Prudence also her proxy and the API server; a wright and a Claude
+  Code seat also their proxy; cabal the seats and its proxy; the render Job its proxy. A proxy
+  (Smokescreen) is the only
   way to the internet, one per allowlist (ergon issue 46): `egress-proxy` allows only [deploy]
   proxy_allow, plus ssh.github.com when a wright has a push key, for cabal, the render Job,
   serve, Prudence on a gateway and the wrights; `egress-proxy-claude` only CLAUDE_HOSTS, for a
@@ -197,7 +198,8 @@ GITHUB_SSH_HOST = "ssh.github.com"
 CLAUDE_HOSTS = ("api.anthropic.com", "platform.claude.com")
 #: Turns off Claude Code's non-essential traffic: auto-update, error reports and release-note
 #: fetches. It doesn't stop every telemetry call: Claude Code still tries a Datadog host, which
-#: the proxy denies, so a seat is allowed only CLAUDE_HOSTS.
+#: its proxy denies, so a Claude Code seat's proxy allows CLAUDE_HOSTS and nothing else Claude
+#: Code calls (Prudence's also allows the GitHub list).
 CLAUDE_QUIET = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
 
 
@@ -548,7 +550,7 @@ class Render:
         """The pods (by app label) that reach the internet, all through a proxy: cabal and
         the render Job (GitHub), `ergon serve` (GitHub, for PR state and heads), Prudence
         (GitHub, to post and read), every wright (GitHub, to clone and push), and every Claude
-        Code seat (CLAUDE_HOSTS)."""
+        Code seat (CLAUDE_HOSTS, and Prudence GitHub as well). proxy_of says which proxy each uses."""
         return ["cabal", self.job, *([SERVE] if self.serve else []), *(a.name for a in self.chosen if a.fate == "prudence"),
                 *(a.name for a in self.chosen if not a.fate),
                 *(a.name for a in self.chosen if a.fate != "prudence" and a.engine == "claude-code")]

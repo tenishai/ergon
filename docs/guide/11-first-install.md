@@ -9,7 +9,7 @@ It needs an ergon release that includes PRs 185 and 190 (both merged 2026-12-22)
 ## What you need
 
 - What bento needs (its README): Linux on x86_64, Docker that allows `--privileged`, about 3 GiB
-  of memory and 11 GB of disk, plus room for the five pods this adds (cabal, three seats and the egress proxy), plus short-lived Jobs
+  of memory and 11 GB of disk, plus room for the seven pods this adds (cabal, three seats and three egress proxies, one per allowlist: [09 Egress](09-egress.md#the-allowlists)), plus short-lived Jobs
   and runner pods.
 - Python 3.12 or later.
 - A Claude subscription (Pro or Max). Each of the three seats signs in to it once.
@@ -175,7 +175,7 @@ to allow another internet host, see [09 Egress](09-egress.md).
 - **No review starts:** the label must match `label` exactly, the repo must have a
   `[cabal.review.repos]` table, and the token must read that repo. `fcbl review list` shows what
   cabal has seen.
-- **A seat can't reach something:** the egress proxy's log says what it refused
+- **A seat can't reach something:** its egress proxy's log says what it refused
   ([09 Egress](09-egress.md#seeing-what-it-allowed-and-refused)).
 
 More in [12 Troubleshooting](12-troubleshooting.md).
