@@ -37,8 +37,11 @@ engine:
   pi:
     builtin_tools: [read, bash, edit, write]
     agent_dir: ./pi-agent
+    # core.hooksPath for the repo's own commit checks, set by `ergon up` (ergon issue 61).
+    env: [GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0, GIT_CONFIG_VALUE_0]
   claude_code:
     model: "${WRIGHT_CLAUDE_MODEL:-claude-sonnet-5-5}"
     builtin_tools: [Read, Grep, Glob, Edit, Write, Bash]
     permission_mode: acceptEdits
     on_denied: continue
+    env: [GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0, GIT_CONFIG_VALUE_0]

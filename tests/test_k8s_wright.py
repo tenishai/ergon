@@ -5,7 +5,7 @@ import json
 import pytest
 import yaml
 
-from ergon import EX_CONFIG
+from ergon import EX_CONFIG, githooks
 from ergon.cli import main
 from ergon.config import ConfigError, load
 from ergon.k8s import GITHUB_HOST_KEYS, GITHUB_SSH_HOST, Render
@@ -92,6 +92,11 @@ def test_a_wright_seat_runs_the_wright_image_on_its_rewritten_bundle(tmp_path, r
     models = json.loads(data["models.json"])["providers"]["gateway"]
     assert models["baseUrl"] == "http://192.0.2.15:4000/v1" and models["apiKey"] == "$OPENAI_API_KEY"
     assert data["persona.md"].startswith("Run the tests")
+    # ergon issue 61: the repo's own commit checks run on the wright's commits.
+    assert data["git-hook"] == githooks.LOADER
+    assert f"hooksPath = {home_dir}/git-hooks" in data["gitconfig"]
+    assert f"install -m 755 /bundle/git-hook {home_dir}/git-hooks/$n" in c["command"][-1]
+    assert "git-hook) ;;" in c["command"][-1]  # not copied into the bundle dir
 
 
 def test_the_push_key_is_a_secret_and_github_is_reached_over_ssh_through_the_proxy(tmp_path, release, home):

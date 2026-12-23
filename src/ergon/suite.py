@@ -28,6 +28,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import EX_CONFIG, config
+from . import githooks
 from .childenv import child_env
 from .config import DEFAULT_DISPATCH_TIMEOUT_S, LOOPBACK, Agent, ConfigError, Set
 from .state import StateDir
@@ -487,6 +488,9 @@ class Suite:
             extra["ERGON_COLLEAGUE_TOKEN"] = colleague
         if agent.tiers:
             extra["DAEDALUS_TIERS"] = str(agent.tiers)
+        if not agent.fate:
+            # The repo's own commit checks on its commits, as on ours (ergon issue 61).
+            extra.update(githooks.env(githooks.install(self.state.root / "git-hooks")))
         extra.update(self.seat_env(agent))
         return child_env((), extra)
 
