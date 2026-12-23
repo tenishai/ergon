@@ -21,9 +21,9 @@ def env(spec):
     return {e["name"]: e.get("value", e.get("valueFrom")) for e in spec["containers"][0]["env"]}
 
 
-def acl(files):
+def acl(files, proxy="egress-proxy"):
     import yaml
-    (cm,) = [d for d in by_kind(files, "ConfigMap") if "acl.yaml" in d.get("data", {})]
+    (cm,) = [d for d in by_kind(files, "ConfigMap") if d["metadata"]["name"] == proxy]
     return yaml.safe_load(cm["data"]["acl.yaml"])["default"]["allowed_domains"]
 
 
@@ -44,7 +44,7 @@ def test_a_claude_code_fate_has_its_own_login_in_its_home(tmp_path, release, hom
         assert not mount.get("readOnly")
         assert not [m for m in spec["containers"][0]["volumeMounts"] if "claude" in m["mountPath"]]
     assert len(dirs) == 3
-    assert set(CLAUDE_HOSTS) <= set(acl(files))
+    assert set(CLAUDE_HOSTS) <= set(acl(files, "egress-proxy-claude"))
     assert not [s for s in by_kind(files, "Secret") if "model" in s["metadata"]["name"]]
 
 
@@ -53,6 +53,35 @@ def test_a_gateway_set_reaches_no_claude_host(tmp_path, release, home):
     assert not set(CLAUDE_HOSTS) & set(acl(files))
     assert "CLAUDE_CONFIG_DIR" not in env(seat(files, "temperance"))
     assert "HTTPS_PROXY" not in env(seat(files, "temperance"))
+
+
+def test_each_proxy_allows_only_what_its_clients_need(tmp_path, release, home):
+    # ergon issue 46: with one ACL, a Claude Code seat reached GitHub too. Prudence needs both.
+    _, files = rendered(tmp_path, release, engine="claude-code", model="")
+    github = ["github.com", "api.github.com", "codeload.github.com"]
+    assert acl(files) == github
+    assert acl(files, "egress-proxy-claude") == list(CLAUDE_HOSTS)
+    assert acl(files, "egress-proxy-github-claude") == github + list(CLAUDE_HOSTS)
+    pols = {d["metadata"]["name"]: d["spec"] for d in by_kind(files, "NetworkPolicy")}
+    clients = lambda p: [f["podSelector"]["matchLabels"]["app"] for f in pols[p]["ingress"][0]["from"]]  # noqa: E731
+    assert clients("egress-proxy") == ["cabal", "fates-render"]
+    assert clients("egress-proxy-claude") == ["constance", "temperance"]
+    assert clients("egress-proxy-github-claude") == ["prudence"]
+    for name, proxy in (("constance", "egress-proxy-claude"), ("temperance", "egress-proxy-claude"),
+                        ("prudence", "egress-proxy-github-claude")):
+        assert env(seat(files, name))["HTTPS_PROXY"] == f"http://{proxy}.fates.svc.cluster.local:4750"
+        to = [r["to"][0]["podSelector"]["matchLabels"]["app"] for r in pols[f"{name}-egress"]["egress"]
+              if "podSelector" in r["to"][0] and r["to"][0]["podSelector"]["matchLabels"]["app"].startswith("egress-proxy")]
+        assert to == [proxy], name
+    for proxy in ("egress-proxy", "egress-proxy-claude", "egress-proxy-github-claude"):
+        assert [d for d in by_kind(files, "Service") if d["metadata"]["name"] == proxy]
+        (dep,) = [d for d in by_kind(files, "Deployment") if d["metadata"]["name"] == proxy]
+        assert dep["spec"]["template"]["spec"]["volumes"] == [{"name": "config", "configMap": {"name": proxy}}]
+
+
+def test_a_gateway_set_renders_only_the_github_proxy(tmp_path, release, home):
+    _, files = rendered(tmp_path, release)
+    assert sorted(d["metadata"]["name"] for d in by_kind(files, "ConfigMap") if "acl.yaml" in d.get("data", {})) == ["egress-proxy"]
 
 
 def test_claude_code_seats_carry_no_config_files(tmp_path, release, home):
@@ -121,7 +150,7 @@ def test_no_two_seats_share_a_writable_mount(tmp_path, release, home, engine):
     seen = {}
     for dep in by_kind(files, "Deployment"):
         name = dep["metadata"]["name"]
-        if name in ("cabal", "egress-proxy"):
+        if name == "cabal" or name.startswith("egress-proxy"):
             continue
         for m in dep["spec"]["template"]["spec"]["containers"][0].get("volumeMounts", []):
             if m.get("readOnly") or "subPath" not in m:

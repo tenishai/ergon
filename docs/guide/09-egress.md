@@ -1,11 +1,12 @@
 # 09 Egress: what a rendered set can reach
 
 A set that `ergon render` writes for Kubernetes starts with no network access out of any pod. Each
-role then gets back only what it needs. The internet is reached only through one proxy,
-[Smokescreen](https://github.com/stripe/smokescreen), and only for the hostnames the set allows.
+role then gets back only what it needs. The internet is reached only through a proxy,
+[Smokescreen](https://github.com/stripe/smokescreen), and only for the hostnames that pod's
+proxy allows.
 This page covers how that works, who can reach what, how to change it and how to see what it
-blocked. The code is `Render.egress`, `Render.proxy`, `Render.allowed_domains` and
-`Render.proxy_clients` in `src/ergon/k8s.py`; it all lands in `05-egress.yaml`.
+blocked. The code is `Render.egress`, `Render.proxy`, `Render.proxies`, `Render.proxy_of`,
+`Render.allowed_domains` and `Render.proxy_clients` in `src/ergon/k8s.py`; it all lands in `05-egress.yaml`.
 
 `ergon up` has none of this: every agent there is a process on the operator's machine with the
 operator's network (ergon issue 26).
@@ -20,17 +21,17 @@ block. ergon writes:
 - then one policy per role, opening only that role's paths (the table below).
 
 Kubernetes NetworkPolicy matches addresses and ports, not hostnames, so it can't say "GitHub
-only". That is the proxy's job.
+only". That is the proxies' job.
 
 **Smokescreen** is an HTTP CONNECT proxy that checks the hostname of each connection against an
 allowlist (its ACL). A pod that may use it gets `HTTPS_PROXY`, `HTTP_PROXY` (both cases) set to
-`http://egress-proxy.<namespace>.svc.cluster.local:4750`, and `NO_PROXY` set to in-cluster
+`http://<proxy>.<namespace>.svc.cluster.local:4750` (its proxy, below), and `NO_PROXY` set to in-cluster
 names (`.svc`, `.cluster.local`, `localhost`, `127.0.0.1`) plus the set's model gateway
-addresses, which are reached directly. A client asks the proxy to `CONNECT api.github.com:443`;
+addresses, which are reached directly. A client asks its proxy to `CONNECT api.github.com:443`;
 Smokescreen allows it if the host is on the list and otherwise answers `407`. TLS runs end to
-end through the tunnel, so the proxy sees the hostname, never the content.
+end through the tunnel, so a proxy sees the hostname, never the content.
 
-The proxy's own NetworkPolicy accepts connections only from its listed clients, and lets it out
+Each proxy's own NetworkPolicy accepts connections only from its own clients, and lets it out
 only to public addresses on port 443 (every private range, link-local and loopback are excluded),
 so it can't be used to reach the cluster's or the house network's internal services.
 
@@ -43,28 +44,34 @@ so it can't be used to reach the cluster's or the house network's internal servi
 | register Job | its port | | | | |
 | Constance, Temperance (gateway) | its port | | yes, by IP | no | |
 | Prudence (gateway) | its port | | yes, by IP | yes: GitHub, to read the PR and post her review | the API server, with `runner = "pod"` |
-| A Fate on Claude Code | its port | | none | yes: also `api.anthropic.com`, `platform.claude.com` | |
+| Constance, Temperance (Claude Code) | its port | | none | yes: only `api.anthropic.com`, `platform.claude.com` | |
+| Prudence (Claude Code) | its port | | none | yes: GitHub, and the two Claude hosts | the API server, with `runner = "pod"` |
 | A wright | its port | | yes, by IP | yes: GitHub, plus `ssh.github.com` with a push key | |
 | Prudence's runner pod | nothing | | | nothing | its namespace denies all traffic |
 
 "By IP" means `ergon render` resolves the gateway's `api_base` host and writes one `/32` rule
 per address with its port. A gateway that moves to a new address needs a render and apply.
 
-## The allowlist
+## The allowlists
 
-The ACL is the `egress-proxy` ConfigMap's `acl.yaml`, with one `default` rule in `enforce` mode.
-Its hosts are:
+Smokescreen picks a rule by the client's TLS certificate, and our clients have none, so one proxy
+gives every client the same list. ergon renders one proxy per list instead (ergon issue 46), and
+only the ones a set's pods use. Each has its own ConfigMap (`acl.yaml`, one `default` rule in
+`enforce` mode), Service, Deployment and NetworkPolicy, all named after it:
 
-- `[deploy] proxy_allow` from the set file, default `github.com`, `api.github.com`,
-  `codeload.github.com`;
-- `ssh.github.com` when a wright has `ssh_key` (git over SSH on port 443, through the proxy with
-  `nc -X connect`);
-- `api.anthropic.com` (the API) and `platform.claude.com` (Claude sign-in and token refresh) when
-  any seat runs Claude Code.
+| Proxy | Clients | Hosts |
+|---|---|---|
+| `egress-proxy` | cabal, the render Job, `ergon serve`, Prudence on a gateway, the wrights | GitHub: `[deploy] proxy_allow`, plus `ssh.github.com` when a wright has `ssh_key` |
+| `egress-proxy-claude` | a Fate on Claude Code other than Prudence | `api.anthropic.com` (the API) and `platform.claude.com` (Claude sign-in and token refresh) |
+| `egress-proxy-github-claude` | Prudence on Claude Code | both |
+
+`[deploy] proxy_allow` defaults to `github.com`, `api.github.com` and `codeload.github.com`. A
+wright with `ssh_key` uses git over SSH on port 443, through `egress-proxy` with `nc -X connect`.
 
 To allow another host, add it to `proxy_allow`, render and apply. Smokescreen reads its ACL only
-when it starts, so the proxy Deployment carries a hash of the ConfigMap as an annotation, and a
-changed list restarts it on apply.
+when it starts, so each proxy Deployment carries a hash of the ConfigMap as an annotation, and a
+changed list restarts it on apply. A proxy a set stops using is left running; delete it with
+`kubectl -n <namespace> delete deploy,svc,cm,networkpolicy <proxy>`.
 
 `proxy_image` pins Smokescreen, default `ghcr.io/stripe/smokescreen:v1.0.1`. That version reads
 only v1 ACL files and refuses to start on a bad one, so a broken list stops traffic instead of
@@ -75,7 +82,7 @@ letting everything through.
 Smokescreen logs one JSON line per decision:
 
 ```sh
-kubectl -n <namespace> logs deploy/egress-proxy | grep CANONICAL-PROXY-DECISION
+kubectl -n <namespace> logs deploy/egress-proxy | grep CANONICAL-PROXY-DECISION   # or -claude, -github-claude
 ```
 
 Each line has `requested_host`, `allow` (true or false) and `decision_reason`. `"host matched
@@ -95,7 +102,8 @@ What we've seen refused so far, and why it is fine to leave refused:
   bundle lists for that server. A tool server that needs the internet must list `HTTPS_PROXY` in
   its bundle's server `env`, or it connects directly and is refused. Prudence's bundle does this
   for her GitHub tools; without it she couldn't post reviews.
-- **One allowlist for every client.** Smokescreen picks a rule by the client's TLS certificate, and ours have none, so every proxy client reaches every allowed host: a Claude Code seat can reach GitHub too (ergon issue 187).
+- **Prudence on Claude Code reaches both lists.** Her one `HTTPS_PROXY` serves both her GitHub
+  tools and Claude Code, so her proxy allows both.
 - **The hostname is the only check.** A pod allowed `api.github.com` can make any GitHub API call
   its token permits. The token's own scope is what limits it.
 - **DNS is open.** Every pod can query kube-dns, which forwards upstream, so a pod can still leak

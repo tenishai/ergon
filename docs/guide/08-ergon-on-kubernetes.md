@@ -26,7 +26,7 @@ The set file needs a `[deploy]` table:
 | `wright_image` | | The `-dev` image (toolchains and pi), required when a wright seat renders |
 | `namespace` | the set name | Where it all goes; Prudence's runner pods go in `<namespace>-runners` |
 | `storage` | `5Gi` | The set's one volume |
-| `proxy_image`, `proxy_allow` | Smokescreen v1.0.1, the three GitHub hosts | The egress proxy; see [09 Egress](09-egress.md) |
+| `proxy_image`, `proxy_allow` | Smokescreen v1.0.1, the three GitHub hosts | The image every egress proxy runs, and the GitHub proxy's allowlist; see [09 Egress](09-egress.md) |
 | `api_server` | read from the cluster | The API server as pods reach it, `<ip>:<port>`, for `[fates] runner = "pod"`. Left out, render and apply read it from the cluster's `kubernetes` EndpointSlice |
 
 Each seat runs on one of two model sources:
@@ -42,13 +42,13 @@ What render writes:
 | File | Objects | Purpose |
 |---|---|---|
 | `00-namespace.yaml` | Namespace, PersistentVolumeClaim | The set's state volume, laid out like `~/.ergon/<set>/` |
-| `05-egress.yaml` | NetworkPolicies, the Smokescreen proxy | Deny-all egress, then each role's paths ([09 Egress](09-egress.md)) |
+| `05-egress.yaml` | NetworkPolicies, the Smokescreen proxies (one per allowlist) | Deny-all egress, then each role's paths ([09 Egress](09-egress.md)) |
 | `10-cabal.yaml` | ConfigMap, Deployment, Service | The set's broker and review engine; the ConfigMap holds cabal's `identity.toml` and the set file the render Job reads |
 | `15-render-job.yaml` | Job | Runs `ergon fates --bind-all`, writing the Fates' bundles onto the volume |
 | `20-seat-<name>.yaml` | Deployment, Service, NetworkPolicy (and ConfigMap for a wright) | One pod per seat, reachable only from cabal |
 | `25-register-job.yaml` | Job | Registers each seat in cabal (`cbl persona graduate`), skipping one already registered at its address |
 | `30-runner.yaml` | Namespace, NetworkPolicy, ServiceAccount, Role, RoleBinding, ConfigMap, ValidatingAdmissionPolicy and its binding | Prudence's runner pods, with `[fates] runner = "pod"`; the ConfigMap is her runner client |
-| `40-serve.yaml` | ServiceAccount, Role, RoleBinding, Service, Deployment | `ergon serve` on port 8090 (`GET /work` and `/mcp`), when the set file has a `[serve]` table. Its token is the Secret `<set>-serve`, from `[serve] token_secret`; its Role may only get and list pods in the namespace; it reaches cabal, the API server, DNS (open to every pod), and GitHub through the proxy |
+| `40-serve.yaml` | ServiceAccount, Role, RoleBinding, Service, Deployment | `ergon serve` on port 8090 (`GET /work` and `/mcp`), when the set file has a `[serve]` table. Its token is the Secret `<set>-serve`, from `[serve] token_secret`; its Role may only get and list pods in the namespace; it reaches cabal, the API server, DNS (open to every pod), and GitHub through `egress-proxy` |
 
 The files name the Secrets they need but never hold a value, so they are safe to print or commit.
 `ergon render` lists the Secrets and where each comes from.
@@ -103,10 +103,11 @@ seat, a full round passed, with Prudence's runner pod on gVisor.
   `kubectl -n <namespace> exec -it deploy/<seat> -- claude auth login`. It prints a URL; open it,
   sign in, and paste the code back. The login lives in the seat's home on the volume, so later
   applies and restarts keep it. `apply --no-wait` returns before this check.
-- **Network.** These seats go through the egress proxy, which then also allows
-  `api.anthropic.com` and `platform.claude.com`. The proxy has one allowlist, so they can reach
-  the GitHub hosts too (ergon issue 187). `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` turns
-  off auto-update, telemetry and error reports.
+- **Network.** Constance and Temperance on Claude Code go through their own proxy,
+  `egress-proxy-claude`, which allows only `api.anthropic.com` and `platform.claude.com`, so they
+  can't reach GitHub. Prudence on Claude Code goes through `egress-proxy-github-claude`, which
+  allows both lists, since she also reads and posts on GitHub (issue 46; [09 Egress](09-egress.md)).
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` turns off auto-update, telemetry and error reports.
 - **Model.** A Claude Code model id, by default the seat's own (`claude-sonnet-5-5` for Constance
   and Temperance, `claude-opus-5-5` for Prudence). `[fates] models` can change it; a gateway route
   such as `openai/claude-sonnet-5.5` is refused, because Claude Code would reject it on every task.
@@ -148,7 +149,7 @@ A wright seat (an `[[agent]]` with a `bundle` and no `fate`) renders with:
 - the bundle carried as a ConfigMap and copied into the seat's home on each start, so it must be
   flat text files under 900 KiB;
 - `ssh_key = "<file>"`, a private key in the set's secrets dir (a deploy key, say): apply makes it
-  a Secret, and the seat pushes with git over SSH to `ssh.github.com:443` through the proxy, with
+  a Secret, and the seat pushes with git over SSH to `ssh.github.com:443` through `egress-proxy`, with
   GitHub's host keys pinned. After rotating the key, restart the seat.
 
 Tested on our scratch k3s: a pi wright cloned a scratch repo over SSH, made a change with tests and

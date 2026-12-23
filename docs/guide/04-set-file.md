@@ -119,7 +119,7 @@ A model source, which `[[agent]] model = "<source>/<id>"` points at.
 | `engine` | `litellm` (default), `claude-code` or `pi`. Rendered wrights need `pi`; a rendered Fate may use `claude-code` |
 | `model` | `<source>/<id>`, for litellm and pi agents (rendered wrights need one). A claude-code agent takes its model from its bundle or tiers file and is refused a `model` |
 | `tiers` | A tiers file (`DAEDALUS_TIERS`) mapping tier words like `fast` or `best` to models |
-| `ssh_key` | Wrights only: a private key's file name in the set's secrets dir (a deploy key). On Kubernetes it becomes a Secret and the seat pushes with git over SSH through the proxy |
+| `ssh_key` | Wrights only: a private key's file name in the set's secrets dir (a deploy key). On Kubernetes it becomes a Secret and the seat pushes with git over SSH through its proxy (`egress-proxy`) |
 
 ### `[fates]`
 
@@ -173,8 +173,8 @@ The limits on `ergon serve`'s write tools (`request_review`, `cancel`), and in a
 | `image` | required | The ergon image, with a tag or digest: `ghcr.io/tenishai/ergon:<vX.Y.Z>` for a release, or `:<short sha>` for a build of main. `:main` moves, so pin a version or a sha |
 | `namespace` | the set name | The Kubernetes namespace |
 | `storage` | `"5Gi"` | The set's one volume |
-| `proxy_image` | ergon's pinned Smokescreen | The egress proxy |
-| `proxy_allow` | the three GitHub hosts | Hostnames the proxy lets through |
+| `proxy_image` | ergon's pinned Smokescreen | The image every egress proxy runs |
+| `proxy_allow` | the three GitHub hosts | Hostnames the GitHub proxy (`egress-proxy`, and Prudence's on Claude Code) lets through; the Claude hosts are fixed ([09](09-egress.md)) |
 | `wright_image` | | The `-dev` image a rendered wright seat runs; required when one renders |
 | `api_server` | read from the cluster | The API server as pods reach it, `<ipv4>:<port>`, for `[fates] runner = "pod"`. Left out, `ergon render` and `ergon apply` read it from the cluster's `kubernetes` EndpointSlice through `ERGON_KUBECTL` |
 

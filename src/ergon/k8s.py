@@ -5,7 +5,7 @@ The output names the Secrets it needs but never holds a secret value, so it's sa
 commit, or drop into k3s's auto-apply manifests folder. In bento, kobo supplies the seats, so
 bento doesn't use this.
 
-Layout, in the set's namespace (Pod Security Standard `restricted`), every pod but the proxy
+Layout, in the set's namespace (Pod Security Standard `restricted`), every pod but the proxies
 running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
 - one PVC, `<set>-data`, holding the set's state dir as `ergon up` lays it out. cabal and the
   render Job mount all of it at /data (ERGON_HOME); the register Job's container mounts only
@@ -24,10 +24,14 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
 - cabal, and one Deployment and Service per seat in the profile. A seat's pod mounts only its
   own Secrets and accepts connections only from cabal (an ingress NetworkPolicy);
 - egress (05-egress.yaml): denied for every pod but DNS, then opened per role. Seats reach cabal
-  and their model gateway; Prudence also the proxy and the API server; a wright also the proxy;
-  cabal the seats and the proxy; the render Job the proxy. The proxy (Smokescreen) is the only
-  way to the internet and allows only [deploy] proxy_allow, plus ssh.github.com when a wright
-  has a push key. The proxy and each wright carry a hash of their ConfigMap, so a change rolls
+  and their model gateway; Prudence also her proxy and the API server; a wright and a Claude
+  Code seat also their proxy; cabal the seats and its proxy; the render Job its proxy. A proxy
+  (Smokescreen) is the only
+  way to the internet, one per allowlist (ergon issue 46): `egress-proxy` allows only [deploy]
+  proxy_allow, plus ssh.github.com when a wright has a push key, for cabal, the render Job,
+  serve, Prudence on a gateway and the wrights; `egress-proxy-claude` only CLAUDE_HOSTS, for a
+  Claude Code Fate other than Prudence; `egress-proxy-github-claude` both, for Prudence on
+  Claude Code. Each proxy and each wright carry a hash of their ConfigMap, so a change rolls
   them (Smokescreen reads its ACL only at start). DNS to kube-dns stays open to every pod, and kube-dns
   forwards upstream, so a pod can still leak data in DNS queries;
 - with `[fates] runner = "pod"`: Prudence's ServiceAccount, the `<namespace>-runners` namespace
@@ -77,13 +81,20 @@ HEADER = "# Rendered by `ergon render` from {path} (profile {profile}). Don't ed
 #: for a pi wright, whose rendered models.json names it (Render.wright_bundle).
 MODEL_KEY_VARS = ("ERGON_MODEL_KEY", "OPENAI_API_KEY")
 PROXY = "egress-proxy"
+#: Smokescreen picks an ACL by the client's TLS certificate, so one proxy can't give pods
+#: different allowlists without a certificate per pod. Instead each allowlist gets its own proxy
+#: (ergon issue 46): GitHub for cabal, the render Job, serve, Prudence on a gateway and the
+#: wrights; Claude for a Claude Code Fate other than Prudence; both for Prudence on Claude Code.
+#: Only a proxy with clients is rendered.
+PROXY_CLAUDE = f"{PROXY}-claude"
+PROXY_BOTH = f"{PROXY}-github-claude"
 PROXY_PORT = 4750
 #: `ergon serve` beside a rendered set with a [serve] table (the MCP design's step 4).
 SERVE = "ergon-serve"
 SERVE_PORT = 8090
 PROXY_UID = 65532  # the Smokescreen image's nonroot user
 PSA = {"pod-security.kubernetes.io/enforce": "restricted"}
-# Where the proxy may never connect, on top of Smokescreen's own refusal of private
+# Where a proxy may never connect, on top of Smokescreen's own refusal of private
 # addresses: the LAN, the cluster, link-local and loopback.
 NOT_INTERNET = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
                 "169.254.0.0/16", "127.0.0.0/8")
@@ -178,7 +189,7 @@ def _check(s: Set, chosen: list[Agent]) -> None:
 BUNDLE_MAX_BYTES = 900 * 1024
 #: Where a wright's bundle is mounted, read-only, before the seat copies it into its home.
 BUNDLE_MOUNT = "/bundle"
-#: git over SSH reaches GitHub on port 443 at this host, through the proxy (HTTP CONNECT).
+#: git over SSH reaches GitHub on port 443 at this host, through egress-proxy (HTTP CONNECT).
 GITHUB_SSH_HOST = "ssh.github.com"
 #: What a Claude Code seat signed in with a Claude subscription reaches: the API, and the host
 #: that exchanges and refreshes its OAuth token (code.claude.com/docs/en/network-config, read
@@ -187,7 +198,8 @@ GITHUB_SSH_HOST = "ssh.github.com"
 CLAUDE_HOSTS = ("api.anthropic.com", "platform.claude.com")
 #: Turns off Claude Code's non-essential traffic: auto-update, error reports and release-note
 #: fetches. It doesn't stop every telemetry call: Claude Code still tries a Datadog host, which
-#: the proxy denies, so a seat is allowed only CLAUDE_HOSTS.
+#: its proxy denies, so a Claude Code seat's proxy allows CLAUDE_HOSTS and nothing else Claude
+#: Code calls (Prudence's also allows the GitHub list).
 CLAUDE_QUIET = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
 
 
@@ -332,7 +344,6 @@ class Render:
         self.github = f"{s.name}-github" if s.github_token_secret or (s.fates and s.fates.post) else None
         self.job = f"{s.name}-render"
         self.register = f"{s.name}-register"
-        self.proxy_url = f"http://{PROXY}.{self.ns}.svc.cluster.local:{PROXY_PORT}"
         self.gateways = self._gateways()
         self.serve = s.serve.declared
         if self.serve and not self.deploy.api_server:
@@ -395,7 +406,7 @@ class Render:
         if s.github_token_secret and self.github:
             var = (s.cabal_review or {}).get("github_token_env", "CABAL_GITHUB_TOKEN")
             env.append(_secret_env(var, self.github, "token"))
-        env += self.proxy_env()
+        env += self.proxy_env("cabal")
         cmd = (f"mkdir -p {home} && cp /config/identity.toml {home}/identity.toml && rm -f {home}/bootstrap_code "
                f"&& exec cbl daemon up --host {BIND_ALL} --port {s.cabal_port} --config {home}/identity.toml")
         labels = {"app": "cabal", SET_LABEL: s.name}
@@ -427,7 +438,7 @@ class Render:
         return config_hash({"set.toml": self.config_data()["set.toml"], "image": self.image})
 
     def render_job(self) -> dict:
-        env = [{"name": "ERGON_HOME", "value": str(DATA)}, *self.proxy_env()]
+        env = [{"name": "ERGON_HOME", "value": str(DATA)}, *self.proxy_env(self.job)]
         if self.github:
             # The agents repo is private: git asks gh for credentials, gh reads GH_TOKEN.
             env += [_secret_env("GH_TOKEN", self.github, "token"),
@@ -507,7 +518,7 @@ class Render:
             if src.key_file:
                 env += [_secret_env(v, f"{s.name}-model-{src.name}", "key") for v in MODEL_KEY_VARS]
         if a.name in self.proxy_clients():
-            env += self.proxy_env()
+            env += self.proxy_env(a.name)
         return env
 
     # --- egress: denied by default (ergon render design, "Seats and isolation") ----------
@@ -536,18 +547,33 @@ class Render:
         return out
 
     def proxy_clients(self) -> list[str]:
-        """The pods (by app label) that reach the internet, all through the proxy: cabal and
+        """The pods (by app label) that reach the internet, all through a proxy: cabal and
         the render Job (GitHub), `ergon serve` (GitHub, for PR state and heads), Prudence
         (GitHub, to post and read), every wright (GitHub, to clone and push), and every Claude
-        Code seat (CLAUDE_HOSTS)."""
+        Code seat (CLAUDE_HOSTS, and Prudence GitHub as well). proxy_of says which proxy each uses."""
         return ["cabal", self.job, *([SERVE] if self.serve else []), *(a.name for a in self.chosen if a.fate == "prudence"),
                 *(a.name for a in self.chosen if not a.fate),
                 *(a.name for a in self.chosen if a.fate != "prudence" and a.engine == "claude-code")]
 
-    def proxy_env(self) -> list[dict]:
+    def proxy_of(self, client: str) -> str:
+        """The proxy whose allowlist is exactly what this client needs (PROXY_CLAUDE)."""
+        a = next((a for a in self.chosen if a.name == client), None)
+        github = a is None or a.fate == "prudence" or not a.fate  # cabal, the render Job, serve
+        claude = a is not None and a.engine == "claude-code"
+        return PROXY_BOTH if github and claude else PROXY_CLAUDE if claude else PROXY
+
+    def proxies(self) -> dict[str, list[str]]:
+        """Each rendered proxy and its clients, in a fixed order."""
+        out: dict[str, list[str]] = {p: [] for p in (PROXY, PROXY_CLAUDE, PROXY_BOTH)}
+        for c in self.proxy_clients():
+            out[self.proxy_of(c)].append(c)
+        return {p: cs for p, cs in out.items() if cs}
+
+    def proxy_env(self, client: str) -> list[dict]:
+        url = f"http://{self.proxy_of(client)}.{self.ns}.svc.cluster.local:{PROXY_PORT}"
         no_proxy = ",".join([".svc", ".cluster.local", "localhost", "127.0.0.1",
                              *sorted({ip.split("/")[0] for g in self.gateways.values() for ip, _ in g})])
-        return [{"name": n, "value": self.proxy_url} for n in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")] + \
+        return [{"name": n, "value": url} for n in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")] + \
                [{"name": n, "value": no_proxy} for n in ("NO_PROXY", "no_proxy")]
 
     def egress(self) -> list[dict]:
@@ -563,7 +589,7 @@ class Render:
             if ingress:
                 spec["ingress"] = ingress
             return {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": _meta(name, ns), "spec": spec}
-        to_proxy = {"to": [app(PROXY)], "ports": [{"port": PROXY_PORT}]}
+        to_proxy = lambda client: {"to": [app(self.proxy_of(client))], "ports": [{"port": PROXY_PORT}]}  # noqa: E731
         seat_ports = [{"port": a.port} for a in self.chosen]
         docs = [
             # Narrowest first: everything in the namespace starts with no way out.
@@ -573,8 +599,8 @@ class Render:
                                        "ports": [{"port": 53, "protocol": "UDP"}, {"port": 53, "protocol": "TCP"}]}]),
             policy("cabal-egress", {"matchLabels": {"app": "cabal"}},
                    egress=[{"to": [{"podSelector": {"matchExpressions": [{"key": SEAT_LABEL, "operator": "Exists"}]}}],
-                            "ports": seat_ports}, to_proxy]),
-            policy(f"{self.job}-egress", {"matchLabels": {"app": self.job}}, egress=[to_proxy]),
+                            "ports": seat_ports}, to_proxy("cabal")]),
+            policy(f"{self.job}-egress", {"matchLabels": {"app": self.job}}, egress=[to_proxy(self.job)]),
             policy(f"{self.register}-egress", {"matchLabels": {"app": self.register}},
                    egress=[{"to": [app("cabal")], "ports": [{"port": s.cabal_port}]}]),
         ]
@@ -583,41 +609,46 @@ class Render:
             for cidr, port in self.gateways.get(a.name, []):
                 rules.append({"to": [{"ipBlock": {"cidr": cidr}}], "ports": [{"port": port}]})
             if a.name in self.proxy_clients():
-                rules.append(to_proxy)
+                rules.append(to_proxy(a.name))
             if self.runner_pod and a.fate == "prudence" and self.deploy.api_server:
                 host, _, port = self.deploy.api_server.rpartition(":")
                 rules.append({"to": [{"ipBlock": {"cidr": f"{host}/32"}}], "ports": [{"port": int(port)}]})
             docs.append(policy(f"{a.name}-egress", {"matchLabels": {"app": a.name}}, egress=rules))
         if self.serve and self.deploy.api_server:
-            # cabal (tasks and reviews), the API server (the set's pods), and GitHub through the proxy.
+            # cabal (tasks and reviews), the API server (the set's pods), and GitHub through egress-proxy.
             host, _, port = self.deploy.api_server.rpartition(":")
             docs.append(policy(f"{SERVE}-egress", {"matchLabels": {"app": SERVE}},
                                egress=[{"to": [app("cabal")], "ports": [{"port": s.cabal_port}]},
                                        {"to": [{"ipBlock": {"cidr": f"{host}/32"}}], "ports": [{"port": int(port)}]},
-                                       to_proxy]))
-        # The proxy: only the clients above may connect, and it may reach only public addresses.
-        docs.append(policy(PROXY, {"matchLabels": {"app": PROXY}},
-                           ingress=[{"from": [app(c) for c in self.proxy_clients()], "ports": [{"port": PROXY_PORT}]}],
-                           egress=[{"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": list(NOT_INTERNET)}}],
-                                    "ports": [{"port": 443}]}]))
-        return docs + self.proxy()
+                                       to_proxy(SERVE)]))
+        # Each proxy: only its clients may connect, and it may reach only public addresses.
+        for name, clients in self.proxies().items():
+            docs.append(policy(name, {"matchLabels": {"app": name}},
+                               ingress=[{"from": [app(c) for c in clients], "ports": [{"port": PROXY_PORT}]}],
+                               egress=[{"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": list(NOT_INTERNET)}}],
+                                        "ports": [{"port": 443}]}]))
+        return docs + [d for name in self.proxies() for d in self.proxy(name)]
 
-    def allowed_domains(self) -> list[str]:
-        """[deploy] proxy_allow, and GitHub's SSH host when a wright pushes over SSH."""
-        out = list(self.deploy.proxy_allow)
-        if any(a.ssh_key and not a.fate for a in self.chosen) and GITHUB_SSH_HOST not in out:
-            out.append(GITHUB_SSH_HOST)
-        if any(a.engine == "claude-code" for a in self.chosen):
+    def allowed_domains(self, proxy: str = PROXY) -> list[str]:
+        """What this proxy allows: for GitHub, [deploy] proxy_allow, and GitHub's SSH host when a
+        wright pushes over SSH; for Claude, CLAUDE_HOSTS; PROXY_BOTH proxy_allow and CLAUDE_HOSTS."""
+        out: list[str] = []
+        if proxy != PROXY_CLAUDE:
+            out += self.deploy.proxy_allow
+            # Only a wright pushes over SSH, and wrights use PROXY alone.
+            if proxy == PROXY and any(a.ssh_key and not a.fate for a in self.chosen) and GITHUB_SSH_HOST not in out:
+                out.append(GITHUB_SSH_HOST)
+        if proxy != PROXY:
             out += [h for h in CLAUDE_HOSTS if h not in out]
         return out
 
-    def proxy(self) -> list[dict]:
+    def proxy(self, name: str = PROXY) -> list[dict]:
         import yaml  # as in dump()
 
         acl = {"version": "v1", "services": [],
-               "default": {"project": self.s.name, "action": "enforce", "allowed_domains": self.allowed_domains()}}
+               "default": {"project": self.s.name, "action": "enforce", "allowed_domains": self.allowed_domains(name)}}
         config = {"ip": "0.0.0.0", "port": PROXY_PORT, "acl_file": "/config/acl.yaml", "allow_missing_role": True}
-        labels = {"app": PROXY, SET_LABEL: self.s.name}
+        labels = {"app": name, SET_LABEL: self.s.name}
         data = {"acl.yaml": yaml.safe_dump(acl, sort_keys=False), "config.yaml": yaml.safe_dump(config, sort_keys=False)}
         spec = {"automountServiceAccountToken": False,
                 "securityContext": {"runAsUser": PROXY_UID, "runAsGroup": PROXY_UID, "runAsNonRoot": True,
@@ -629,15 +660,15 @@ class Render:
                                 "securityContext": {**_container_security(), "readOnlyRootFilesystem": True},
                                 "resources": {"limits": {"cpu": "500m", "memory": "256Mi"}},
                                 "volumeMounts": [{"name": "config", "mountPath": "/config", "readOnly": True}]}],
-                "volumes": [{"name": "config", "configMap": {"name": PROXY}}]}
+                "volumes": [{"name": "config", "configMap": {"name": name}}]}
         return [
-            {"apiVersion": "v1", "kind": "ConfigMap", "metadata": _meta(PROXY, self.ns),
+            {"apiVersion": "v1", "kind": "ConfigMap", "metadata": _meta(name, self.ns),
              # A bad ACL stops Smokescreen at startup (checked on v1.0.1), so egress fails closed.
              "data": data},
-            {"apiVersion": "v1", "kind": "Service", "metadata": _meta(PROXY, self.ns),
-             "spec": {"selector": {"app": PROXY}, "ports": [{"name": "proxy", "port": PROXY_PORT}]}},
-            {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": _meta(PROXY, self.ns),
-             "spec": {"replicas": 1, "selector": {"matchLabels": {"app": PROXY}},
+            {"apiVersion": "v1", "kind": "Service", "metadata": _meta(name, self.ns),
+             "spec": {"selector": {"app": name}, "ports": [{"name": "proxy", "port": PROXY_PORT}]}},
+            {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": _meta(name, self.ns),
+             "spec": {"replicas": 1, "selector": {"matchLabels": {"app": name}},
                       "template": {"metadata": {"labels": labels, "annotations": {CONFIG_HASH: config_hash(data)}},
                                    "spec": spec}}},
         ]
@@ -716,7 +747,7 @@ class Render:
         admits only cabal). Under pi, the agent dir and working dir move into the seat's home,
         pi talks to the set's gateway through a generated models.json, and the gateway key
         is passed to pi by name. With a push key, an ssh config and GitHub's pinned host keys
-        send git over SSH through the proxy."""
+        send git over SSH through egress-proxy."""
         import yaml  # as in dump()
 
         home = self.state.home(a.name)
@@ -738,7 +769,7 @@ class Render:
                 "models": [{"id": model_id, "name": model_id}]}}}, indent=2) + "\n"
         files["agent.yaml"] = yaml.safe_dump(spec, sort_keys=False)
         if a.ssh_key:
-            proxy = f"{PROXY}.{self.ns}.svc.cluster.local:{PROXY_PORT}"
+            proxy = f"{self.proxy_of(a.name)}.{self.ns}.svc.cluster.local:{PROXY_PORT}"
             files["ssh_config"] = (
                 f"Host github.com {GITHUB_SSH_HOST}\n"
                 f"  HostName {GITHUB_SSH_HOST}\n  Port 443\n  User git\n"
@@ -829,7 +860,7 @@ class Render:
                _secret_env("ERGON_SERVE_TOKEN", serve_secret(s), "token")]
         if self.github:
             env.append(_secret_env("GH_TOKEN", self.github, "token"))
-        env += self.proxy_env()
+        env += self.proxy_env(SERVE)
         labels = {"app": SERVE, SET_LABEL: s.name}
         # It reads the volume, and writes only serve/, where request_review records the runs it
         # started; the [serve] caps count from that record. kubelet would make a missing subPath

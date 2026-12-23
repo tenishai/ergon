@@ -18,7 +18,7 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   default 10). The server enforces the limits, not the chat model.
 - **`ergon render` runs `ergon serve`** beside a set whose set file has a `[serve]` table:
   `40-serve.yaml`, with a Service on port 8090, a ServiceAccount that may only get and list the set's pods,
-  egress to cabal, the API server and the proxy, and its token from `[serve] token_secret`.
+  egress to cabal, the API server and `egress-proxy`, and its token from `[serve] token_secret`.
   `ergon serve --bind-all` loads a set whose seats bind every interface, as rendered seats do.
 - The README describes the wrights and the primus beside the Fates, and the guide has a page on the
   wrights.
@@ -36,6 +36,11 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 - `SECURITY.md` says which release gets fixes and what's in scope, now that ergon ships. The
   glossary lists the Fates in the order they run, and `init.py`'s docstring says the `--bento` set
   posts reviews.
+
+- A rendered set has one egress proxy per allowlist, so Constance and Temperance on Claude Code
+  reach only the two Claude hosts and no longer GitHub. `egress-proxy` keeps the GitHub list for cabal, the render
+  Job, `ergon serve`, Prudence on a gateway and the wrights; `egress-proxy-claude` serves Constance and
+  Temperance on Claude Code, and `egress-proxy-github-claude` Prudence on Claude Code (issue 46).
 
 - `ergon serve`'s `cancel` without `set` skips a set whose cabal can't be read, as `get_work`
   does, instead of stopping there (issue 63).

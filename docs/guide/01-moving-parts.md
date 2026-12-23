@@ -63,7 +63,7 @@ flowchart LR
   end
   subgraph k8s["ergon render + apply (k3s)"]
     C2[cabal pod] --- S2[one pod per seat]
-    S2 -.proxy only.-> P2[Smokescreen egress proxy]
+    S2 -.proxy only.-> P2[Smokescreen egress proxies, one per allowlist]
     C2 --- R2[runner pod per review]
   end
   subgraph bento["bento (k3s in Docker)"]
