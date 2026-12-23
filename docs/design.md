@@ -202,7 +202,7 @@ So an Archivist agent in this image is not a new subsystem. It is the consumer t
 | Per-agent memory | techne, own `TECHNE_HOME` | one per agent | none — imported in-process |
 | Archivist agent | drains outboxes, custodian of the pool | one | a daedalus runtime like any other |
 | Team pool | the Archivist's store; agents read it read-only | one | written only by the Archivist |
-| Daemons | liminal gateway, cabal core, kobo api, optionally bab | one each | uvicorn |
+| Daemons | liminal gateway (ergon no longer starts one; see the 2026-12-23 revision above), cabal core, kobo api, optionally bab | one each | uvicorn |
 | Per-agent runtime | daedalus, started from the bundle dir | one per agent | N processes |
 
 Open: whether the Archivist is an ordinary bundle with a privileged config, or a distinct component the image starts. Knowledge#354 says the knowledge singletons "don't follow the cohort+primus shape and are managed as individual containers", which argues for the latter — but this image has no containers to manage, only processes, so the distinction may collapse here.
