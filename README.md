@@ -25,6 +25,8 @@ set: a [cabal](https://github.com/tenishai/cabal) that passes work between agent
   passes.
 - **Runs where you do.** As processes on your machine with `ergon up`, or on k3s (including
   [bento](https://github.com/tenishai/bento)) with `ergon render` and `ergon apply`.
+- **Shows what's in flight.** `ergon serve` answers `GET /work` and offers read-only MCP tools, so a
+  chat client can ask what needs you; see the command reference.
 
 ## Install
 
@@ -73,23 +75,6 @@ ergon init --bento ghcr.io/tenishai/ergon:<version> --watch you/your-repo --revi
 | [Contributing](https://github.com/tenishai/ergon/blob/main/CONTRIBUTING.md) | Tests, pull requests, the DCO |
 
 Questions and feedback: [open an issue](https://github.com/tenishai/ergon/issues).
-
-### Seeing the work: `ergon serve`
-
-```
-ergon serve <set file> [<set file> ...] [--listen 127.0.0.1:8090]
-```
-
-`ergon serve` answers what the named sets are doing, in two forms built by the same code, so they can't disagree (issues 48 and 49). It stores nothing and reads every source afresh on each request.
-
-- `GET /work` returns JSON: one block per set (`?set=<name>` for one), with the seats (status, ready, restarts, age, and what each is working on), the work items grouped as `needs_you`, `in_progress` and `done_today`, and `errors`, which names any source that failed. A failed source's fields come back empty, never stale.
-- `POST /mcp` is an MCP server with three read-only tools: `list_work`, `get_work` (one item, with each reviewer's reply) and `list_workers`. It answers JSON-RPC as plain JSON, the Streamable HTTP transport without a stream, so Open WebUI, Claude Code and other MCP clients can connect to it.
-
-A work item is keyed by its PR (`owner/repo#N`) once cabal has a review run for it, and only the PR's newest run counts. Runs that ended more than 7 days ago are left out. An approved PR waits on your merge, and a failed review waits on you; a task that stopped with a question is keyed by its task id and waits on your answer. A running task that isn't a review seat's is keyed by its task id too: cabal's task rows don't name a PR, so a wright's coding task isn't joined to the PR it opens later. Title, state and checks come from GitHub, cached for 60 seconds, with `GITHUB_TOKEN` or `GH_TOKEN` if set (without one, only public repositories answer). A PR that GitHub shows merged or closed today counts as done today; one closed earlier is left out.
-
-The seats come from the processes `ergon up` recorded, or, when `ergon serve` runs in the cluster beside a rendered set (`KUBERNETES_SERVICE_HOST` is set and the set has `[deploy]`), from the set's pods through the pod's ServiceAccount, which needs only to list pods in the set's namespace. cabal is read with the operator login in the set's cabal home; that token never leaves for anywhere but cabal.
-
-On loopback it needs no token, and refuses a request whose browser `Origin` isn't loopback. Anywhere else it refuses to start without `ERGON_SERVE_TOKEN`, and then every request but `GET /healthz` must carry that token as a bearer. One token means cabal records every request as the operator; per-person sign-in comes before a second person uses it.
 
 ## License
 

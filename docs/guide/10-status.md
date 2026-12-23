@@ -55,7 +55,7 @@ repos. What stands in the way:
 - **Wrights on Claude Code** in a rendered set (they run pi today).
 - **The Work page**: a read-only page in ergon showing every piece of work in flight, who has it and
   what it waits on, one section per set. Its data is built: `ergon serve` answers `GET /work` and
-  offers the same as read-only MCP tools for chat (see the README). The page itself, and running
+  offers the same as read-only MCP tools for chat (see the [command reference](../reference.md)). The page itself, and running
   `ergon serve` in bento, are not built.
 - **Per-seat identities** under `ergon up`: today every agent is the operator's Unix user
   (ergon issue 26).
