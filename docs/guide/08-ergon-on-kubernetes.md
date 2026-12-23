@@ -23,7 +23,7 @@ The set file needs a `[deploy]` table:
 | Key | Default | What |
 |---|---|---|
 | `image` | required | The ergon image the cabal, Fate and Job pods run, `ghcr.io/tenishai/ergon:<version>` |
-| `wright_image` | | The `-dev` image (toolchains and pi), required when a wright seat renders |
+| `wright_image` | | The `-dev` image (toolchains and pi; Claude Code is in every image), required when a wright seat renders |
 | `namespace` | the set name | Where it all goes; Prudence's runner pods go in `<namespace>-runners` |
 | `storage` | `5Gi` | The set's one volume |
 | `proxy_image`, `proxy_allow` | Smokescreen v1.0.1, the three GitHub hosts | The image every egress proxy runs, and the GitHub proxy's allowlist; see [09 Egress](09-egress.md) |
@@ -34,8 +34,9 @@ Each seat runs on one of two model sources:
 - **A model gateway.** The seat names `model = "<source>/<id>"`, and the set has a
   `[models.<source>]` table with `api_base` and `key_file`. The Fates run on daedalus's LiteLLM
   engine and wrights on pi, each with the gateway key as a Secret. Spend is per token, on the key.
-- **Claude Code, on the operator's Claude login (Fates only, PR 185).** The seat says
-  `engine = "claude-code"` and names no `model`. See [Claude Code seats](#claude-code-seats).
+- **Claude Code, on the operator's Claude login (Fates from PR 185, wrights from issue 45).** The
+  seat says `engine = "claude-code"` and names no `model`. Spend counts against the plan's usage
+  limits instead. See [Claude Code seats](#claude-code-seats).
 
 What render writes:
 
@@ -105,17 +106,19 @@ seat, a full round passed, with Prudence's runner pod on gVisor.
   applies and restarts keep it. `apply --no-wait` returns before this check.
 - **Network.** Constance and Temperance on Claude Code go through their own proxy,
   `egress-proxy-claude`, which allows only `api.anthropic.com` and `platform.claude.com`, so they
-  can't reach GitHub. Prudence on Claude Code goes through `egress-proxy-github-claude`, which
-  allows both lists, since she also reads and posts on GitHub (issue 46; [09 Egress](09-egress.md)).
+  can't reach GitHub. Prudence and the wrights on Claude Code go through `egress-proxy-github-claude`,
+  which allows both lists, since they also use GitHub (issue 46; [09 Egress](09-egress.md)).
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` turns off auto-update, telemetry and error reports.
 - **Model.** A Claude Code model id, by default the seat's own (`claude-sonnet-5-5` for Constance
   and Temperance, `claude-opus-5-5` for Prudence). `[fates] models` can change it; a gateway route
   such as `openai/claude-sonnet-5.5` is refused, because Claude Code would reject it on every task.
-- **Not yet:** wrights on Claude Code (they run pi), and a set's `[claude_code] config` files.
+- **Wrights too.** A wright with `engine = "claude-code"` gets the same: its own config dir in its
+  home, the start scrub, its own sign-in and no gateway ([Wright seats](#wright-seats)).
+- **Not yet:** a set's `[claude_code] config` files.
 
 ### Moving a set between a gateway and Claude Code
 
-1. In the set file, for each Fate: to go to Claude Code, add `engine = "claude-code"` and remove
+1. In the set file, for each Fate or wright: to go to Claude Code, add `engine = "claude-code"` and remove
    `model = "<source>/<id>"`. To go back, do the reverse, and keep a `[models.<source>]` table with
    its `key_file`.
 2. Check `[fates] models`: a gateway takes a route (`openai/claude-sonnet-5.5`), Claude Code a
@@ -144,16 +147,19 @@ on a cluster without it the runner pod is refused at creation and Prudence's rev
 
 A wright seat (an `[[agent]]` with a `bundle` and no `fate`) renders with:
 
-- `engine = "pi"`, on a gateway key; Claude Code wrights are refused for now;
+- `engine = "pi"` on a gateway key, or `engine = "claude-code"` on the operator's Claude login
+  (issue 45). The bundle needs the matching `engine.pi` or `engine.claude_code` table. Under
+  Claude Code the render moves its working dir into the seat's home and keeps the bundle's model,
+  and the seat signs in once like a Fate ([Claude Code seats](#claude-code-seats));
 - `[deploy] wright_image`, the `-dev` image with toolchain packs (node, python, go, git-ssh) and pi;
 - the bundle carried as a ConfigMap and copied into the seat's home on each start, so it must be
   flat text files under 900 KiB;
 - `ssh_key = "<file>"`, a private key in the set's secrets dir (a deploy key, say): apply makes it
-  a Secret, and the seat pushes with git over SSH to `ssh.github.com:443` through `egress-proxy`, with
+  a Secret, and the seat pushes with git over SSH to `ssh.github.com:443` through its proxy, with
   GitHub's host keys pinned. After rotating the key, restart the seat.
 
 Tested on our scratch k3s: a pi wright cloned a scratch repo over SSH, made a change with tests and
-pushed a branch.
+pushed a branch. A Claude Code wright is checked by render tests only so far, not in a cluster.
 
 ## The image
 

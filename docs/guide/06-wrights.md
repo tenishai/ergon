@@ -76,10 +76,11 @@ within its reach (ergon issue 26). If that matters, run the set as a user accoun
 a machine of its own. If you make its worktrees with `ergon worktree new`, `ergon carry` and `ergon reap` check
 and clean them up later ([page 03](03-using-ergon.md#worktrees)).
 
-**On Kubernetes** a wright seat runs pi in its own pod, on `[deploy] wright_image` (the `-dev`
-image, with node, python and go). It mounts only its own home. Its internet goes through the egress
-proxy, and it pushes with the deploy key named by `ssh_key` ([page 08](08-ergon-on-kubernetes.md#wright-seats)),
-so it can push only where that key can. Wrights on Claude Code in a rendered set aren't built yet.
+**On Kubernetes** a wright seat runs pi or Claude Code in its own pod, on `[deploy] wright_image` (the
+`-dev` image, with node, python and go). It mounts only its own home. Its internet goes through its
+egress proxy, and it pushes with the deploy key named by `ssh_key` ([page 08](08-ergon-on-kubernetes.md#wright-seats)),
+so it can push only where that key can. On Claude Code it works on the operator's Claude login,
+signed in once in its pod.
 
 ## Commit checks
 

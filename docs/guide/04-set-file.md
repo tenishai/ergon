@@ -116,10 +116,10 @@ A model source, which `[[agent]] model = "<source>/<id>"` points at.
 | `fate` | `constance`, `temperance` or `prudence`: one of ergon's built-in Fates (or from `[fates] agents`); `archetype = "<Fate>"` says the same |
 | `port` | Its A2A port |
 | `group` | Lets `dispatch group:<name>` pick the first idle member |
-| `engine` | `litellm` (default), `claude-code` or `pi`. Rendered wrights need `pi`; a rendered Fate may use `claude-code` |
-| `model` | `<source>/<id>`, for litellm and pi agents (rendered wrights need one). A claude-code agent takes its model from its bundle or tiers file and is refused a `model` |
+| `engine` | `litellm` (default), `claude-code` or `pi`. A rendered wright uses `pi` or `claude-code`; a rendered Fate `litellm` or `claude-code` |
+| `model` | `<source>/<id>`, for litellm and pi agents (a rendered pi wright needs one). A claude-code agent takes its model from its bundle or tiers file and is refused a `model` |
 | `tiers` | A tiers file (`DAEDALUS_TIERS`) mapping tier words like `fast` or `best` to models |
-| `ssh_key` | Wrights only: a private key's file name in the set's secrets dir (a deploy key). On Kubernetes it becomes a Secret and the seat pushes with git over SSH through its proxy (`egress-proxy`) |
+| `ssh_key` | Wrights only: a private key's file name in the set's secrets dir (a deploy key). On Kubernetes it becomes a Secret and the seat pushes with git over SSH through its proxy |
 
 ### `[fates]`
 

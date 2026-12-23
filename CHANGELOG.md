@@ -7,6 +7,11 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Added
 
+- **A rendered wright can run on Claude Code**, on the operator's Claude login, as a rendered Fate
+  can (issue 45). Give it `engine = "claude-code"`, no `model`, and an `engine.claude_code` table in
+  its bundle. Its working dir moves into its home, its config dir is scrubbed to the login on each
+  start, `ergon apply` says how to sign it in, and it reaches GitHub and the Claude hosts through
+  `egress-proxy-github-claude`, which also allows `ssh.github.com` when it has a push key.
 - A wright's commits run the target repo's own commit checks (`scripts/check_*.sh`), as our own
   checkouts do: ergon points git's `core.hooksPath` at a loader it installs, through the agent's
   environment under `ergon up` and `ergon run`, and through the seat's gitconfig when rendered. `ergon check` warns
@@ -44,8 +49,9 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 - A rendered set has one egress proxy per allowlist, so Constance and Temperance on Claude Code
   reach only the two Claude hosts and no longer GitHub. `egress-proxy` keeps the GitHub list for cabal, the render
-  Job, `ergon serve`, Prudence on a gateway and the wrights; `egress-proxy-claude` serves Constance and
-  Temperance on Claude Code, and `egress-proxy-github-claude` Prudence on Claude Code (issue 46).
+  Job, `ergon serve`, Prudence on a gateway and the pi wrights; `egress-proxy-claude` serves Constance and
+  Temperance on Claude Code, and `egress-proxy-github-claude` Prudence and the wrights on Claude Code
+  (issues 45 and 46).
 
 - `ergon serve`'s `cancel` without `set` skips a set whose cabal can't be read, as `get_work`
   does, instead of stopping there (issue 63).

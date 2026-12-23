@@ -32,7 +32,8 @@ KNOWLEDGE = ("archivist", "documents", "patterns")
 CLAUDE_LOGIN_FILES = (".credentials.json", ".claude.json")
 # daedalus's engines (daedalus `--engine` / DAEDALUS_ENGINE). claude-code runs the agent on
 # the set's own Claude Code config dir and login (ergon issues 22, 26); its model comes from
-# the bundle. pi runs a wright on pi, the coder engine (daedalus engines/pi.py, from 0.17.0).
+# the bundle. pi runs an agent on pi, the coder engine (daedalus engines/pi.py, from 0.17.0);
+# a rendered wright runs on pi or claude-code.
 ENGINES = ("litellm", "claude-code", "pi")
 
 

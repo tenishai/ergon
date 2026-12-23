@@ -52,7 +52,6 @@ repos. What stands in the way:
 
 - **The Fates and wrights in bento's own cabal**, as kobo agents, with kobo as the one place
   definitions come from.
-- **Wrights on Claude Code** in a rendered set (they run pi today).
 - **The Work page**: a read-only page in ergon showing every piece of work in flight, who has it and
   what it waits on, one section per set. Its data is built: `ergon serve` answers `GET /work` and
   offers the same as MCP tools for chat, with `request_review` and `cancel` limited by the set's
