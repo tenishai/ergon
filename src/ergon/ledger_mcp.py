@@ -76,9 +76,7 @@ import re
 import sys
 import time
 import tomllib
-import urllib.error
 import urllib.parse
-import urllib.request
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -92,6 +90,7 @@ from .asks import (
     read_max_open,
     same_question,
 )
+from .cabal_client import Cabal, CabalError
 
 PROTOCOL_VERSION = "2025-03-26"
 A2A_HEADERS = {"A2A-Version": "1.0"}
@@ -116,7 +115,6 @@ REPLY_MAX = 4000
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 LIST_LIMIT = 200
-MAX_BODY = 8_000_000
 #: The `[notify.commands]` entry `ergon run` writes into identity.toml (run.NOTIFY_NAME is this name).
 NOTIFY_COMMAND = "ergon-run"
 PR_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}#[0-9]{1,9}$")
@@ -273,31 +271,17 @@ class Ledger:
 
     def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
+        self._cabal = Cabal(cfg.url, cfg.token)
 
     # -- cabal ------------------------------------------------------------------
 
     def _call(self, method: str, path: str, *, body: Any = None, headers: dict[str, str] | None = None) -> Any:
-        """One HTTP call to cabal (stdlib only: the unit CI installs no dependencies).
-        Returns the decoded JSON; raises ToolError carrying the status on a refusal."""
-        data = None if body is None else json.dumps(body).encode()
-        req = urllib.request.Request(
-            self.cfg.url + path, data=data, method=method,
-            headers={"Authorization": f"Bearer {self.cfg.token}", "Content-Type": "application/json", **(headers or {})},
-        )
+        """One HTTP call to cabal through the shared client (cabal_client.py). Returns the decoded
+        JSON; raises ToolError carrying the status on a refusal."""
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 -- the configured cabal URL
-                return json.loads(resp.read(MAX_BODY))
-        except urllib.error.HTTPError as exc:
-            detail = ""
-            try:
-                detail = str(json.loads(exc.read(MAX_BODY)).get("detail", ""))
-            except (ValueError, AttributeError):
-                pass
-            raise ToolError(f"cabal {method} {path}: HTTP {exc.code} {detail}".strip()) from exc
-        except (urllib.error.URLError, OSError, TimeoutError) as exc:
-            raise ToolError(f"cabal unreachable: {exc.__class__.__name__}") from exc
-        except ValueError as exc:
-            raise ToolError("cabal answered something that is not JSON") from exc
+            return self._cabal.call(method, path, body=body, headers=headers)
+        except CabalError as exc:
+            raise ToolError(str(exc)) from exc
 
     def _admin(self, path: str, **params: Any) -> dict[str, Any]:
         if params:

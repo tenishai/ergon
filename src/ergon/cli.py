@@ -223,6 +223,29 @@ def cmd_render(args) -> int:
     return 0
 
 
+def cmd_serve(args) -> int:
+    """`GET /work` and `/mcp` for the sets named (issues 48, 49), until stopped."""
+    from . import serve
+
+    sets = [load(resolve_set_file(f)) for f in args.set_files]
+    token = os.environ.get(serve.TOKEN_ENV) or None
+    try:
+        host, port = serve.parse_listen(args.listen)
+        server = serve.make_server(serve.housed_from(sets), serve.github_from(), host, port, token)
+    except (ValueError, OSError) as e:
+        print(f"ergon: {e}", file=sys.stderr)
+        return EX_CONFIG
+    print(f"ergon: serving {', '.join(s.name for s in sets)} on http://{args.listen} "
+          f"(GET /work, POST /mcp; {'bearer token required' if token else 'no token, loopback only'})", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
 def cmd_apply(args) -> int:
     """Put a set's rendered manifests into a cluster (k8s_apply.py)."""
     from . import k8s_apply
@@ -771,6 +794,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--timeout", type=float, default=1800, help="seconds --drain waits (default 1800)")
     ap.add_argument("--no-wait", action="store_true", help="don't wait for the render and register Jobs")
     ap.set_defaults(func=cmd_apply)
+    sv = sub.add_parser("serve", help="serve GET /work and the read-only MCP tools at /mcp for these sets")
+    sv.add_argument("set_files", nargs="+", metavar="set_file", help="a set file, or the name of a packaged set")
+    sv.add_argument("--listen", default="127.0.0.1:8090",
+                    help="HOST:PORT (default 127.0.0.1:8090); off loopback it needs ERGON_SERVE_TOKEN")
+    sv.set_defaults(func=cmd_serve)
     lo = sub.add_parser("login", help="log in the Claude Code config dir of a set with claude-code agents")
     lo.add_argument("set_file", help="a set file, or the name of a packaged set")
     lo.set_defaults(func=cmd_login)
