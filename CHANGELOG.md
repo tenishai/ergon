@@ -29,6 +29,9 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   glossary lists the Fates in the order they run, and `init.py`'s docstring says the `--bento` set
   posts reviews.
 
+- `ergon serve`'s `cancel` without `set` skips a set whose cabal can't be read, as `get_work`
+  does, instead of stopping there (issue 63).
+
 - The guide's pages are renumbered in reading order: 06 is now the wrights, and first install is
   page 11 (`docs/guide/13-first-install.md` stays as a pointer to it).
 

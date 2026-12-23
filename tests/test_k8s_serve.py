@@ -81,7 +81,6 @@ def test_a_rendered_serve_needs_the_api_server(tmp_path, release, home):
 
 def test_apply_fills_the_serve_secret_from_the_token_file(tmp_path, release, home):
     s = load(set_file(tmp_path, release, extra=SERVE_TABLE))
-    from ergon.state import StateDir
     st = StateDir("fates")
     st.secrets.mkdir(parents=True, exist_ok=True)
     (st.secrets / "serve-token").write_text("tok-123\n")

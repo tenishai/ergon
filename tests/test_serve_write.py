@@ -168,6 +168,30 @@ def test_a_head_already_reviewed_returns_its_run_and_spends_no_cap(w):
     assert len(w.cabal.posts) == 1
 
 
+def test_a_failed_runs_head_that_cabal_doesnt_start_again_is_not_counted(w):
+    # A failed run goes through the caps to POST /reviews; if cabal answers created: false,
+    # nothing was started, so nothing is recorded (issue 63).
+    w.cabal.runs.append({"id": "run-old", "repo": "o/r", "pr": 5, "sha": f"{5:040d}", "state": "failed", "steps": []})
+    out, err = call(w, "request_review", pr="o/r#5")
+    assert not err and out["run_id"] == "run-old" and "already" in out["note"]
+    assert w.cabal.posts == [("/reviews", {"repo": "o/r", "pr": 5, "sha": f"{5:040d}"})]
+    assert serve._started(w.h) == []
+
+
+def test_cancel_without_a_set_skips_a_set_it_cant_read(w):
+    never_up = make_housed(w.tmp / "other", w.cabal.url, name="other")
+    (never_up.state.cabal_home / "token").unlink()  # its cabal can't be asked
+    w.housed.insert(0, never_up)
+    call(w, "request_review", pr="o/r#1", set="fates")
+    out, err = call(w, "cancel", key="o/r#1")
+    assert not err and out["set"] == "fates" and out["run_id"] == "run-1"
+    w.cabal.running = [{"task_id": "t-1", "target_agent": "wright-a", "caller_agent": "operator"}]
+    out, err = call(w, "cancel", key="t-1")
+    assert not err and out["set"] == "fates"
+    out, err = call(w, "cancel", key="t-1", set="other")  # named, it's an error
+    assert err and "token" in out
+
+
 def test_a_closed_pr_is_refused(w):
     w.gh.states["o/r#7"] = "merged"
     out, err = call(w, "request_review", pr="o/r#7")
@@ -199,10 +223,12 @@ def test_two_requests_at_once_cant_both_take_the_last_place(w, monkeypatch):
 
 
 def test_cancel_stops_a_prs_open_review(w):
+    call(w, "request_review", pr="o/r#2")  # another PR's open run, listed first, is left alone
     call(w, "request_review", pr="o/r#1")
     out, err = call(w, "cancel", key="o/r#1")
-    assert not err and out["run_id"] == "run-1" and out["state"] == "canceled"
-    assert w.cabal.posts[-1] == ("/reviews/run-1/cancel", {"reason": serve.CANCEL_REASON})
+    assert not err and out["run_id"] == "run-2" and out["state"] == "canceled"
+    assert w.cabal.posts[-1] == ("/reviews/run-2/cancel", {"reason": serve.CANCEL_REASON})
+    assert w.cabal.runs[0]["state"] == "queued"
     out, err = call(w, "cancel", key="o/r#1")
     assert err and "no open review" in out
 
