@@ -187,6 +187,7 @@ def test_a_login_never_sends_the_browser_off_the_page(dex):
 @pytest.mark.parametrize("nxt", [
     "/work/../x", "/work/%2e%2e/x", "/work/%2E%2E", "/work/./x", "/work/..",
     "/work?\r\nSet-Cookie: x=y", "/work/\nX: y", "/work?a b", "/work/\\evil.example", "/work?\u20ac", "/work\x00",
+    "/work/..#a", "/work/%2e%2e#x", "/work#frag", "/work?x=1#y",
 ])
 def test_a_next_that_could_leave_the_page_or_add_a_header_is_the_work_page(dex, nxt):
     s = make(dex)

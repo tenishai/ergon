@@ -95,9 +95,10 @@ def _fetch_json(url: str, body: bytes | None, headers: dict[str, str]) -> dict:
 
 def safe_next(path: object) -> str:
     """`path` if it is the Work page or a path under it, else "/work". Printable ASCII only (no
-    space, CR, LF or backslash, so it can't add a header or be read as another host), and no dot
-    segment in the path, encoded or not, so a browser can't resolve it out of /work."""
-    if not isinstance(path, str) or not all("!" <= c <= "~" and c != "\\" for c in path):
+    space, CR, LF, backslash or "#", so it can't add a header, be read as another host or hide a
+    segment behind a fragment), and no dot segment in the path, encoded or not, so a browser can't
+    resolve it out of /work."""
+    if not isinstance(path, str) or not all("!" <= c <= "~" and c not in "\\#" for c in path):
         return "/work"
     p, _, _ = path.partition("?")
     segments = urllib.parse.unquote(p).split("/")
