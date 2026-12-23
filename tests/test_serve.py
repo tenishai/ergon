@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import threading
 import time
 import urllib.error
@@ -283,6 +284,31 @@ def start(world, token=None):
     srv = serve.make_server(world.housed, world.github, "127.0.0.1", 0, token)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, f"http://127.0.0.1:{srv.server_address[1]}"
+
+
+def test_parse_listen_strips_the_brackets_of_an_ipv6_host():
+    assert serve.parse_listen("[::1]:8090") == ("::1", 8090)
+
+
+def _ipv6_loopback() -> bool:
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as s:
+            s.bind(("::1", 0))
+    except OSError:
+        return False
+    return True
+
+
+@pytest.mark.skipif(not _ipv6_loopback(), reason="IPv6 loopback is off here")
+def test_serves_on_ipv6_loopback(world):
+    srv = serve.make_server(world.housed, world.github, "::1", 0, None)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        assert srv.address_family == socket.AF_INET6
+        assert http(f"http://[::1]:{srv.server_address[1]}/healthz")[0] == 200
+    finally:
+        srv.shutdown()
+        srv.server_close()
 
 
 def http(url, data=None, headers=None, method=None):
