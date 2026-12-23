@@ -7,7 +7,7 @@
 #   docker build -t ergon-smoke:6a smoke/
 #   docker run --rm ergon-smoke:6a      # prints the resolved set again
 
-# 3.12 is the suite's floor (cabal, liminal and tenish-kobo require >=3.12).
+# 3.12 is the suite's floor (cabal and tenish-kobo require >=3.12).
 FROM python:3.12-slim
 # A pinned uv.
 COPY --from=ghcr.io/astral-sh/uv:0.12.5 /uv /usr/local/bin/uv

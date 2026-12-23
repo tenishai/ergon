@@ -186,8 +186,8 @@ def test_check_passes_a_rendered_set_whose_ports_are_taken_here(home, capsys):
     assert rc == 0
     s = load(out / "ergon.toml")
     with socket.socket() as held:
-        try:  # hold liminal's port, unless something on this machine already does
-            held.bind(("127.0.0.1", s.ports()["liminal"]))
+        try:  # hold cabal's port, unless something on this machine already does
+            held.bind(("127.0.0.1", s.ports()["cabal"]))
             held.listen()
         except OSError:
             pass

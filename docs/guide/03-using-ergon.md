@@ -5,7 +5,7 @@ This page runs a set under `ergon up`, the processes-on-one-machine shape. For K
 
 ## Install
 
-ergon (the distribution is `tenish-ergon`) pins the whole suite (cabal 0.7.1, liminal 0.12.0,
+ergon (the distribution is `tenish-ergon`) pins the whole suite (cabal 0.7.1,
 techne 0.20.0, daedalus 0.18.0, kobo 0.3.86), and the suite comes from PyPI:
 
 ```sh
@@ -55,7 +55,7 @@ is deliberate: it tests the wiring with no key.
 | To | Run |
 |---|---|
 | See what's running and who's busy | `ergon status --set <set>` |
-| Follow a child's log | `ergon logs --set <set> -f <child>` (child is `cabal`, `liminal` or an agent name) |
+| Follow a child's log | `ergon logs --set <set> -f <child>` (child is `cabal` or an agent name) |
 | Send an agent a task and wait | `ergon cbl --set <set> dispatch <agent> "brief"` |
 | Send without waiting | `ergon cbl --set <set> dispatch --detach <agent> "brief"` |
 | Send to the first idle agent of a group | `ergon cbl --set <set> dispatch --detach group:<name> "brief"` |

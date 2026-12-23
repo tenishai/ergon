@@ -1,6 +1,6 @@
 {
   "name": "agent-a",
-  "description": "A lab agent that can read the web.",
+  "description": "A lab agent with no tools.",
   "version": "0.1.0",
-  "skills": [{"id": "web", "name": "Web reader", "description": "A lab agent that can read the web."}]
+  "skills": [{"id": "none", "name": "No tools", "description": "A lab agent with no tools."}]
 }

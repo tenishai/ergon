@@ -5,7 +5,7 @@
     status | logs <child> | cbl <args>   the same ergon commands, for the fates set
     setfile  print the set file this environment makes, and exit
 
-The set is one cabal (its review engine on), one liminal and the three Fates on Claude Code,
+The set is one cabal (its review engine on) and the three Fates on Claude Code,
 merge off. Settings come from the environment, so nobody edits a set file:
 
     FATES_REPOS    owner/name, space- or comma-separated: the repos whose PRs it reviews
@@ -106,8 +106,7 @@ def set_file(s: dict, root: Path, runner: tuple[str, ...] | None = None) -> str:
     ]
     for repo in s["repos"]:
         lines += [f"[cabal.review.repos.{q(repo)}]", "merge = false", ""]
-    lines += ["[liminal]", "port = 9100", 'knowledge = ["archivist"]', "",
-              "[fates]", f"agents = {q(s['agents'])}", f"post = {'true' if s['post'] else 'false'}"]
+    lines += ["[fates]", f"agents = {q(s['agents'])}", f"post = {'true' if s['post'] else 'false'}"]
     if runner:
         lines.append("runner = [" + ", ".join(q(a) for a in runner) + "]")
     lines.append("")

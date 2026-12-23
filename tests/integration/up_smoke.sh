@@ -40,11 +40,11 @@ for pid in pids:
     env = open(f"/proc/{pid}/environ", "rb").read().split(b"\0")
     if any(e.startswith(b"ANTHROPIC_API_KEY=") for e in env):
         sys.exit(f"FAIL: the model key reached pid {pid}")
-    if not any(e.startswith(b"ERGON_LIMINAL_TOKEN=") for e in env):
-        sys.exit(f"FAIL: pid {pid} has no liminal token")
+    if any(e.startswith(b"ERGON_LIMINAL") for e in env):
+        sys.exit(f"FAIL: pid {pid} was given a liminal variable, but ergon starts no liminal")
     if any(e.startswith(b"ERGON_COLLEAGUE_TOKEN=") for e in env):
         sys.exit(f"FAIL: pid {pid} holds a colleague pass its bundle didn't ask for")
-print(f"PASS: {len(pids)} agents checked; none holds ANTHROPIC_API_KEY or an unasked colleague pass, each has its liminal token")
+print(f"PASS: {len(pids)} agents checked; none holds ANTHROPIC_API_KEY, an unasked colleague pass or a liminal variable")
 PY
 # Through cabal's router to agent-a over A2A with a cabal-signed token. The lab has no model,
 # so the task must fail at the model, which proves the dispatch reached the agent.
@@ -60,7 +60,7 @@ leftovers() {
 for f in glob.glob("/proc/[0-9]*/cmdline"):
     try: c = open(f,"rb").read().replace(b"\0",b" ").decode(errors="replace")
     except OSError: continue
-    if re.search(r"cbl daemon up|liminal serve|daedalus run", c) and "python3 -c" not in c: print(f.split("/")[2], c[:80])'
+    if re.search(r"cbl daemon up|daedalus run", c) and "python3 -c" not in c: print(f.split("/")[2], c[:80])'
 }
 left=$(leftovers)
 if [ -n "$left" ]; then echo "FAIL: processes left after down: $left"; exit 1; fi

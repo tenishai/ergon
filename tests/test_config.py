@@ -1,3 +1,4 @@
+import logging
 import socket
 
 import pytest
@@ -26,8 +27,7 @@ def lab(tmp_path, extra_agent="", models=""):
     return write(tmp_path, f"""
 [set]
 name = "lab"
-[liminal]
-knowledge = ["archivist", "patterns"]
+# tables
 {models}
 [[agent]]
 name = "agent-a"
@@ -47,8 +47,7 @@ def test_lab_set_loads(tmp_path):
     assert s.name == "lab"
     assert [a.name for a in s.agents] == ["agent-a", "agent-b"]
     assert s.agents[0].bundle == (tmp_path / "a").resolve()
-    assert s.knowledge == ("archivist", "patterns")
-    assert s.ports() == {"cabal": 7400, "liminal": 9100, "agent-a": 19201, "agent-b": 19202}
+    assert s.ports() == {"cabal": 7400, "agent-a": 19201, "agent-b": 19202}
 
 
 @pytest.mark.parametrize("table", ["[cabal]", "[models.grip]"])
@@ -121,10 +120,10 @@ def free_ports(n):
 
 def test_check_exits_ex_config_and_names_the_holder(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("ERGON_HOME", str(tmp_path / "home"))
-    cabal, liminal, a, b = free_ports(4)
+    cabal, a, b = free_ports(3)
     p = lab(tmp_path)
     p.write_text(p.read_text().replace("19201", str(a)).replace("19202", str(b))
-                 .replace("[liminal]", f"[cabal]\nport = {cabal}\n[liminal]\nport = {liminal}"))
+                 .replace("# tables", f"[cabal]\nport = {cabal}"))
     assert main(["check", str(p)]) == 0
     with socket.socket() as held:
         held.bind(("127.0.0.1", a))
@@ -144,7 +143,6 @@ def test_the_packaged_lab_set_loads_and_has_no_models():
     assert s.name == "lab-6b"
     assert [(a.name, a.group, a.model) for a in s.agents] == [
         ("agent-a", "lab", None), ("agent-b", "lab", None), ("agent-c", "other", None)]
-    assert s.knowledge == ("archivist",)
 
 
 def test_an_agent_can_run_on_the_claude_code_engine_with_a_tiers_file(tmp_path):
@@ -174,7 +172,7 @@ def test_a_claude_code_agent_naming_a_model_is_refused(tmp_path):
                                        ("true", False), ("inf", False)])
 def test_cabal_dispatch_timeout(tmp_path, value, ok):
     p = lab(tmp_path)
-    p.write_text(p.read_text().replace("[liminal]", f"[cabal]\ndispatch_timeout_s = {value}\n[liminal]"))
+    p.write_text(p.read_text().replace("# tables", f"[cabal]\ndispatch_timeout_s = {value}"))
     if ok:
         assert load(p).dispatch_timeout_s == float(value)
     else:
@@ -188,7 +186,7 @@ def test_without_a_dispatch_timeout_the_set_holds_none_and_up_supplies_the_defau
 
 def with_claude_code(tmp_path, table, engine='engine = "claude-code"'):
     p = lab(tmp_path, extra_agent=engine)
-    p.write_text(p.read_text().replace("[liminal]", f"[claude_code]\n{table}\n[liminal]"))
+    p.write_text(p.read_text().replace("# tables", f"[claude_code]\n{table}"))
     return p
 
 
@@ -239,7 +237,7 @@ def test_a_claude_code_bundle_naming_its_own_config_dir_is_refused(tmp_path, eng
                                        ("true", False), (3600.5, False)])
 def test_cabal_operator_token_ttl(tmp_path, value, ok):
     p = lab(tmp_path)
-    p.write_text(p.read_text().replace("[liminal]", f"[cabal]\noperator_token_ttl_s = {value}\n[liminal]"))
+    p.write_text(p.read_text().replace("# tables", f"[cabal]\noperator_token_ttl_s = {value}"))
     if ok:
         assert load(p).operator_token_ttl_s == value
     else:
@@ -379,3 +377,13 @@ def test_run_table_reads_the_ask_commands_and_deadline(tmp_path):
 def test_bad_run_tables_are_refused(tmp_path, table, why):
     with pytest.raises(ConfigError, match=why):
         _with_run(tmp_path, table)
+
+
+def test_an_old_liminal_table_is_ignored_with_a_warning(tmp_path, caplog):
+    """ergon starts no liminal (issue 80); a set file written before still loads."""
+    p = lab(tmp_path)
+    p.write_text(p.read_text() + '\n[liminal]\nport = 9100\nknowledge = ["archivist"]\n')
+    with caplog.at_level(logging.WARNING, logger="ergon.config"):
+        s = load(p)
+    assert s.ports() == {"cabal": 7400, "agent-a": 19201, "agent-b": 19202}
+    assert "[liminal] is ignored" in caplog.text

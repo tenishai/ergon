@@ -40,7 +40,7 @@ disagree, the code is right.
 
 | Word | Meaning |
 |---|---|
-| **set** | A group of agents that ergon runs together with one cabal and one liminal. Defined by a set file (`ergon.toml`). |
+| **set** | A group of agents that ergon runs together with one cabal. Defined by a set file (`ergon.toml`). |
 | **seat** | One agent's place in a set. "Prudence's seat" is the agent that runs her bundle. |
 | **bundle** | A daedalus agent as a directory: `agent.yaml`, `persona.md`, `agent-card.json`, optional tools and skills. |
 | **the Fates** | Constance, Temperance and Prudence: the review agents that ship with ergon. |

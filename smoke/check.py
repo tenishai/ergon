@@ -26,7 +26,6 @@ EXTRAS = {"claude-agent-sdk": "claude_agent_sdk", "joserfc": "joserfc"}
 SUITE = {
     "tenish-techne": "techne",
     "tenish-cabal": "cabal",
-    "tenish-liminal": "liminal",
     "tenish-daedalus": "daedalus",
     "tenish-kobo": "kobo_api",
 }

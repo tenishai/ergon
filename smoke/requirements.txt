@@ -4,8 +4,7 @@
 # (tests/test_pins.py checks). PyPI refuses to replace a published file, so `==`
 # names one set of bytes.
 tenish-techne[vectors,security]==0.20.0
-tenish-cabal[full]==0.7.1
-tenish-liminal[memory]==0.12.0
+tenish-cabal[memory]==0.7.1
 tenish-daedalus[techne,a2a,claude-code]==0.18.0
 tenish-kobo==0.3.86
 joserfc==1.8.0

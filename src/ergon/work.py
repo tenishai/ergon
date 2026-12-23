@@ -27,7 +27,7 @@ log = logging.getLogger(__name__)
 
 TIMEOUT_S = 10.0
 #: Children that aren't agents: they never hold a task.
-INFRA = frozenset({"ergon", "cabal", "liminal"})
+INFRA = frozenset({"ergon", "cabal"})
 
 
 class Unknown(Exception):

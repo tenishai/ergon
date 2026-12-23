@@ -60,7 +60,7 @@ def test_linux_uses_the_lan_base_and_starts_no_tunnel(tmp_path):
     suite, sup = team(tmp_path, "linux")
     suite.start_tunnels()
     assert sup.started == []
-    env = suite.agent_env(suite.s.agents[0], "tok")
+    env = suite.agent_env(suite.s.agents[0])
     assert env["ERGON_MODEL"] == "openai/mtplx-mimo"
     assert env["ERGON_MODEL_API_BASE"] == "http://192.0.2.202:8000/v1"
     assert env["ERGON_MODEL_KEY"] == "grip-secret"
@@ -74,14 +74,14 @@ def test_macos_reaches_a_lan_model_through_an_ssh_tunnel(tmp_path):
     local = tunnel.argv[tunnel.argv.index("-L") + 1]
     assert local.startswith("127.0.0.1:") and local.endswith(":192.0.2.202:8000")
     assert tunnel.argv[-1] == "u@192.0.2.202"
-    base = suite.agent_env(suite.s.agents[0], "tok")["ERGON_MODEL_API_BASE"]
+    base = suite.agent_env(suite.s.agents[0])["ERGON_MODEL_API_BASE"]
     assert base == f"http://127.0.0.1:{tunnel.port}/v1"
 
 
 def test_a_hosted_provider_keeps_its_litellm_name(tmp_path):
     suite, _ = team(tmp_path)
     suite.start_tunnels()
-    env = suite.agent_env(suite.s.agents[1], "tok")
+    env = suite.agent_env(suite.s.agents[1])
     assert env["ERGON_MODEL"] == "anthropic/claude-haiku-5-5"
     assert env["ERGON_MODEL_API_BASE"] == ""
 
@@ -89,10 +89,9 @@ def test_a_hosted_provider_keeps_its_litellm_name(tmp_path):
 def test_a_model_free_agent_gets_the_unreachable_placeholder_and_no_key(tmp_path):
     suite, _ = team(tmp_path)
     suite.start_tunnels()
-    env = suite.agent_env(suite.s.agents[2], "tok")
+    env = suite.agent_env(suite.s.agents[2])
     assert (env["ERGON_MODEL"], env["ERGON_MODEL_API_BASE"]) == (NO_MODEL_ID, NO_MODEL_BASE)
     assert "ERGON_MODEL_KEY" not in env
-    assert env["ERGON_LIMINAL_TOKEN"] == "tok"
     assert env["TECHNE_HOME"].endswith("homes/c")
 
 
@@ -136,12 +135,12 @@ def test_a_claude_code_agent_gets_its_engine_and_tiers_and_no_key(tmp_path, monk
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-from-the-shell")
     suite, _ = claude_code_set(tmp_path)
     suite.start_tunnels()
-    cc = suite.agent_env(suite.s.agents[0], "tok")
+    cc = suite.agent_env(suite.s.agents[0])
     assert cc["DAEDALUS_ENGINE"] == "claude-code"
     assert cc["DAEDALUS_TIERS"] == str((tmp_path / "tiers.yaml").resolve())
     assert not any(k.startswith("ANTHROPIC") for k in cc)
     assert "ERGON_MODEL_KEY" not in cc
-    lite = suite.agent_env(suite.s.agents[1], "tok")
+    lite = suite.agent_env(suite.s.agents[1])
     # Told litellm explicitly, so a tiers file can't move it onto Claude Code (PR 23 review).
     assert lite["DAEDALUS_ENGINE"] == "litellm"
     assert "DAEDALUS_TIERS" not in lite and "CLAUDE_CONFIG_DIR" not in lite
@@ -156,7 +155,7 @@ def test_a_claude_code_agent_gets_the_sets_config_dir_not_the_operators(tmp_path
     else:
         monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     suite, _ = claude_code_set(tmp_path)
-    env = suite.agent_env(suite.s.agents[0], "tok")
+    env = suite.agent_env(suite.s.agents[0])
     assert env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "home" / "build" / "claude")
 
 
@@ -280,7 +279,7 @@ def test_a_litellm_agent_gets_its_tiers_file_too(tmp_path):
     p = tmp_path / "ergon.toml"
     p.write_text(p.read_text().replace('model = "anthropic/claude-haiku-5-5"', 'tiers = "tiers.yaml"'))
     s = load(p)
-    env = Suite(s, suite.state, suite.sup, platform="linux").agent_env(s.agents[1], "tok")
+    env = Suite(s, suite.state, suite.sup, platform="linux").agent_env(s.agents[1])
     assert (env["DAEDALUS_ENGINE"], env["DAEDALUS_TIERS"]) == ("litellm", str((tmp_path / "tiers.yaml").resolve()))
 
 
@@ -330,11 +329,10 @@ def test_only_an_agent_that_asks_colleagues_gets_a_pass(tmp_path, monkeypatch):
 def test_the_pass_reaches_only_the_agent_it_was_minted_for(tmp_path):
     suite, _ = team(tmp_path)
     suite.start_tunnels()
-    env = suite.agent_env(suite.s.agents[2], "tok", "colleague-tok")
+    env = suite.agent_env(suite.s.agents[2], "colleague-tok")
     assert env["ERGON_COLLEAGUE_TOKEN"] == "colleague-tok"
     assert env["ERGON_CABAL_URL"] == suite.cabal_url
-    assert env["ERGON_LIMINAL_TOKEN"] == "tok"
-    assert "ERGON_COLLEAGUE_TOKEN" not in suite.agent_env(suite.s.agents[1], "tok")
+    assert "ERGON_COLLEAGUE_TOKEN" not in suite.agent_env(suite.s.agents[1])
 
 
 def test_a_cbl_that_prints_no_jwt_fails_the_colleague_mint(tmp_path, monkeypatch):
@@ -347,12 +345,12 @@ def test_a_cbl_that_prints_no_jwt_fails_the_colleague_mint(tmp_path, monkeypatch
 
 def test_a_set_without_limits_leaves_mash_run_alone(tmp_path):
     suite, _ = team(tmp_path)
-    assert not [k for k in suite.agent_env(suite.s.agents[0], "tok") if k.startswith("MASH_")]
+    assert not [k for k in suite.agent_env(suite.s.agents[0]) if k.startswith("MASH_")]
 
 
 def test_a_set_with_limits_tells_each_agents_mash_run(tmp_path):
     suite, _ = team(tmp_path, extra='[limits]\nruns = 3\ncpus = 2.5\nmemory = "8G"\n')
-    env = suite.agent_env(suite.s.agents[2], "tok")
+    env = suite.agent_env(suite.s.agents[2])
     assert {k: env[k] for k in env if k.startswith("MASH_")} == {
         "MASH_RUN_SET": "team", "MASH_SET_SLOTS": "3", "MASH_RUN_CPUS": "2.5", "MASH_RUN_MEMORY": "8g"}
 
@@ -623,7 +621,7 @@ port = 19403
 def test_meter_points_each_agent_at_cabal(tmp_path):
     suite = metered_set(tmp_path)
     suite.start_tunnels()
-    cc, lan, free = (suite.agent_env(a, "tok") for a in suite.s.agents)
+    cc, lan, free = (suite.agent_env(a) for a in suite.s.agents)
     key_cc = suite.state.read_secret("meter-cc.key")
     key_lan = suite.state.read_secret("meter-lan.key")
     assert key_cc and key_lan and key_cc != key_lan
@@ -670,10 +668,10 @@ def test_meter_forwards_a_tunnelled_source_to_the_tunnel(tmp_path):
 def test_meter_keys_survive_a_restart(tmp_path):
     suite = metered_set(tmp_path)
     suite.start_tunnels()
-    first = suite.agent_env(suite.s.agents[0], "tok")["ANTHROPIC_BASE_URL"]
+    first = suite.agent_env(suite.s.agents[0])["ANTHROPIC_BASE_URL"]
     again = Suite(suite.s, suite.state, NoStart(), platform="linux")
     again.start_tunnels()
-    assert again.agent_env(suite.s.agents[0], "tok")["ANTHROPIC_BASE_URL"] == first
+    assert again.agent_env(suite.s.agents[0])["ANTHROPIC_BASE_URL"] == first
 
 
 def test_without_meter_nothing_changes(tmp_path):
@@ -681,7 +679,7 @@ def test_without_meter_nothing_changes(tmp_path):
 
     suite, _ = claude_code_set(tmp_path)
     suite.start_tunnels()
-    assert "ANTHROPIC_BASE_URL" not in suite.agent_env(suite.s.agents[0], "tok")
+    assert "ANTHROPIC_BASE_URL" not in suite.agent_env(suite.s.agents[0])
     assert "meter" not in tomllib.loads(suite.write_identity().read_text())
 
 
@@ -701,24 +699,14 @@ def test_meter_settings_are_checked(tmp_path, meter_line, extra, msg):
         metered_set(tmp_path, extra, meter_line)
 
 
-def test_liminal_gets_cabal_url_and_a_secrets_fetch_token(tmp_path, monkeypatch):
-    """liminal resolves each caller's credentials from this set's cabal, which the cabal
-    handler needs for its per-persona dispatch tokens (liminal issue 189)."""
+def test_no_liminal_is_started_and_agents_get_no_liminal_variables(tmp_path):
+    """ergon starts no liminal (issue 80): nothing in a set called it."""
     suite, sup = team(tmp_path)
-    monkeypatch.setattr(suite_mod, "tool", lambda name: name)  # no suite installed here
-    calls = []
-    monkeypatch.setattr(suite, "cbl", lambda *a, **k: calls.append(a) or "x.y.z\n")
-    suite.start_liminal()
-    [spec] = [c for c in sup.started if c.name == "liminal"]
-    argv = list(spec.argv)
-    assert argv[argv.index("--cabal-url") + 1] == suite.cabal_url
-    assert spec.env["LIMINAL_CABAL_TOKEN"] == "x.y.z"
-    [mint] = calls
-    assert mint[:2] == ("token", "mint-service")
-    assert mint[mint.index("--scope") + 1] == "secrets-fetch"
-    assert mint[mint.index("--aud") + 1] == "cabal-core"
-    assert mint[mint.index("--sub") + 1] == "service:liminal-team"
-    assert "--persona" not in mint
+    suite.start_tunnels()
+    assert not hasattr(suite, "start_liminal")
+    for agent in suite.s.agents:
+        assert not [k for k in suite.agent_env(agent) if "LIMINAL" in k]
+    assert not [c for c in sup.started if c.name == "liminal"]
 
 
 def test_an_agent_that_isnt_a_fate_gets_the_commit_hooks(tmp_path):
@@ -728,10 +716,10 @@ def test_an_agent_that_isnt_a_fate_gets_the_commit_hooks(tmp_path):
     from ergon import githooks
 
     suite, _ = team(tmp_path, "linux")
-    env = suite.agent_env(suite.s.agents[2], "tok")
+    env = suite.agent_env(suite.s.agents[2])
     hooks = suite.state.root / "git-hooks"
     assert env["GIT_CONFIG_COUNT"] == "1" and env["GIT_CONFIG_KEY_0"] == "core.hooksPath"
     assert env["GIT_CONFIG_VALUE_0"] == str(hooks)
     assert sorted(p.name for p in hooks.iterdir()) == sorted(githooks.NAMES)
-    fate = suite.agent_env(dataclasses.replace(suite.s.agents[2], fate="prudence"), "tok")
+    fate = suite.agent_env(dataclasses.replace(suite.s.agents[2], fate="prudence"))
     assert "GIT_CONFIG_KEY_0" not in fate

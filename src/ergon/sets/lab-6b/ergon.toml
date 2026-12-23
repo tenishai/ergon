@@ -1,15 +1,10 @@
-# The section 6b lab (docs/design.md §6b): one cabal, one liminal serving the archivist, and three
-# agents with no model. A and B share the group "lab"; C is in "other" and must not see what
-# the lab shares. A reaches the web handler, B the files handler, C nothing.
+# The section 6b lab (docs/design.md §6b): one cabal and three agents with no model and no tools.
+# A and B share the group "lab"; C is in "other" and must not see what the lab shares.
 [set]
 name = "lab-6b"
 
 [cabal]
 port = 7400
-
-[liminal]
-port = 9100
-knowledge = ["archivist"]
 
 [[agent]]
 name = "agent-a"

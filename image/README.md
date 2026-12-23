@@ -11,9 +11,8 @@ container. Label a pull request and it reviews it:
 Each Fate keeps its own memory between reviews. Nothing merges: you merge once Prudence has
 approved the head you're merging.
 
-Inside the container, `ergon up` runs a cabal core (its review engine watches your repos),
-a liminal gateway (serving the archivist) and the three Fates as daedalus agents on Claude
-Code. They run from the copy ergon ships, unless `FATES_AGENTS` names a tenishai/agents release. Everything they keep is
+Inside the container, `ergon up` runs a cabal core (its review engine watches your repos)
+and the three Fates as daedalus agents on Claude Code. They run from the copy ergon ships, unless `FATES_AGENTS` names a tenishai/agents release. Everything they keep is
 in one volume.
 
 ## What you need
@@ -103,7 +102,6 @@ Everything is in the volume, under `/data/fates/`:
   Prudence's lessons don't mix with Temperance's. A Fate can't write knowledge itself:
   lessons go in through the operator's teach lane.
 - `cabal/` holds cabal's database: review runs and their outcomes.
-- `archivist.db` holds the archivist's pool, which liminal serves.
 - `claude/` holds the set's Claude Code login. It's never your own `~/.claude`.
 - `secrets/` holds the token and cabal's keys, at mode 600.
 - `logs/` holds one log per child.
@@ -118,5 +116,5 @@ Upgrading the image keeps all of this; the volume is the state.
   to pass the time and context limits through ergon to the Fates (tenishai/agents PR 205
   adds them to the Fates themselves).
 - **Shared memory:** each Fate remembers its own reviews. Sharing lessons between Fates, and
-  up to a house archivist, waits on ergon's 6b test (issue 19).
-- **The architect store** isn't wired into the set yet.
+  up to a house archivist, waits on ergon's 6b test (issue 19); since ergon stopped starting
+  liminal, a set has no shared store of its own, and tenishai/ergon issue #1 has the open question.

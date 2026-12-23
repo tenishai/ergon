@@ -3,7 +3,7 @@
 Instructions for AI coding agents working in this repo. Claude Code loads this through
 `CLAUDE.md`; other tools read it directly.
 
-ergon starts the tenish suite (cabal, liminal and daedalus agents) as one supervised set: as
+ergon starts the tenish suite (cabal and daedalus agents) as one supervised set: as
 processes with `ergon up` and `ergon run`, or on Kubernetes with `ergon render` and `ergon apply`.
 The README is for a person deciding whether to try it. The detail is in
 [docs/reference.md](docs/reference.md) (every command, flag, file and exit code) and

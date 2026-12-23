@@ -4,9 +4,10 @@ One TOML file, usually `ergon.toml`, describes a set. Paths in it are relative t
 except `[models.*] key_file` and `[fates] python`, which are read as written (a relative one
 resolves against the directory you run ergon from). ergon refuses unknown keys in `[deploy]`,
 `[limits]`, `[run]`, `[serve]`, `[fates]`, `[[schedule]]` and `[claude_code]`; in `[set]`, `[cabal]`,
-`[liminal]`, `[models.*]` and `[[agent]]` a misspelt key is ignored. It passes `[cabal.review]` to cabal as given, and cabal
-ignores keys it doesn't know, so a misspelt review key fails silently: compare it against cabal's
-`identity.toml.example`.
+`[models.*]` and `[[agent]]` a misspelt key is ignored. ergon passes `[cabal.review]` to cabal as
+given, and cabal ignores keys it doesn't know, so a misspelt review key fails silently: compare it
+against cabal's `identity.toml.example`. A `[liminal]` table from a set file written before ergon
+stopped starting liminal (issue 80) is ignored with a warning.
 
 ## A worked example
 
@@ -33,9 +34,6 @@ prepare_command = ["env", "FATES_WORKSPACES=/home/me/.ergon/wright/workspaces",
 
 [cabal.review.repos."tenishai/ergon"]
 merge = false                       # review only; a person merges
-
-[liminal]
-port = 19720
 
 [fates]
 post = true                         # Prudence posts her review on the PR
@@ -89,13 +87,6 @@ config = "claude-config"            # CLAUDE.md, settings.json, hooks/ copied in
 `[cabal.review]` and `[cabal.review.repos."owner/name"]` are cabal's review settings, written into
 its `identity.toml` as `[review]`. See [05](05-fates.md).
 
-### `[liminal]`
-
-| Key | Default | Meaning |
-|---|---|---|
-| `port` | 9100 | liminal's port on loopback |
-| `knowledge` | `["archivist"]` | Which shared stores liminal serves: any of `archivist`, `documents`, `patterns` |
-
 ### `[models.<source>]`
 
 A model source, which `[[agent]] model = "<source>/<id>"` points at.
@@ -110,7 +101,7 @@ A model source, which `[[agent]] model = "<source>/<id>"` points at.
 
 | Key | Meaning |
 |---|---|
-| `name` | Unique in the set; not `cabal` or `liminal`. Give one of `archetype`, `bundle` or `fate` too |
+| `name` | Unique in the set; not `cabal`. Give one of `archetype`, `bundle` or `fate` too |
 | `archetype` | One of ergon's own agents: `wright`, `primus`, or a Fate (`constance`, `temperance`, `prudence`) |
 | `bundle` | The bundle directory |
 | `fate` | `constance`, `temperance` or `prudence`: one of ergon's built-in Fates (or from `[fates] agents`); `archetype = "<Fate>"` says the same |

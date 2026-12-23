@@ -113,7 +113,7 @@ def test_the_client_sends_the_operator_token_and_names_an_old_cabal(tmp_path, ca
 def test_status_shows_each_agent_busy_or_idle(tmp_path, cabal, home, capsys):
     c = cabal([{"tasks": [TASK], "draining": True}])
     st = _state(tmp_path, c.port)
-    for i, child in enumerate(("cabal", "liminal", "agent-a", "agent-b", "tunnel-grip")):
+    for i, child in enumerate(("cabal", "agent-a", "agent-b", "tunnel-grip")):
         st.record(Holder(child, 999990 + i, 999990 + i, None, ["x"], float(i)))
     cli.cmd_status(SimpleNamespace(set="t"))
     lines = {line.split()[0]: line for line in capsys.readouterr().out.splitlines()}
