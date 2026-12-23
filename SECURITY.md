@@ -34,14 +34,14 @@ testing.
 
 ## Supported versions
 
-ergon is at the design stage. It has no releases; fixes land on `main`.
+Fixes land on `main` and ship in the next release. Only the latest release
+(on PyPI as `tenish-ergon`, and its images on ghcr.io) gets them.
 
 ## Scope
 
-ergon holds a design and a smoke test, not shipped software. In scope: anything
-in this repository that would lead someone to deploy the suite insecurely, such
-as a design recommendation or a smoke-test setup that exposes credentials or
-services.
+In scope: anything in this repository, the `ergon` command and its images. That
+includes a default or a documented setup that would lead someone to deploy the
+suite insecurely, such as one that exposes credentials or services.
 
 Report a vulnerability in one of the suite's components (techne, liminal,
 cabal, daedalus and the rest) to that component's repository, following its
