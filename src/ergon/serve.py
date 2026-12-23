@@ -38,6 +38,7 @@ import hmac
 import json
 import logging
 import os
+import socket
 import ssl
 import threading
 import time
@@ -820,7 +821,10 @@ def make_server(housed: list[Housed], github: GitHub, host: str, port: int, toke
         def do_DELETE(self) -> None:  # noqa: N802 -- no sessions to end
             self._send(405, {"error": "no sessions"})
 
-    return ThreadingHTTPServer((host, port), H)
+    class Server(ThreadingHTTPServer):
+        address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+
+    return Server((host, port), H)
 
 
 def housed_from(sets: list[Set], env: Mapping[str, str] | None = None) -> list[Housed]:
