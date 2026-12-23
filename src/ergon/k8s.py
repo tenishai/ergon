@@ -7,10 +7,11 @@ bento doesn't use this.
 
 Layout, in the set's namespace (Pod Security Standard `restricted`), every pod but the proxy
 running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
-- one PVC, `<set>-data`, holding the set's state dir as `ergon up` lays it out. cabal and the two
-  Jobs mount all of it at /data (ERGON_HOME); a Fate seat mounts only subPaths: `<set>/fates`
-  read-only, its own home, and `<set>/workspaces` read-only (ergon issue 153); a wright seat's
-  container mounts only its own home (each seat's init step mounts the volume to make the home,
+- one PVC, `<set>-data`, holding the set's state dir as `ergon up` lays it out. cabal and the
+  render Job mount all of it at /data (ERGON_HOME); the register Job's container mounts only
+  `<set>/cabal` (ergon issue 42); a Fate seat mounts only subPaths: `<set>/fates` read-only, its
+  own home, and `<set>/workspaces` read-only (ergon issue 153); a wright seat's container mounts
+  only its own home (each seat's init step mounts the volume to make the home,
   and a Claude Code Fate's also scrubs its config dir, ergon issue 47);
 - a ConfigMap with cabal's identity.toml and the set file without the wrights' [[agent]] tables
   or any [[schedule]] (the render Job loads it; a wright's bundle and a schedule's message file
@@ -452,22 +453,30 @@ class Render:
 
     def register_job(self) -> dict:
         """Registers each seat in cabal (`cbl persona graduate`), skipping one already active
-        at its endpoint (k8s_register.py). It mounts the whole volume for cabal's home, where
-        the operator login lives, and reaches only cabal."""
+        at its endpoint (k8s_register.py). Its container mounts only cabal's home, where the
+        operator login lives (ergon issue 42), and reaches only cabal."""
         seats = [{"name": a.name, "endpoint": f"http://{a.name}.{self.ns}.svc.cluster.local:{a.port}",
                   "audience": agent_audience(self.s.name, a.name)} for a in self.chosen]
-        env = [{"name": "CABAL_HOME", "value": str(self.state.cabal_home)},
+        home = self.state.cabal_home
+        env = [{"name": "CABAL_HOME", "value": str(home)},
                {"name": "CABAL_URL", "value": self.cabal_url}]
+        # This Job is applied right after cabal and may start before cabal makes its home, and
+        # kubelet makes a missing subPath directory as root (knowledge 6843), so an init step
+        # makes it first as our uid, as a seat's does.
+        init = {"name": "dirs", "image": self.image, "securityContext": _container_security(),
+                "command": ["mkdir", "-p", str(home)], "volumeMounts": [{"name": "data", "mountPath": str(DATA)}]}
         return {
             "apiVersion": "batch/v1", "kind": "Job", "metadata": _meta(self.register, self.ns),
             "spec": {"backoffLimit": 2, "template": {"metadata": {"labels": {"app": self.register, SET_LABEL: self.s.name}},
                                                       "spec": {
                 "restartPolicy": "Never", "automountServiceAccountToken": False,
                 "securityContext": _pod_security(),
+                "initContainers": [init],
                 "containers": [{"name": "register", "image": self.image,
                                 "command": ["python", "-m", "ergon.k8s_register", json.dumps(seats)],
                                 "env": env, "securityContext": _container_security(),
-                                "volumeMounts": [{"name": "data", "mountPath": str(DATA)}]}],
+                                "volumeMounts": [{"name": "data", "mountPath": str(home),
+                                                  "subPath": str(home.relative_to(DATA))}]}],
                 "volumes": [{"name": "data", "persistentVolumeClaim": {"claimName": self.pvc}}],
             }}},
         }

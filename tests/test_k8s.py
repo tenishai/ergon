@@ -446,6 +446,20 @@ def test_the_register_job_registers_every_seat_at_its_service(tmp_path, release,
     assert job["spec"]["template"]["metadata"]["labels"]["app"] == "fates-register"
 
 
+def test_the_register_job_mounts_only_cabals_home(tmp_path, release, home):
+    # It reads bootstrap_code and token and `cbl login` writes token, all in cabal's home (issue 42).
+    _, files = rendered(tmp_path, release)
+    (job,) = files["25-register-job.yaml"]
+    spec = job["spec"]["template"]["spec"]
+    (c,) = spec["containers"]
+    assert c["volumeMounts"] == [{"name": "data", "mountPath": "/data/fates/cabal", "subPath": "fates/cabal"}]
+    # kubelet would make a missing subPath directory as root, so the init step makes it first.
+    (init,) = spec["initContainers"]
+    assert init["command"] == ["mkdir", "-p", "/data/fates/cabal"]
+    assert init["volumeMounts"] == [{"name": "data", "mountPath": "/data"}]
+    assert init["securityContext"] == c["securityContext"]
+
+
 def test_every_seat_file_puts_its_ingress_policy_before_the_pod(tmp_path, release, home):
     # kubectl applies a file top to bottom, and nothing else denies ingress (Temperance, PR 163).
     out = tmp_path / "out"
