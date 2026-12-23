@@ -232,7 +232,7 @@ class BentoAnswers:
 
 
 def bento_set_file(b: BentoAnswers) -> str:
-    """The set guide page 13 has you write by hand: the Fates in a bento, rendered and applied
+    """The set guide page 11 has you write by hand: the Fates in a bento, rendered and applied
     with `ergon render` and `ergon apply`. Paths are the seats' view of the set's volume,
     /data/<set>; the namespace is the set's name."""
     root = f"/data/{b.name}"

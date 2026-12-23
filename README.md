@@ -29,7 +29,8 @@ set: a [cabal](https://github.com/tenishai/cabal) that passes work between agent
   [bento](https://github.com/tenishai/bento)) with `ergon render` and `ergon apply`.
 - **Talks to your chat client.** `ergon serve` is an MCP server: from Claude Code or any other
   MCP client you can see the work in flight and what needs you, ask for a review, or cancel one,
-  within limits the set file sets. On Kubernetes, `ergon render` runs it beside the set.
+  within limits the set file sets. On Kubernetes, `ergon render` runs it beside a set that has a
+  `[serve]` table.
 
 ## The agents
 
