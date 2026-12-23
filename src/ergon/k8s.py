@@ -10,7 +10,8 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
 - one PVC, `<set>-data`, holding the set's state dir as `ergon up` lays it out. cabal and the two
   Jobs mount all of it at /data (ERGON_HOME); a Fate seat mounts only subPaths: `<set>/fates`
   read-only, its own home, and `<set>/workspaces` read-only (ergon issue 153); a wright seat's
-  container mounts only its own home (each seat's init step mounts the volume to make the home);
+  container mounts only its own home (each seat's init step mounts the volume to make the home,
+  and a Claude Code Fate's also scrubs its config dir, ergon issue 47);
 - a ConfigMap with cabal's identity.toml and the set file without the wrights' [[agent]] tables
   or any [[schedule]] (the render Job loads it; a wright's bundle and a schedule's message file
   are host paths, and a schedule may name a wright);
@@ -658,7 +659,8 @@ class Render:
         mounts: list[dict] = [{"name": "data", "mountPath": str(d), "subPath": str(d.relative_to(DATA)),
                                **({"readOnly": True} if ro else {})} for d, ro in own]
         # kubelet makes a missing subPath directory as root, which the seat couldn't write
-        # (knowledge 6843), so a fixed init step makes them first as the seat's own uid.
+        # (knowledge 6843), so a fixed init step makes them first as the seat's own uid. A Claude
+        # Code seat's init step first scrubs its config dir down to the login (_SCRUB_START).
         dirs = [str(d) for d, _ in own]
         command = (["sh", "-c", _SCRUB_START, "scrub", str(claude_dir(self.state, a.name)), *dirs]
                    if a.engine == "claude-code" else ["mkdir", "-p", *dirs])
