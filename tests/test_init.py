@@ -1,4 +1,5 @@
 """`ergon init <repo>` (ergon issue 77): a set file and a starter brief for someone else's repo."""
+import socket
 import subprocess
 import tomllib
 
@@ -177,6 +178,21 @@ def test_bento_writes_the_guides_first_install_set_and_it_renders(home, monkeypa
     from ergon.k8s import Render
     s = k8s_apply.with_api_server(s, "fates", SliceKubectl([ep_slice(["10.0.0.9"])]))
     assert Render(s, "fates").files()  # renders with nothing left to fill in
+
+
+def test_check_passes_a_rendered_set_whose_ports_are_taken_here(home, capsys):
+    # Its ports belong to pods in the cluster, so a local holder isn't a problem (issue 53).
+    rc, out = bento(home, "--watch", "acme/widgets", "--reviewer", "acme-reviewer")
+    assert rc == 0
+    s = load(out / "ergon.toml")
+    with socket.socket() as held:
+        try:  # hold liminal's port, unless something on this machine already does
+            held.bind(("127.0.0.1", s.ports()["liminal"]))
+            held.listen()
+        except OSError:
+            pass
+        assert main(["check", str(out / "ergon.toml")]) == 0
+    assert "namespace fates" in capsys.readouterr().out
 
 
 def test_bento_without_posting_reads_her_verdict_and_needs_no_login(home):

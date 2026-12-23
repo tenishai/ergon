@@ -35,6 +35,12 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 - The guide's pages are renumbered in reading order: 06 is now the wrights, and first install is
   page 11 (`docs/guide/13-first-install.md` stays as a pointer to it).
 
+### Fixed
+
+- `ergon check` leaves out the local port test for a set with a `[deploy]` table, whose ports
+  belong to pods in the cluster, so it no longer fails a bento set on a port taken on your machine
+  (issue 53). The first-install page runs it again.
+
 ## 0.2.0 (2026-12-22)
 
 The first release from the public repository. Issue and PR numbers in this file are this

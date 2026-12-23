@@ -64,7 +64,10 @@ def cmd_init(args) -> int:
 def cmd_check(args) -> int:
     s = load(resolve_set_file(args.set_file))
     state = StateDir(s.name)
-    problems = port_holders(s, state)
+    # A set with [deploy] runs in a cluster, where its ports belong to pods: only `ergon up` and
+    # `ergon run` bind them on this machine (preflight), so only a local set is checked for them
+    # (issue 53).
+    problems = [] if s.deploy else port_holders(s, state)
     for src in s.models.values():
         if src.key_file and not src.key_file.is_file():
             problems.append(f"[models.{src.name}]: key_file {src.key_file} doesn't exist")
@@ -72,7 +75,8 @@ def cmd_check(args) -> int:
         print(f"ergon: {p}", file=sys.stderr)
     if problems:
         return EX_CONFIG
-    print(f"{s.name}: {len(s.agents)} agents, ports {s.ports()}, state {state.root}")
+    where = f"namespace {s.deploy.namespace}" if s.deploy else f"ports {s.ports()}"
+    print(f"{s.name}: {len(s.agents)} agents, {where}, state {state.root}")
     return 0
 
 
@@ -753,7 +757,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="merge when Prudence approves and every check passes (default: no)")
     it.add_argument("-y", "--yes", action="store_true", help="ask nothing; take the defaults")
     it.set_defaults(func=cmd_init)
-    c = sub.add_parser("check", help="validate a set file and check its ports are free")
+    c = sub.add_parser("check", help="validate a set file, and check its ports are free unless it has [deploy]")
     c.add_argument("set_file")
     c.set_defaults(func=cmd_check)
     u = sub.add_parser("up", help=f"start a set and supervise it (default: the packaged {DEFAULT_SET})")
