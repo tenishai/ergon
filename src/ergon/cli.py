@@ -64,8 +64,9 @@ def cmd_init(args) -> int:
 def cmd_check(args) -> int:
     s = load(resolve_set_file(args.set_file))
     state = StateDir(s.name)
-    # A set with [deploy] runs in a cluster, where its ports belong to pods: only `ergon up`
-    # binds them on this machine, so only a local set is checked for them (issue 53).
+    # A set with [deploy] runs in a cluster, where its ports belong to pods: only `ergon up` and
+    # `ergon run` bind them on this machine (preflight), so only a local set is checked for them
+    # (issue 53).
     problems = [] if s.deploy else port_holders(s, state)
     for src in s.models.values():
         if src.key_file and not src.key_file.is_file():
