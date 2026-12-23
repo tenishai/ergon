@@ -28,6 +28,7 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 - `SECURITY.md` says which release gets fixes and what's in scope, now that ergon ships. The
   glossary lists the Fates in the order they run, and `init.py`'s docstring says the `--bento` set
   posts reviews.
+
 - `ergon serve`'s `cancel` without `set` skips a set whose cabal can't be read, as `get_work`
   does, instead of stopping there (issue 63).
 
