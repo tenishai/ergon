@@ -89,7 +89,7 @@ def _fetch_json(url: str, body: bytes | None, headers: dict[str, str]) -> dict:
     with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT_S, context=ssl.create_default_context()) as r:
         got = json.loads(r.read() or b"{}")
     if not isinstance(got, dict):
-        raise SignInError(f"{url} didn't answer with a JSON object")
+        raise ProviderError(f"{url} didn't answer with a JSON object")
     return got
 
 
@@ -132,7 +132,7 @@ class SignIn:
         if self._meta is None:
             meta = self.fetch(self._inside(self.issuer + "/.well-known/openid-configuration"), None, {})
             if meta.get("issuer", "").rstrip("/") != self.issuer:
-                raise SignInError(f"the provider says its issuer is {meta.get('issuer')!r}, not {self.issuer!r}")
+                raise ProviderError(f"the provider says its issuer is {meta.get('issuer')!r}, not {self.issuer!r}")
             self._meta = meta
         return self._meta
 
@@ -148,8 +148,9 @@ class SignIn:
 
     def _decode(self, token: str) -> dict[str, Any]:
         """The verified claims of a provider token, refetching the JWKS once for a new key. A
-        provider that can't be read raises from keys(), outside this check, so the caller can
-        tell it from a bad token."""
+        provider that can't be read or answers with something that isn't discovery or a key set
+        raises ProviderError from keys(), outside this check, so the caller can tell it from a
+        bad token."""
         for refresh in (False, True):
             keys = self.keys(refresh)
             try:

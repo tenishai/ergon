@@ -128,9 +128,10 @@ def test_a_provider_whose_keys_cant_be_read_is_a_provider_error_not_a_bad_token(
         s.check_bearer(dex.token())
 
 
-def test_a_provider_naming_another_issuer_is_refused(dex):
+def test_a_provider_naming_another_issuer_is_a_provider_error(dex):
+    from ergon.signin import ProviderError
     s = make(dex, issuer="https://elsewhere.example/dex")
-    with pytest.raises(SignInError, match="issuer"):
+    with pytest.raises(ProviderError, match="issuer"):
         s.discovery()
 
 
@@ -288,10 +289,19 @@ def test_a_session_cookie_cant_post_to_mcp(served, dex):
     assert seen == []
 
 
-def test_a_provider_that_cant_be_read_is_a_503_not_a_401(tmp_path, dex, monkeypatch):
-    s = make(dex)
+@pytest.mark.parametrize("bad", ["key set", "not an object", "another issuer"])
+def test_a_provider_that_cant_be_read_is_a_503_not_a_401(tmp_path, dex, monkeypatch, bad):
+    from ergon import signin as signin_mod
+    s = make(dex, **({"issuer": "https://elsewhere.example/dex"} if bad == "another issuer" else {}))
     good = dex.fetch
-    s.fetch = lambda url, body, headers: {"keys": "not a list"} if url.endswith("/keys") else good(url, body, headers)
+
+    def fetch(url, body, headers):
+        if url.endswith("/keys") and bad == "key set":
+            return {"keys": "not a list"}
+        if url.endswith("/keys") and bad == "not an object":
+            raise signin_mod.ProviderError(f"{url} didn't answer with a JSON object")  # as _fetch_json does
+        return good(url.replace("https://elsewhere.example/dex", ISSUER), body, headers)
+    s.fetch = fetch
     srv = serve.make_server([], None, "127.0.0.1", 0, None, s)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
@@ -300,6 +310,18 @@ def test_a_provider_that_cant_be_read_is_a_503_not_a_401(tmp_path, dex, monkeypa
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_fetch_json_calls_a_non_object_a_provider_error(monkeypatch):
+    from ergon import signin as signin_mod
+
+    class R:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return b"[1, 2]"
+    monkeypatch.setattr(signin_mod.urllib.request, "urlopen", lambda *a, **k: R())
+    with pytest.raises(signin_mod.ProviderError, match="JSON object"):
+        signin_mod._fetch_json("https://box.example/dex/keys", None, {})
 
 
 def test_a_failed_callback_is_a_400_that_names_no_token(served):
