@@ -101,7 +101,12 @@ def hooks_unpassed(s: Set) -> list[str]:
             table = (bundle_spec(a.bundle, where).get("engine") or {}).get(key) or {}
         except (ConfigError, OSError):
             continue  # `ergon up` reports a bundle it can't read
-        names = set(table.get("env") or []) if isinstance(table, dict) else set()
+        if not isinstance(table, dict):
+            table = {}
+        tools = table.get("builtin_tools")
+        if isinstance(tools, list) and not any(str(t).lower() == "bash" for t in tools):
+            continue  # no shell, so no git and no commits (the primus)
+        names = set(table.get("env") or [])
         missing = [n for n in githooks.env(Path()) if n not in names]
         if missing:
             out.append(f"{where}: engine.{key}.env in {a.bundle / 'agent.yaml'} doesn't list "

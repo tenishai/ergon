@@ -89,6 +89,17 @@ def test_check_warns_about_a_bundle_whose_engine_drops_the_hooks_path(tmp_path):
     assert w.startswith("[[agent]] drops: engine.claude_code.env") and "GIT_CONFIG_COUNT" in w
 
 
+def test_check_skips_an_agent_with_no_shell_like_the_primus():
+    from types import SimpleNamespace
+
+    from ergon.cli import hooks_unpassed
+    from ergon.fates import archetype_dir
+
+    s = SimpleNamespace(agents=[SimpleNamespace(name="primus", engine="claude-code", fate=None,
+                                                bundle=archetype_dir("primus"))])
+    assert hooks_unpassed(s) == []
+
+
 def test_the_wright_archetype_passes_the_hooks_path_to_both_engines():
     from types import SimpleNamespace
 
