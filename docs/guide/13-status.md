@@ -57,7 +57,8 @@ repos. What stands in the way:
   what it waits on, one section per set. Its data is built: `ergon serve` answers `GET /work` and
   offers the same as MCP tools for chat, with `request_review` and `cancel` limited by the set's
   `[serve]` table, and `ergon render` runs it beside a set that has one (see the
-  [command reference](../reference.md)). The page itself is not built.
+  [command reference](../reference.md)). Signing in to it through bento's Dex is built in `ergon serve`
+  (issues 48 and 51), but `ergon render` doesn't pass its settings yet; the page itself, and bento's Dex client and route for it, are not built.
 - **Per-seat identities** under `ergon up`: today every agent is the operator's Unix user
   (ergon issue 26).
 - **agentgateway as the Fates' model gateway**, in place of LiteLLM. Deferred: bento's

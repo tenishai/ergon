@@ -28,7 +28,7 @@ in the same pull request.
 ## Tests
 
 ```sh
-uv pip install pytest pyyaml && uv pip install --no-deps -e . && python -m pytest tests/test_<area>.py
+uv pip install pytest pyyaml joserfc==1.8.0 && uv pip install --no-deps -e . && python -m pytest tests/test_<area>.py
 ```
 
 Run the tests for the area you changed. CI (`.github/workflows/ergon.yml`) runs the whole suite and

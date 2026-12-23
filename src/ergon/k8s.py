@@ -179,7 +179,8 @@ def _check(s: Set, chosen: list[Agent]) -> None:
             raise ConfigError(f"[models.{src.name}]: a rendered set's model source names must be lowercase "
                               "letters, digits and '-' (they name a Secret)")
     if s.serve.declared and not s.serve.token_secret:
-        # Off loopback, `ergon serve` refuses to start without a token; the pod would crash-loop.
+        # Off loopback, `ergon serve` needs a token or a sign-in. The render passes no sign-in
+        # settings yet (the Dex client comes later), so without the token the pod would crash-loop.
         raise ConfigError("[serve]: a rendered set runs ergon serve off loopback, so it needs token_secret, "
                           "a file in the set's secrets dir holding its bearer token")
     if s.schedules:

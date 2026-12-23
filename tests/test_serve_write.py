@@ -118,6 +118,15 @@ def test_request_review_queues_the_prs_current_head_and_records_it(w):
     assert out["run_id"] == "run-1" and out["seats"] == ["temperance", "prudence"]
     assert w.cabal.posts == [("/reviews", {"repo": "o/r", "pr": 5, "sha": f"{5:040d}"})]
     assert [r["run_id"] for r in serve._started(w.h)] == ["run-1"]
+    assert serve._started(w.h)[0]["by"] == "operator"
+
+
+def test_a_review_records_who_asked_in_its_row_and_the_log(w, caplog):
+    caplog.set_level("INFO", logger="ergon.serve")
+    text, err = serve.call_tool(w.housed, w.gh, "request_review", {"pr": "o/r#5"}, by="admin@example.com")
+    assert not err, text
+    assert serve._started(w.h)[-1]["by"] == "admin@example.com"
+    assert any("by admin@example.com" in r.getMessage() for r in caplog.records)
 
 
 def test_a_repo_outside_review_repos_is_refused(w):

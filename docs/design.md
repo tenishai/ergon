@@ -554,7 +554,7 @@ Two unknowns, two ordered steps (ergon issue #1).
 
 ### 6a. Does the suite co-install? (strictly first)
 
-One script (`smoke/run.sh`) that installs techne, cabal, liminal, daedalus and kobo's API package at the versions `smoke/requirements.txt` pins, into one Python environment, imports each, and records the versions that resolve together. CI runs it directly, and `smoke/Dockerfile` runs it in a container. No agents, no bundles, no seeds, no model. If this fails, 6b cannot run, so it is both cheaper and prior. The likeliest collision, per Kyle's team, is kobo's `mcp>=1.15,<2` pin. Kyle's team will run kobo's half once the skeleton exists. techne-archivist-sync, which 6b publishes through, was in the set until 2026-12-01 (§3b says why it left).
+One script (`smoke/run.sh`) that installs techne, cabal, liminal, daedalus and kobo's API package at the versions `smoke/requirements.txt` pins, into one Python environment, imports each, and records the versions that resolve together. It also checks that joserfc, which ergon serve's sign-in needs and requirements.txt pins, is installed at its pinned version. CI runs it directly, and `smoke/Dockerfile` runs it in a container. No agents, no bundles, no seeds, no model. If this fails, 6b cannot run, so it is both cheaper and prior. The likeliest collision, per Kyle's team, is kobo's `mcp>=1.15,<2` pin. Kyle's team will run kobo's half once the skeleton exists. techne-archivist-sync, which 6b publishes through, was in the set until 2026-12-01 (§3b says why it left).
 
 ### 6b. Does the team lane work? (gated on 6a)
 

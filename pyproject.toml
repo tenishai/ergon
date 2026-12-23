@@ -21,6 +21,9 @@ dependencies = [
     "tenish-liminal[memory]==0.12.0",
     "tenish-daedalus[techne,a2a,claude-code]==0.18.0",
     "tenish-kobo==0.3.86",
+    # ergon serve checks sign-in tokens itself (signin.py); cabal needs it too, and
+    # this pin is the version they resolve to today.
+    "joserfc==1.8.0",
 ]
 
 [project.optional-dependencies]
