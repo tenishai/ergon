@@ -1,0 +1,42 @@
+# Changelog
+
+What changes for someone using ergon. Versions are the tags on PyPI (`tenish-ergon`) and the image
+(`ghcr.io/tenishai/ergon`). Add a line under Unreleased in the pull request that makes the change.
+
+## Unreleased
+
+### Added
+
+- **`ergon serve`** answers what a set is doing, for a person or a chat client (issues 48 and 49).
+  `GET /work` returns the seats and the work, grouped as needs you, in progress and done today.
+  `POST /mcp` is an MCP server with the same data as tools: `list_work`, `get_work` and
+  `list_workers`. On loopback it needs no token; anywhere else it needs `ERGON_SERVE_TOKEN`.
+- **`request_review` and `cancel`**, the first MCP tools that act (issue 50). A chat client can ask
+  the Fates to review a pull request, or cancel a review or a task. The set file's new `[serve]`
+  table limits them: which repos (`review_repos`, none by default), how many reviews may be open at
+  once (`max_open_reviews`, default 2) and how many may start per day (`max_reviews_per_day`,
+  default 10). The server enforces the limits, not the chat model.
+- **`ergon render` runs `ergon serve`** beside a set whose set file has a `[serve]` table:
+  `40-serve.yaml`, with a Service on port 8090, a ServiceAccount that may only list the set's pods,
+  egress to cabal, the API server and the proxy, and its token from `[serve] token_secret`.
+  `ergon serve --bind-all` loads a set whose seats bind every interface, as rendered seats do.
+- The README describes the wrights and the primus beside the Fates, and the guide has a page on the
+  wrights.
+
+### Changed
+
+- The guide's pages are renumbered in reading order: 06 is now the wrights, and first install is
+  page 11 (`docs/guide/13-first-install.md` stays as a pointer to it).
+
+## 0.2.0 (2026-12-22)
+
+The first release from the public repository. Issue and PR numbers before it belong to the earlier
+private repository.
+
+- `ergon init <repo>` writes a set file and a starter brief for your own repository, and
+  `ergon init --bento` writes a Fates-only set for a bento.
+- tenish-ergon is published to pypi.org on every version tag by Trusted Publishing.
+- A short README; the full command reference moves to `docs/reference.md`, and there's an
+  AGENTS.md for coding agents.
+- The image needs no login to pull: `ghcr.io/tenishai/ergon:v0.2.0` (the Fates image) and
+  `:v0.2.0-dev` (the wright image).

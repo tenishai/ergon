@@ -8,6 +8,7 @@ Design feedback is still the most useful contribution. Open an issue to challeng
 
 - Fork the repo and branch from `main`.
 - For design changes, edit `docs/design.md` and say in the PR description what changed and why.
+- If the change is one a user would notice, add a line under Unreleased in `CHANGELOG.md`.
 - Keep PRs small and focused on one point.
 - Sign off every commit with `git commit -s`; see [Developer Certificate of Origin](#developer-certificate-of-origin).
 
