@@ -1,5 +1,5 @@
-"""`ergon render` and `ergon apply` for a wright seat (deployed design, step 4): a coder on pi
-that pushes over SSH through the set's proxy."""
+"""`ergon render` and `ergon apply` for a wright seat (deployed design, step 4): a coder on pi or
+Claude Code that pushes over SSH through its proxy."""
 import json
 
 import pytest
@@ -56,8 +56,8 @@ model = "gateway/claude-sonnet-5.5"
 
 
 def test_only_the_github_proxy_allows_github_ssh(tmp_path, release, home):
-    # A wright pushes over SSH through egress-proxy; Prudence's proxy on Claude Code needn't
-    # allow it too (Constance on PR 76).
+    # A pi wright pushes over SSH through egress-proxy (a Claude Code one through
+    # egress-proxy-github-claude); Prudence's proxy needn't allow it for her (Constance on PR 76).
     p = wright_set(tmp_path, release)
     text = p.read_text()
     block = 'name = "prudence"\nfate = "prudence"\nport = 9203\ngroup = "fates"\nengine = "litellm"\nmodel = "gateway/claude-sonnet-5.5"\n'
@@ -280,12 +280,6 @@ def test_a_set_of_wrights_alone_is_refused(tmp_path, release, home, capsys):
     assert not (tmp_path / "o").exists()
 
 
-def test_a_rendered_wright_must_run_on_pi(tmp_path, release, home, capsys):
-    p = wright_set(tmp_path, release, engine="litellm")
-    assert main(["render", str(p), "-o", str(tmp_path / "o"), "--profile", "wrights"]) == EX_CONFIG
-    assert 'runs on engine = "pi"' in capsys.readouterr().err
-
-
 def test_fates_only_keeps_any_string_and_key():
     s = "a\U0001F600b \u00e9 \x7f \x01 \\ \" \n tab\t"
     raw = _stripped('[cabal.review]\nlabel = "a\\U0001F600b \\u00e9 \\u007f \\u0001 \\\\ \\" \\n tab\\t"\n')
@@ -351,5 +345,9 @@ def test_a_claude_code_wright_pushes_over_ssh_through_the_both_proxy(tmp_path, r
             for d in by_kind(files, "ConfigMap") if "acl.yaml" in d.get("data", {})}
     assert GITHUB_SSH_HOST in acls["egress-proxy-github-claude"]
     assert GITHUB_SSH_HOST not in acls["egress-proxy"]  # no pi wright pushes in this set
+    # each client once: a Claude Code wright isn't also counted as a Claude Code Fate
+    (pol,) = [d for d in by_kind(files, "NetworkPolicy") if d["metadata"]["name"] == "egress-proxy-github-claude"]
+    froms = [f["podSelector"]["matchLabels"]["app"] for f in pol["spec"]["ingress"][0]["from"]]
+    assert sorted(froms) == ["wright"]
     (cm,) = [d for d in by_kind(files, "ConfigMap") if d["metadata"]["name"].endswith("-bundle-wright")]
     assert "egress-proxy-github-claude" in cm["data"]["ssh_config"]

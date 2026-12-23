@@ -28,11 +28,12 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
   Code seat also their proxy; cabal the seats and its proxy; the render Job its proxy. A proxy
   (Smokescreen) is the only
   way to the internet, one per allowlist (ergon issue 46): `egress-proxy` allows only [deploy]
-  proxy_allow, plus ssh.github.com when a wright has a push key, for cabal, the render Job,
+  proxy_allow, plus ssh.github.com when a pi wright has a push key, for cabal, the render Job,
   serve, Prudence on a gateway and the pi wrights; `egress-proxy-claude` only CLAUDE_HOSTS, for a
-  Claude Code Fate other than Prudence; `egress-proxy-github-claude` both, for Prudence and the
-  wrights on Claude Code (ergon issue 45). Each proxy and each wright carry a hash of their ConfigMap, so a change rolls
-  them (Smokescreen reads its ACL only at start). DNS to kube-dns stays open to every pod, and kube-dns
+  Claude Code Fate other than Prudence; `egress-proxy-github-claude` both, plus ssh.github.com when
+  a Claude Code wright has a push key, for Prudence and the wrights on Claude Code (ergon
+  issue 45). Each proxy and each wright carry a hash of their ConfigMap, so a change rolls them
+  (Smokescreen reads its ACL only at start). DNS to kube-dns stays open to every pod, and kube-dns
   forwards upstream, so a pod can still leak data in DNS queries;
 - with `[fates] runner = "pod"`: Prudence's ServiceAccount, the `<namespace>-runners` namespace
   (deny-all networking), RBAC that lets her create pods there but get, delete and exec only
@@ -189,7 +190,7 @@ def _check(s: Set, chosen: list[Agent]) -> None:
 BUNDLE_MAX_BYTES = 900 * 1024
 #: Where a wright's bundle is mounted, read-only, before the seat copies it into its home.
 BUNDLE_MOUNT = "/bundle"
-#: git over SSH reaches GitHub on port 443 at this host, through egress-proxy (HTTP CONNECT).
+#: git over SSH reaches GitHub on port 443 at this host, through the wright's proxy (HTTP CONNECT).
 GITHUB_SSH_HOST = "ssh.github.com"
 #: What a Claude Code seat signed in with a Claude subscription reaches: the API, and the host
 #: that exchanges and refreshes its OAuth token (code.claude.com/docs/en/network-config, read
@@ -560,10 +561,11 @@ class Render:
         """The pods (by app label) that reach the internet, all through a proxy: cabal and
         the render Job (GitHub), `ergon serve` (GitHub, for PR state and heads), Prudence
         (GitHub, to post and read), every wright (GitHub, to clone and push), and every Claude
-        Code seat (CLAUDE_HOSTS, and Prudence GitHub as well). proxy_of says which proxy each uses."""
+        Code seat (CLAUDE_HOSTS; Prudence and the wrights GitHub as well), each listed once.
+        proxy_of says which proxy each uses."""
         return ["cabal", self.job, *([SERVE] if self.serve else []), *(a.name for a in self.chosen if a.fate == "prudence"),
                 *(a.name for a in self.chosen if not a.fate),
-                *(a.name for a in self.chosen if a.fate != "prudence" and a.engine == "claude-code")]
+                *(a.name for a in self.chosen if a.fate and a.fate != "prudence" and a.engine == "claude-code")]
 
     def proxy_of(self, client: str) -> str:
         """The proxy whose allowlist is exactly what this client needs (PROXY_CLAUDE)."""
@@ -761,7 +763,7 @@ class Render:
         pi talks to the set's gateway through a generated models.json, and the gateway key
         is passed to pi by name. Under Claude Code, the working dir moves into the home, and
         the model is the bundle's own (the seat's Claude login, never a gateway). With a push key, an ssh config and GitHub's pinned host keys
-        send git over SSH through egress-proxy."""
+        send git over SSH through the seat's proxy (proxy_of)."""
         import yaml  # as in dump()
 
         home = self.state.home(a.name)

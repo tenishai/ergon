@@ -82,9 +82,10 @@ back. With `--no-wait` it can't wait for the Job, and it says the seats may need
 
 ## Claude Code seats
 
-A Fate with `engine = "claude-code"` runs Claude Code on the operator's Claude
-subscription instead of a gateway key. It has been tested in a bento's k3s: after one sign-in per
-seat, a full round passed, with Prudence's runner pod on gVisor.
+A Fate or a wright with `engine = "claude-code"` runs Claude Code on the operator's Claude
+subscription instead of a gateway key. The Fates have been tested this way in a bento's k3s: after
+one sign-in per seat, a full round passed, with Prudence's runner pod on gVisor. A wright hasn't run
+this way in a cluster yet.
 
 - **One login per seat.** Each Claude Code seat has its own config directory, `claude/` in its
   own home, as `CLAUDE_CONFIG_DIR`. Seats don't share one: a seat reads untrusted pull requests and
@@ -112,8 +113,9 @@ seat, a full round passed, with Prudence's runner pod on gVisor.
 - **Model.** A Claude Code model id, by default the seat's own (`claude-sonnet-5-5` for Constance
   and Temperance, `claude-opus-5-5` for Prudence). `[fates] models` can change it; a gateway route
   such as `openai/claude-sonnet-5.5` is refused, because Claude Code would reject it on every task.
-- **Wrights too.** A wright with `engine = "claude-code"` gets the same: its own config dir in its
-  home, the start scrub, its own sign-in and no gateway ([Wright seats](#wright-seats)).
+- **Wrights too.** A wright with `engine = "claude-code"` gets its own config dir in its home, the
+  start scrub (not the per-review one, which is for review seats), its own sign-in, its proxy and
+  no gateway ([Wright seats](#wright-seats)).
 - **Not yet:** a set's `[claude_code] config` files.
 
 ### Moving a set between a gateway and Claude Code

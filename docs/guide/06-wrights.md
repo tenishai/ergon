@@ -47,8 +47,8 @@ One bundle serves both engines; the set file's `engine =` picks.
 
 | | `claude-code` | `pi` |
 |---|---|---|
-| Where | `ergon up` and `ergon run` | `ergon up`, `ergon run`, and every rendered (Kubernetes) wright |
-| Model | `claude-sonnet-5-5` by default (`WRIGHT_CLAUDE_MODEL`), on the set's Claude login (`ergon login`) | `model = "<source>/<id>"` on a gateway key |
+| Where | `ergon up`, `ergon run`, and rendered (Kubernetes) wrights | `ergon up`, `ergon run`, and rendered (Kubernetes) wrights |
+| Model | `claude-sonnet-5-5` by default (`WRIGHT_CLAUDE_MODEL`), on the set's Claude login (`ergon login`); a rendered wright has its own, signed in once in its pod | `model = "<source>/<id>"` on a gateway key |
 | Tools | Read, Grep, Glob, Edit, Write, Bash, in Claude Code's `acceptEdits` mode | read, bash, edit, write |
 
 Both have a one-hour task timeout (`WRIGHT_TASK_TIMEOUT`, seconds) and a 300-step cap

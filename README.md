@@ -38,7 +38,7 @@ ergon ships its own agents, so you don't write one to get started.
 
 | Agent | What it does |
 |---|---|
-| **wright** | Takes one task, makes a branch in a checkout, changes the code, runs the tests for what it touched, and pushes. Its instructions forbid force-pushing and pushing to main, and it opens a pull request only when the brief asks. It runs on Claude Code or on pi (on Kubernetes, pi only). A set can have several wrights in a group, and cabal hands each task to the first idle one. |
+| **wright** | Takes one task, makes a branch in a checkout, changes the code, runs the tests for what it touched, and pushes. Its instructions forbid force-pushing and pushing to main, and it opens a pull request only when the brief asks. It runs on Claude Code or on pi, locally or on Kubernetes. A set can have several wrights in a group, and cabal hands each task to the first idle one. |
 | **primus** | Leads a job under `ergon run`: turns the brief into tasks for the wrights, reads what comes back, and ends the run when the done-check passes. It writes no code. |
 | **the Fates** | Constance, Temperance and Prudence, the three reviewers above. Prudence posts the verdict on GitHub. |
 

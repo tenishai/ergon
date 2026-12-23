@@ -45,7 +45,7 @@ dispatch to "the first idle agent in the group") and an **engine**:
 
 Both read the same set file, but render takes less of it. It needs a `[deploy]` table, and a
 `model` for each seat on the gateway (a Claude Code seat names none). It refuses what it can't
-render yet: `[cabal] meter`, `[claude_code] config`, and wrights on Claude Code.
+render yet: `[cabal] meter` and `[claude_code] config`.
 
 ## Up versus run
 

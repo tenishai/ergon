@@ -23,7 +23,8 @@ numbers before relying on it.
   register Job, Prudence's runner pods on gVisor. `[deploy] api_server` is read from the cluster
   when left out. cabal and the Fate seats restart themselves when their config changes.
 - Fate seats on Claude Code with the operator's Claude login, one login per seat, and the move
-  between a gateway and Claude Code.
+  between a gateway and Claude Code. Wright seats on Claude Code render the same way (issue 45),
+  checked by render tests only so far.
 - The primus and wright archetypes, and the `archetype =` key that names any of ergon's agents in a
   set file (`fate =` still works).
 - MIT licence, with CI on GitHub-hosted runners.
@@ -66,7 +67,7 @@ repos. What stands in the way:
 
 | Issue | Why it matters |
 |---|---|
-| ergon 179 | The rest of Claude Code seats: wrights, the set's Claude Code config files, a terms check |
+| ergon 179 | The rest of Claude Code seats: the set's Claude Code config files, a terms check (wrights: issue 45) |
 | ergon 26 | Under `ergon up`, agents run as you and can read your credentials |
 | ergon 59 | `restart --drain` once stopped a set without draining it |
 | ergon 124 | Nothing bounds a cabal or agent that is alive but not answering |
