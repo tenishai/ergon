@@ -26,6 +26,7 @@ disagree, the code is right.
 | [03 Using ergon](03-using-ergon.md) | Install, `up`, `status`, dispatch, `down`, logs | want to run a set |
 | [04 The set file](04-set-file.md) | Every table and key, with a worked example | write or review a set file |
 | [05 Reviews: the Fates](05-fates.md) | How a labelled PR becomes three reviews and a verdict | want PRs reviewed |
+| [14 Coding: the wrights](14-wrights.md) | What a wright does with a task, its engines, how to give it work, what it can reach | want code written |
 | [06 Jobs: `ergon run` and the primus](06-ergon-run.md) | Briefs, the primus seat, waits, questions, exit codes | want a set to do a job and stop |
 | [07 ergon on Kubernetes](07-ergon-on-kubernetes.md) | `render`, `apply`, egress, runner pods | deploy a set to k3s |
 | [08 bento](08-bento.md) | What's in the box, how it boots, settings, data, upgrades | run or change bento |

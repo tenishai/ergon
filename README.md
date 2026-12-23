@@ -18,16 +18,30 @@ set: a [cabal](https://github.com/tenishai/cabal) that passes work between agent
 
 ## What it does
 
+- **Writes code.** Wrights are coding agents: each takes one task, changes the code on a branch,
+  runs the tests it touched and pushes.
 - **Reviews your pull requests.** Label a PR `ready-for-review` and three review agents read it in
   turn: Constance checks the claims agree, Temperance checks they're true, Prudence reviews the code
   and gives the verdict.
-- **Does a job and stops.** `ergon run` hands a brief to the set and ends when a check you wrote
-  passes.
+- **Does a job and stops.** `ergon run` hands a brief to the primus, which splits it into tasks for
+  the wrights, and the run ends when a check you wrote passes.
 - **Runs where you do.** As processes on your machine with `ergon up`, or on k3s (including
   [bento](https://github.com/tenishai/bento)) with `ergon render` and `ergon apply`.
-- **Shows what's in flight.** `ergon serve` answers `GET /work` and offers MCP tools, so a chat
-  client can ask what needs you, and within the set's limits ask for a review or cancel one; see the
-  command reference.
+- **Talks to your chat client.** `ergon serve` is an MCP server: from Claude Code or any other
+  MCP client you can see the work in flight and what needs you, ask for a review, or cancel one,
+  within limits the set file sets. On Kubernetes, `ergon render` runs it beside the set.
+
+## The agents
+
+ergon ships its own agents, so you don't write one to get started.
+
+| Agent | What it does |
+|---|---|
+| **wright** | Takes one task, makes a branch in a checkout, changes the code, runs the tests for what it touched, and pushes. Its instructions forbid force-pushing and pushing to main, and it opens a pull request only when the brief asks. It runs on Claude Code or on pi (on Kubernetes, pi only). A set can have several wrights in a group, and cabal hands each task to the first idle one. |
+| **primus** | Leads a job under `ergon run`: turns the brief into tasks for the wrights, reads what comes back, and ends the run when the done-check passes. It writes no code. |
+| **the Fates** | Constance, Temperance and Prudence, the three reviewers above. Prudence posts the verdict on GitHub. |
+
+You can also bring your own agent as a daedalus bundle. The guide covers [the wrights](https://github.com/tenishai/ergon/blob/main/docs/guide/14-wrights.md), [the primus](https://github.com/tenishai/ergon/blob/main/docs/guide/06-ergon-run.md) and [the Fates](https://github.com/tenishai/ergon/blob/main/docs/guide/05-fates.md).
 
 ## Install
 
