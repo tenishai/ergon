@@ -37,6 +37,11 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   glossary lists the Fates in the order they run, and `init.py`'s docstring says the `--bento` set
   posts reviews.
 
+- A rendered set has one egress proxy per allowlist, so a Claude Code Fate reaches only the two
+  Claude hosts and no longer GitHub. `egress-proxy` keeps the GitHub list for cabal, the render
+  Job, `ergon serve`, Prudence and the wrights; `egress-proxy-claude` serves Constance and
+  Temperance on Claude Code, and `egress-proxy-github-claude` Prudence on Claude Code (issue 46).
+
 - `ergon serve`'s `cancel` without `set` skips a set whose cabal can't be read, as `get_work`
   does, instead of stopping there (issue 63).
 
