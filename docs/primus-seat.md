@@ -46,7 +46,7 @@ tool (agents `prudence/agent.yaml:25-28`, allowlist at `:54`, per-task fields bo
   calls cabal, so "a primus that dies loses no state" holds with no extra moving part.
 - Eight tools, named for the seat and no more (seven in the first design; `ledger.brief` was added for issue 96,
   because a wake after the first carries only its own text): `ledger.create_task`, `ledger.outcome`,
-  `ledger.inbox`, `ledger.answer`, `ledger.ask` (ask a question; since issue 116 part 2 it records the question in `runs/<id>.asks` and `ergon run` delivers it and wakes the primus on the answer, README "Questions are code too"), `ledger.brief` (the run's brief and
+  `ledger.inbox`, `ledger.answer`, `ledger.ask` (ask a question; since issue 116 part 2 it records the question in `runs/<id>.asks` and `ergon run` delivers it and wakes the primus on the answer, the reference's "Questions are code too", docs/reference.md), `ledger.brief` (the run's brief and
   done-check, read from `runs/<id>.brief`, a file `ergon run` writes), `ledger.finish`,
   and `ledger.consult` for the curators (question 4). `tools.allow` lists exactly these (`bundle.py:494`: an empty
   list denies everything), and the engine allowlists only those (`claude_code.py:157`).
@@ -72,7 +72,7 @@ as Prudence's is (agents `prudence/agent.yaml:28`); `ledger_mcp` does not read i
 optional, `ERGON_FINISH_FILE` (where `finish` writes the run's end), `ERGON_RUN_BUDGET` (removed in issue 109: the run's
 budget is now the root's `cabal_root_budget`, held by cabal's meter), `ERGON_PRIMUS_SUB` (the subject cabal records as the caller of the server's
 dispatches; unset, it is read from the token) and `ERGON_CONSULT_TIMEOUT_S`. At the time of the survey ergon
-set one of the ten (`ergon run` now sets more: see the README's `ergon run` section),
+set one of the ten (`ergon run` now sets more: see the `ergon run` section of [the reference](reference.md#running-a-set-as-a-job)),
 `ERGON_CABAL_URL` (`suite.py:427`). Ergon also sets `ERGON_LIMINAL_URL` and `ERGON_LIMINAL_TOKEN`
 (`suite.py:425-426`), but `ledger_mcp` does not read them; only the bundle's other tools could (see the
 Archivist row in question 4). The other nine are new: three always required (`ERGON_LEDGER_TOKEN`, `ERGON_RUN_ID`,
@@ -209,7 +209,7 @@ archivist pool would be a scope change, and is not part of this design.
 ## 5. Waking: `--notify`, and what happens between wakes
 
 Changed by issue 116: the ledger's tasks now notify cabal's command target `ergon-run`, not the
-primus, and `ergon run`'s loop wakes the primus when a wait it declared with `wait_for` fires (README,
+primus, and `ergon run`'s loop wakes the primus when a wait it declared with `wait_for` fires (docs/reference.md,
 "Waiting is code, not model"; `src/ergon/waits.py`). The notice mechanics below still describe cabal.
 `ask`/`answer` (part 2) follow the same rule: the primus's `ask` writes `runs/<id>.asks` and carries on, `ergon run`'s
 `Asks` (waits.py) delivers it through `[run] ask_command`, and `ergon answer` or the deadline wakes the primus.

@@ -275,7 +275,7 @@ def test_without_a_dispatch_timeout_cabal_gets_the_long_default(tmp_path, monkey
 
 
 def test_a_litellm_agent_gets_its_tiers_file_too(tmp_path):
-    """The README says tiers sets DAEDALUS_TIERS for any agent, not only claude-code ones."""
+    """docs/reference.md says tiers sets DAEDALUS_TIERS for any agent, not only claude-code ones."""
     suite, _ = claude_code_set(tmp_path)
     p = tmp_path / "ergon.toml"
     p.write_text(p.read_text().replace('model = "anthropic/claude-haiku-5-5"', 'tiers = "tiers.yaml"'))

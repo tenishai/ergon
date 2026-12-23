@@ -493,7 +493,7 @@ def answer_instructions(set_name: str) -> list[str]:
     (core/scheduler.py:233-243, every 15 s) or at once when cabal starts (scheduler.py:328-346),
     against its target agent. With the agent down the start fails the task (scheduler.py:376-378),
     so cabal alone is not enough: the whole set must be up while the task runs, and the task must
-    have ended before the set goes down. There is no one-command route yet; see the README."""
+    have ended before the set goes down. There is no one-command route yet; see docs/reference.md."""
     return [
         f"ergon: {set_name} is stopped, and cabal takes an answer only while it is up with the agents. To answer:",
         "ergon:   1. `ergon up <set file>` (it stays in the foreground; use a second terminal)",
