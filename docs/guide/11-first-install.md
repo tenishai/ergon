@@ -85,8 +85,16 @@ Prudence replies in cabal instead of posting, and needs no `--reviewer`.
 [`examples/fates-in-bento.toml`](examples/fates-in-bento.toml) is the same file with comments, if
 you'd rather write it by hand.
 
-Skip `ergon check` here (issue #53): it tests the ports `ergon up` would use on this machine, which a rendered
-set doesn't use (`ergon render` checks the set file itself in the next step).
+Then check it:
+
+```sh
+ergon check ~/.config/ergon/fates/ergon.toml
+```
+
+For a set with a `[deploy]` table, `ergon check` reads the set file and its model key files, and
+leaves out the local port test, since the ports belong to pods in the cluster. On ergon 0.2.0 it
+still tests the ports on this machine and can fail on one that's taken; skip it there, since
+`ergon render` checks the set file in the next step.
 
 ## 5. Render and apply
 

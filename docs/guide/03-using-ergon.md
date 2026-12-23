@@ -24,7 +24,7 @@ From a clone, `uv tool install ./ergon` does the same. To install a specific com
 ## First run: the packaged lab set
 
 ```sh
-ergon check lab-6b              # validate the set file, check its ports are free
+ergon check lab-6b              # validate the set file, check its ports are free (not for a [deploy] set)
 ergon up                        # start the packaged lab-6b set; Ctrl-C or `ergon down` stops it
 ergon status                    # each child, its pid, whether its port answers, busy or idle
 ergon cbl dispatch agent-a hi   # cabal's own CLI, pointed at this set
