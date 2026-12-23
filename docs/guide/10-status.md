@@ -56,8 +56,8 @@ repos. What stands in the way:
 - **The Work page**: a read-only page in ergon showing every piece of work in flight, who has it and
   what it waits on, one section per set. Its data is built: `ergon serve` answers `GET /work` and
   offers the same as MCP tools for chat, with `request_review` and `cancel` limited by the set's
-  `[serve]` table (see the [command reference](../reference.md)). The page itself, and running
-  `ergon serve` in bento, are not built.
+  `[serve]` table, and `ergon render` runs it beside a set that has one (see the
+  [command reference](../reference.md)). The page itself is not built.
 - **Per-seat identities** under `ergon up`: today every agent is the operator's Unix user
   (ergon issue 26).
 - **agentgateway as the Fates' model gateway**, in place of LiteLLM. Deferred: bento's
