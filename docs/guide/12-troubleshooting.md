@@ -33,7 +33,7 @@ Problems we have actually hit, and what fixed them.
 | Symptom | Cause | Fix |
 |---|---|---|
 | `apply` refuses the directory | It doesn't match what `render` writes for the set now | Render again after any set-file change |
-| `apply` waits 600 s on a Job | A Job's pod can't start (issue 168) | `kubectl describe` the Job's pod; fix and apply again |
+| `apply` says a Job "can't run" | Its pod can't be created (a PodSecurity refusal, say) or can't start: no such image, or a bad config (issue 43) | Fix the image or the render named in the message and apply again |
 | A seat can't reach a host | Deny-all egress | Add the host to `[deploy] proxy_allow`, if it should be reachable at all |
 | gVisor pod refused with `hostUsers: false` | The kubelet refuses that combination | Use one or the other |
 
