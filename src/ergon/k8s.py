@@ -28,8 +28,9 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
   cabal the seats and the proxy; the render Job the proxy. A proxy (Smokescreen) is the only
   way to the internet, one per allowlist (ergon issue 46): `egress-proxy` allows only [deploy]
   proxy_allow, plus ssh.github.com when a wright has a push key, for cabal, the render Job,
-  serve, Prudence and the wrights; `egress-proxy-claude` only CLAUDE_HOSTS, for a Claude Code
-  seat; `egress-proxy-github-claude` both, for a Claude Code Prudence. Each proxy and each wright carry a hash of their ConfigMap, so a change rolls
+  serve, Prudence on a gateway and the wrights; `egress-proxy-claude` only CLAUDE_HOSTS, for a
+  Claude Code Fate other than Prudence; `egress-proxy-github-claude` both, for Prudence on
+  Claude Code. Each proxy and each wright carry a hash of their ConfigMap, so a change rolls
   them (Smokescreen reads its ACL only at start). DNS to kube-dns stays open to every pod, and kube-dns
   forwards upstream, so a pod can still leak data in DNS queries;
 - with `[fates] runner = "pod"`: Prudence's ServiceAccount, the `<namespace>-runners` namespace
@@ -81,8 +82,9 @@ MODEL_KEY_VARS = ("ERGON_MODEL_KEY", "OPENAI_API_KEY")
 PROXY = "egress-proxy"
 #: Smokescreen picks an ACL by the client's TLS certificate, so one proxy can't give pods
 #: different allowlists without a certificate per pod. Instead each allowlist gets its own proxy
-#: (ergon issue 46): GitHub for cabal, the render Job, serve, Prudence and the wrights; Claude for
-#: a Claude Code seat; both for a Claude Code Prudence. Only a proxy with clients is rendered.
+#: (ergon issue 46): GitHub for cabal, the render Job, serve, Prudence on a gateway and the
+#: wrights; Claude for a Claude Code Fate other than Prudence; both for Prudence on Claude Code.
+#: Only a proxy with clients is rendered.
 PROXY_CLAUDE = f"{PROXY}-claude"
 PROXY_BOTH = f"{PROXY}-github-claude"
 PROXY_PORT = 4750
