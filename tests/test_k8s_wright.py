@@ -55,6 +55,23 @@ model = "gateway/claude-sonnet-5.5"
     return set_file(tmp_path, release, deploy=deploy, extra=agent, seats=seats)
 
 
+def test_only_the_github_proxy_allows_github_ssh(tmp_path, release, home):
+    # A wright pushes over SSH through egress-proxy; Prudence's proxy on Claude Code needn't
+    # allow it too (Constance on PR 76).
+    p = wright_set(tmp_path, release)
+    text = p.read_text()
+    block = 'name = "prudence"\nfate = "prudence"\nport = 9203\ngroup = "fates"\nengine = "litellm"\nmodel = "gateway/claude-sonnet-5.5"\n'
+    assert text.count(block) == 1
+    p.write_text(text.replace(block, block.replace('engine = "litellm"', 'engine = "claude-code"').replace('model = "gateway/claude-sonnet-5.5"\n', "")))
+    out = tmp_path / "out"
+    assert main(["render", str(p), "-o", str(out), "--profile", "all"]) == 0
+    files = {f.name: list(yaml.safe_load_all(f.read_text())) for f in sorted(out.glob("*.yaml"))}
+    acls = {d["metadata"]["name"]: yaml.safe_load(d["data"]["acl.yaml"])["default"]["allowed_domains"]
+            for d in by_kind(files, "ConfigMap") if "acl.yaml" in d.get("data", {})}
+    assert GITHUB_SSH_HOST in acls["egress-proxy"]
+    assert GITHUB_SSH_HOST not in acls["egress-proxy-github-claude"]
+
+
 def render(tmp_path, release, profile="wrights", **kw):
     out = tmp_path / "out"
     assert main(["render", str(wright_set(tmp_path, release, **kw)), "-o", str(out), "--profile", profile]) == 0

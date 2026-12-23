@@ -103,10 +103,11 @@ seat, a full round passed, with Prudence's runner pod on gVisor.
   `kubectl -n <namespace> exec -it deploy/<seat> -- claude auth login`. It prints a URL; open it,
   sign in, and paste the code back. The login lives in the seat's home on the volume, so later
   applies and restarts keep it. `apply --no-wait` returns before this check.
-- **Network.** These seats go through the egress proxy, which then also allows
-  `api.anthropic.com` and `platform.claude.com`. The proxy has one allowlist, so they can reach
-  the GitHub hosts too (ergon issue 187). `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` turns
-  off auto-update, telemetry and error reports.
+- **Network.** Constance and Temperance on Claude Code go through their own proxy,
+  `egress-proxy-claude`, which allows only `api.anthropic.com` and `platform.claude.com`, so they
+  can't reach GitHub. Prudence on Claude Code goes through `egress-proxy-github-claude`, which
+  allows both lists, since she also reads and posts on GitHub (issue 46; [09 Egress](09-egress.md)).
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` turns off auto-update, telemetry and error reports.
 - **Model.** A Claude Code model id, by default the seat's own (`claude-sonnet-5-5` for Constance
   and Temperance, `claude-opus-5-5` for Prudence). `[fates] models` can change it; a gateway route
   such as `openai/claude-sonnet-5.5` is refused, because Claude Code would reject it on every task.

@@ -107,7 +107,7 @@ class Deploy:
     namespace: str  # default: the set's name
     storage: str = "5Gi"  # the set's one volume
     # Egress is denied by default; the internet is reached only through the set's Smokescreen
-    # proxy, which allows these hostnames (ergon render design, "Seats and isolation").
+    # proxies. These hostnames are the GitHub proxy's list (k8s.Render.allowed_domains).
     proxy_image: str = PROXY_IMAGE
     proxy_allow: tuple[str, ...] = PROXY_ALLOW
     # The Kubernetes API server as the pod network sees it ("<ip>:<port>"), so Prudence can

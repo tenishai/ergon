@@ -627,11 +627,12 @@ class Render:
 
     def allowed_domains(self, proxy: str = PROXY) -> list[str]:
         """What this proxy allows: for GitHub, [deploy] proxy_allow, and GitHub's SSH host when a
-        wright pushes over SSH; for Claude, CLAUDE_HOSTS; PROXY_BOTH both."""
+        wright pushes over SSH; for Claude, CLAUDE_HOSTS; PROXY_BOTH proxy_allow and CLAUDE_HOSTS."""
         out: list[str] = []
         if proxy != PROXY_CLAUDE:
             out += self.deploy.proxy_allow
-            if any(a.ssh_key and not a.fate for a in self.chosen) and GITHUB_SSH_HOST not in out:
+            # Only a wright pushes over SSH, and wrights use PROXY alone.
+            if proxy == PROXY and any(a.ssh_key and not a.fate for a in self.chosen) and GITHUB_SSH_HOST not in out:
                 out.append(GITHUB_SSH_HOST)
         if proxy != PROXY:
             out += [h for h in CLAUDE_HOSTS if h not in out]
