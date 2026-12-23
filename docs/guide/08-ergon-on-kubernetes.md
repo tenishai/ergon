@@ -92,9 +92,12 @@ seat, a full round passed, with Prudence's runner pod on gVisor.
   still write its own directory, since Claude Code rewrites its login there, so a review that took
   over a seat could plant those files for its own later reviews. Two scrubs stop that (ergon issue
   47): when the seat starts, its init step removes everything in the directory but the login
-  (`.credentials.json`, `.claude.json` and its backups); and before each review, cabal's prepare
-  step removes what Claude Code loads (`CLAUDE.md`, `settings.json`, `hooks/`, `plugins/`,
-  `skills/` and the like) and leaves the session state. A seat can still read its own credential.
+  (`.credentials.json`, `.claude.json`, its `.claude.json.backup*` copies and the `backups/`
+  directory); and before each review, cabal's prepare step removes what Claude Code loads
+  (`CLAUDE.md`, `settings.json`, `hooks/`, `plugins/`, `skills/` and the like) and leaves the
+  session state. The second scrub needs a `prepare_command` in `[cabal.review]`, as every set
+  `ergon init --bento` writes has; without one, a planted file lasts until the seat restarts. A
+  seat can still read its own credential.
 - **Each seat signs in once, in its pod.** At the end of `ergon apply`, ergon runs
   `claude auth status` in every Claude Code seat, and prints for each one that isn't signed in:
   `kubectl -n <namespace> exec -it deploy/<seat> -- claude auth login`. It prints a URL; open it,

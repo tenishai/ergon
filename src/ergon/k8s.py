@@ -203,8 +203,9 @@ def claude_dir(state: StateDir, seat: str) -> Path:
 # by something else, and is removed (ergon issue 47):
 #
 # - when the seat starts, everything but the login and Claude Code's account record goes;
-# - before each review, cabal's prepare step removes the files Claude Code loads, leaving the
-#   session state alone, since the seat may still be working on another review.
+# - before each review, in a set whose [cabal.review] has a prepare_command, cabal's prepare step
+#   removes the files Claude Code loads, leaving the session state alone, since the seat may
+#   still be working on another review. A set with none gets only the start scrub.
 CLAUDE_KEEP = (".credentials.json", ".claude.json", ".claude.json.backup*", "backups")
 CLAUDE_LOADED = ("CLAUDE.md", "CLAUDE.local.md", "settings.json", "settings.local.json", "hooks",
                  "commands", "agents", "skills", "output-styles", "plugins", "rules")
