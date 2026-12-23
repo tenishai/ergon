@@ -17,7 +17,7 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   once (`max_open_reviews`, default 2) and how many may start per day (`max_reviews_per_day`,
   default 10). The server enforces the limits, not the chat model.
 - **`ergon render` runs `ergon serve`** beside a set whose set file has a `[serve]` table:
-  `40-serve.yaml`, with a Service on port 8090, a ServiceAccount that may only list the set's pods,
+  `40-serve.yaml`, with a Service on port 8090, a ServiceAccount that may only get and list the set's pods,
   egress to cabal, the API server and the proxy, and its token from `[serve] token_secret`.
   `ergon serve --bind-all` loads a set whose seats bind every interface, as rendered seats do.
 - The README describes the wrights and the primus beside the Fates, and the guide has a page on the
@@ -30,8 +30,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ## 0.2.0 (2026-12-22)
 
-The first release from the public repository. Issue and PR numbers before it belong to the earlier
-private repository.
+The first release from the public repository. Issue and PR numbers in this file are this
+repository's.
 
 - `ergon init <repo>` writes a set file and a starter brief for your own repository, and
   `ergon init --bento` writes a Fates-only set for a bento.
