@@ -9,7 +9,7 @@ default: everything runs on this machine.
 
 The build and test command goes in the brief's [done] check, which is where `ergon run` reads
 it; a set file has no build command of its own. Posting reviews and merging are both off
-unless asked for. ergon never reads or writes the GitHub token here: it says where the token
+unless asked for; the --bento set posts reviews unless given --no-post. ergon never reads or writes the GitHub token here: it says where the token
 goes, and whose it should be.
 """
 from __future__ import annotations

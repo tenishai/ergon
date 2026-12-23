@@ -21,7 +21,7 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | **drain** | Telling cabal to start no new tasks and waiting for running ones to end. `ergon apply --drain` and `ergon restart --drain` use it. |
 | **engine** | How daedalus runs an agent's turns: `litellm` (its own loop, any model behind a gateway), `claude-code` (Claude Code through the Agent SDK, on a Claude login) or `pi` (the pi coding agent, used by rendered wrights). |
 | **ergon** | Runs a set: one cabal, one liminal and its agents, as local processes (`ergon up`, `ergon run`) or on Kubernetes (`ergon render`, `ergon apply`). |
-| **the Fates** | The three review agents: Temperance, Constance and Prudence. A labelled PR gets a review round from them. [05](05-fates.md) |
+| **the Fates** | The three review agents: Constance, Temperance and Prudence. A labelled PR gets a review round from them. [05](05-fates.md) |
 | **kobo** | The web app where people make, deploy and talk to agents. bento's front page; it configures agentgateway for each agent. |
 | **liminal** | An MCP gateway: one connection per agent, many tool handlers behind it. In a set it serves the shared knowledge stores. |
 | **meter** | cabal counting each task's model tokens by passing the agent's model calls through itself (`[cabal] meter = true`). Not rendered on Kubernetes yet. |
@@ -39,7 +39,7 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | **sero** | Secrets on OpenBao. In bento it holds the agents' keys. |
 | **set**, **set file** | A group of agents run together with one cabal and one liminal, described by a TOML file (`ergon.toml`). [04](04-set-file.md) |
 | **techne** | Agent memory in SQLite. Each seat has its own techne home. |
-| **Temperance** | The first and cheapest Fate: checks that what a diff adds is true of the code it ships with. |
+| **Temperance** | The Fate between Constance and Prudence: checks that what a diff adds is true of the code it ships with. |
 | **workspace** | The checkout of a PR that a review runs in, under the set's `workspaces/`, read-only to the seats. |
 | **wright** | A coding agent. Rendered wrights run pi and push branches over SSH. |
 

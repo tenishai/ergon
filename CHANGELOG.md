@@ -25,6 +25,10 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Changed
 
+- `SECURITY.md` says which release gets fixes and what's in scope, now that ergon ships. The
+  glossary lists the Fates in the order they run, and `init.py`'s docstring says the `--bento` set
+  posts reviews.
+
 - The guide's pages are renumbered in reading order: 06 is now the wrights, and first install is
   page 11 (`docs/guide/13-first-install.md` stays as a pointer to it).
 
