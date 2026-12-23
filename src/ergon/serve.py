@@ -599,13 +599,27 @@ def request_review(housed: list[Housed], github: GitHub, pr: str, set: str | Non
 
 
 def cancel(housed: list[Housed], github: GitHub, key: str, set: str | None = None) -> dict[str, Any]:  # noqa: A002
-    """Stop a PR's open review run (key owner/repo#N) or a running task (key: its task id)."""
+    """Stop a PR's open review run (key owner/repo#N) or a running task (key: its task id).
+    Without `set`, a set whose cabal can't be read is skipped, as get_work does (issue 63)."""
     chosen = _pick(housed, set)
+
+    def read(h: Housed, path: str, **query: Any) -> dict[str, Any] | None:
+        try:
+            return h.cabal().get(path, **query)
+        except (SourceError, CabalError) as e:
+            if set is not None:
+                raise
+            log.info("cancel %s: skipping %s, its cabal can't be read: %s", key, h.set.name, e)
+            return None
+
     if "#" in key:
         repo, number = _pr_key(key)
         for h in chosen:
+            listed = [read(h, "/reviews", state=st, limit=1000) for st in OPEN_RUN_STATES]
+            if None in listed:
+                continue
             cabal = h.cabal()
-            runs = [r for st in OPEN_RUN_STATES for r in cabal.get("/reviews", state=st, limit=1000).get("runs", [])
+            runs = [r for got in listed for r in got.get("runs", [])
                     if isinstance(r, dict) and r.get("repo") == repo and r.get("pr") == number]
             for run in runs:
                 got = cabal.call("POST", f"/reviews/{urllib.parse.quote(str(run['id']), safe='')}/cancel",
@@ -615,7 +629,10 @@ def cancel(housed: list[Housed], github: GitHub, key: str, set: str | None = Non
                         "state": ((got or {}).get("run") or {}).get("state"), "seats_stopped": (got or {}).get("aborted")}
         raise ToolError(f"{key} has no open review run in {set or 'the sets this ergon serves'}")
     for h in chosen:
-        running = h.cabal().get("/admin/tasks/running").get("tasks", [])
+        got_running = read(h, "/admin/tasks/running")
+        if got_running is None:
+            continue
+        running = got_running.get("tasks", [])
         task = next((t for t in running if isinstance(t, dict) and t.get("task_id") == key), None)
         if task is None:
             continue
