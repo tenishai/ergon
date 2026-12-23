@@ -41,7 +41,7 @@ ergon ships its own agents, so you don't write one to get started.
 | **primus** | Leads a job under `ergon run`: turns the brief into tasks for the wrights, reads what comes back, and ends the run when the done-check passes. It writes no code. |
 | **the Fates** | Constance, Temperance and Prudence, the three reviewers above. Prudence posts the verdict on GitHub. |
 
-You can also bring your own agent as a daedalus bundle. The guide covers [the wrights](https://github.com/tenishai/ergon/blob/main/docs/guide/14-wrights.md), [the primus](https://github.com/tenishai/ergon/blob/main/docs/guide/06-ergon-run.md) and [the Fates](https://github.com/tenishai/ergon/blob/main/docs/guide/05-fates.md).
+You can also bring your own agent as a daedalus bundle. The guide covers [the wrights](https://github.com/tenishai/ergon/blob/main/docs/guide/06-wrights.md), [the primus](https://github.com/tenishai/ergon/blob/main/docs/guide/07-ergon-run.md) and [the Fates](https://github.com/tenishai/ergon/blob/main/docs/guide/05-fates.md).
 
 ## Install
 
@@ -78,7 +78,7 @@ To get only the reviews, inside a bento:
 ergon init --bento ghcr.io/tenishai/ergon:<version> --watch you/your-repo --reviewer your-bot
 ```
 
-[First install](https://github.com/tenishai/ergon/blob/main/docs/guide/13-first-install.md) walks through that step by step.
+[First install](https://github.com/tenishai/ergon/blob/main/docs/guide/11-first-install.md) walks through that step by step.
 
 ## Documentation
 

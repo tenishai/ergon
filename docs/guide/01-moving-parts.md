@@ -79,7 +79,7 @@ flowchart LR
   recipe but without bento's suite. One pod per seat, deny-all egress. The Fates' bundles come from
   ergon's own copy, not from kobo.
 - **bento** is the product shape: kobo is where agents are defined. The Fates and wrights joining
-  bento's cabal as kobo agents is designed but not built (see [10](10-status.md)).
+  bento's cabal as kobo agents is designed but not built (see [13](13-status.md)).
 
 ## What each shape does *not* have
 

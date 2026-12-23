@@ -1,4 +1,4 @@
-# 11 Egress: what a rendered set can reach
+# 09 Egress: what a rendered set can reach
 
 A set that `ergon render` writes for Kubernetes starts with no network access out of any pod. Each
 role then gets back only what it needs. The internet is reached only through one proxy,

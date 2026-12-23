@@ -1,4 +1,4 @@
-# 13 First install: the Fates in your bento
+# 11 First install: the Fates in your bento
 
 This walks you from nothing to a review posted on one of your pull requests. The Fates (Temperance,
 Constance and Prudence) run in your own bento's k3s, on your own Claude subscription, and review the
@@ -155,7 +155,7 @@ ergon apply ergon.toml rendered --profile fates --drain
 ```
 
 cabal and the seats restart by themselves when their config changes. To add a repo, add its table;
-to allow another internet host, see [11 Egress](11-egress.md).
+to allow another internet host, see [09 Egress](09-egress.md).
 
 ## When something goes wrong
 
@@ -168,6 +168,6 @@ to allow another internet host, see [11 Egress](11-egress.md).
   `[cabal.review.repos]` table, and the token must read that repo. `fcbl review list` shows what
   cabal has seen.
 - **A seat can't reach something:** the egress proxy's log says what it refused
-  ([11 Egress](11-egress.md#seeing-what-it-allowed-and-refused)).
+  ([09 Egress](09-egress.md#seeing-what-it-allowed-and-refused)).
 
-More in [09 Troubleshooting](09-troubleshooting.md).
+More in [12 Troubleshooting](12-troubleshooting.md).

@@ -1,4 +1,4 @@
-# 06 Jobs: `ergon run` and the primus
+# 07 Jobs: `ergon run` and the primus
 
 `ergon up` keeps a team running. `ergon run` gives the team one job and stops it when the job is
 done, with an exit code that says how it went. This is the newest and most detailed part of ergon;

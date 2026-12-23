@@ -1,4 +1,4 @@
-# 14 Coding: the wrights
+# 06 Coding: the wrights
 
 A **wright** is ergon's coding agent. It takes one task, changes code in a git checkout, runs the
 tests for what it touched, and pushes a branch. The Fates review code; the wrights write it. ergon
@@ -59,7 +59,7 @@ Both have a one-hour task timeout (`WRIGHT_TASK_TIMEOUT`, seconds) and a 300-ste
 - **Directly:** `ergon cbl --set <set> dispatch --detach wright-a "<brief>"`, or `group:wright`
   for the first idle one.
 - **As part of a job:** `ergon run` hands the brief to the primus, which splits it into tasks for
-  the wrights and ends the run when the done-check passes ([page 06](06-ergon-run.md)).
+  the wrights and ends the run when the done-check passes ([page 07](07-ergon-run.md)).
 - **On a schedule:** a `[[schedule]]` entry naming the wright ([page 03](03-using-ergon.md#scheduled-work)).
 
 The brief is all a wright knows, so put the rules, the known pitfalls and the files that must keep
@@ -78,5 +78,5 @@ and clean them up later ([page 03](03-using-ergon.md#worktrees)).
 
 **On Kubernetes** a wright seat runs pi in its own pod, on `[deploy] wright_image` (the `-dev`
 image, with node, python and go). It mounts only its own home. Its internet goes through the egress
-proxy, and it pushes with the deploy key named by `ssh_key` ([page 07](07-ergon-on-kubernetes.md#wright-seats)),
+proxy, and it pushes with the deploy key named by `ssh_key` ([page 08](08-ergon-on-kubernetes.md#wright-seats)),
 so it can push only where that key can. Wrights on Claude Code in a rendered set aren't built yet.

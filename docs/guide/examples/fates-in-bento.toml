@@ -1,5 +1,5 @@
 # The three Fates in your own bento, on your own Claude login, reviewing your repos.
-# Walkthrough: docs/guide/13-first-install.md. Replace every <...> before you render.
+# Walkthrough: docs/guide/11-first-install.md. Replace every <...> before you render.
 #
 # Render and apply from the machine that runs bento:
 #   export ERGON_KUBECTL="docker exec -i bento kubectl"

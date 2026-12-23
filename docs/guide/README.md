@@ -26,15 +26,15 @@ disagree, the code is right.
 | [03 Using ergon](03-using-ergon.md) | Install, `up`, `status`, dispatch, `down`, logs | want to run a set |
 | [04 The set file](04-set-file.md) | Every table and key, with a worked example | write or review a set file |
 | [05 Reviews: the Fates](05-fates.md) | How a labelled PR becomes three reviews and a verdict | want PRs reviewed |
-| [14 Coding: the wrights](14-wrights.md) | What a wright does with a task, its engines, how to give it work, what it can reach | want code written |
-| [06 Jobs: `ergon run` and the primus](06-ergon-run.md) | Briefs, the primus seat, waits, questions, exit codes | want a set to do a job and stop |
-| [07 ergon on Kubernetes](07-ergon-on-kubernetes.md) | `render`, `apply`, egress, runner pods | deploy a set to k3s |
-| [08 bento](08-bento.md) | What's in the box, how it boots, settings, data, upgrades | run or change bento |
-| [09 Troubleshooting](09-troubleshooting.md) | Symptoms and fixes we've already hit | something is wrong |
-| [10 Where things run, and what's next](10-status.md) | The live sets, open PRs, the roadmap | want to know what's real today |
-| [11 Egress](11-egress.md) | What a rendered set can reach, the Smokescreen proxy, its allowlist and logs | a seat can't reach something, or you need to know why it can |
-| [13 First install](13-first-install.md) | The Fates in your own bento, on your Claude login, reviewing your repos, step by step | want reviews on your repos |
-| [12 Glossary](12-glossary.md) | Every named component and term, in a sentence or two | meet a word you don't know |
+| [06 Coding: the wrights](06-wrights.md) | What a wright does with a task, its engines, how to give it work, what it can reach | want code written |
+| [07 Jobs: `ergon run` and the primus](07-ergon-run.md) | Briefs, the primus seat, waits, questions, exit codes | want a set to do a job and stop |
+| [08 ergon on Kubernetes](08-ergon-on-kubernetes.md) | `render`, `apply`, egress, runner pods | deploy a set to k3s |
+| [09 Egress](09-egress.md) | What a rendered set can reach, the Smokescreen proxy, its allowlist and logs | a seat can't reach something, or you need to know why it can |
+| [10 bento](10-bento.md) | What's in the box, how it boots, settings, data, upgrades | run or change bento |
+| [11 First install](11-first-install.md) | The Fates in your own bento, on your Claude login, reviewing your repos, step by step | want reviews on your repos |
+| [12 Troubleshooting](12-troubleshooting.md) | Symptoms and fixes we've already hit | something is wrong |
+| [13 Where things run, and what's next](13-status.md) | The live sets, open PRs, the roadmap | want to know what's real today |
+| [14 Glossary](14-glossary.md) | Every named component and term, in a sentence or two | meet a word you don't know |
 
 ## Words used throughout
 

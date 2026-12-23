@@ -1,4 +1,4 @@
-# 12 Glossary
+# 14 Glossary
 
 Every named thing in ergon and bento, in a sentence or two, with where to read more. Our own
 components come first, then the Kubernetes and outside pieces they're built on.
@@ -8,10 +8,10 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | Term | What it is |
 |---|---|
 | **agents** (repo) | The private repo the Fates and the primus came from. ergon now ships its own copy of the Fates (`src/ergon/archetypes/fates/`); a set uses agents only if `[fates] agents` names a release tag. |
-| **apply** (`ergon apply`) | Puts a rendered set into a cluster, creates its Secrets and waits for its Jobs. [07](07-ergon-on-kubernetes.md#apply) |
+| **apply** (`ergon apply`) | Puts a rendered set into a cluster, creates its Secrets and waits for its Jobs. [08](08-ergon-on-kubernetes.md#apply) |
 | **archetype** | An agent definition ergon ships: the Fates, the primus and a wright. A set file names one with `archetype =`. |
 | **bab** | One allow / approve / deny decision per tool call, on OpenFGA. In bento. |
-| **bento** | The whole suite in one container: k3s inside Docker, with kobo, cabal, liminal, agentgateway, sero and bab installed. [08](08-bento.md) |
+| **bento** | The whole suite in one container: k3s inside Docker, with kobo, cabal, liminal, agentgateway, sero and bab installed. [10](10-bento.md) |
 | **bundle** | One daedalus agent as a directory: `agent.yaml`, `persona.md`, `agent-card.json`, optional tools and skills. |
 | **cabal** | The broker every task goes through: checks the caller's token, records the task, dispatches it over A2A, schedules work, runs the PR review engine and meters model spend. One per set. |
 | **cbl** | cabal's command line. `ergon cbl --set <set> ...` runs it against a set's cabal with the operator's login. |
@@ -26,15 +26,15 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | **liminal** | An MCP gateway: one connection per agent, many tool handlers behind it. In a set it serves the shared knowledge stores. |
 | **meter** | cabal counting each task's model tokens by passing the agent's model calls through itself (`[cabal] meter = true`). Not rendered on Kubernetes yet. |
 | **operator** | The person running a set. ergon logs them into cabal and uses that login for admin calls. |
-| **primus** | The seat that leads an `ergon run` job: hands out work, waits, and decides when it's done. It can't write code. [06](06-ergon-run.md) |
+| **primus** | The seat that leads an `ergon run` job: hands out work, waits, and decides when it's done. It can't write code. [07](07-ergon-run.md) |
 | **profile** | Which seats a render or the image runs: `fates`, `wrights` or `all` (`--profile`, `ERGON_PROFILE`). |
 | **Prudence** | The Fate that reviews a diff for correctness and posts the review on GitHub as `prudence-tenishai`. She can run the PR's tests in a runner pod. Her approval is what a merge is pinned to. |
 | **register Job** | The Job that registers each rendered seat in cabal (`cbl persona graduate`), so cabal can dispatch to it. |
-| **render** (`ergon render`) | Writes a set as Kubernetes manifests. [07](07-ergon-on-kubernetes.md#render) |
+| **render** (`ergon render`) | Writes a set as Kubernetes manifests. [08](08-ergon-on-kubernetes.md#render) |
 | **render Job** | The Job that runs `ergon fates --bind-all` inside the cluster, writing the Fates' bundles and config onto the set's volume. |
 | **review round** | One pass of the Fates over one PR head, seat by seat in the order the run names (`cbl review start` uses `[cabal.review] seats_default`, Temperance then Prudence when unset; `--seats` replaces the list), run by cabal's review engine. A later seat is skipped when an earlier one fails. A failed run can be queued again as its next round (`cbl review retry`). |
 | **room** | bento's word for one running box and the agents in it. |
-| **runner pod** | A fresh, network-less pod per review in which Prudence runs the PR's code, under gVisor, through `runner-exec`. [07](07-ergon-on-kubernetes.md#the-security-model) |
+| **runner pod** | A fresh, network-less pod per review in which Prudence runs the PR's code, under gVisor, through `runner-exec`. [08](08-ergon-on-kubernetes.md#the-security-model) |
 | **seat** | One agent's place in a set: "Prudence's seat". On Kubernetes, one Deployment and Service. |
 | **sero** | Secrets on OpenBao. In bento it holds the agents' keys. |
 | **set**, **set file** | A group of agents run together with one cabal and one liminal, described by a TOML file (`ergon.toml`). [04](04-set-file.md) |
@@ -57,9 +57,9 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | **k3s** | A small, single-binary Kubernetes. bento and our scratch clusters run it inside a Docker container. |
 | **kube-dns** | The cluster's DNS. Every pod may reach it, even under deny-all egress. |
 | **LiteLLM gateway** | An OpenAI-compatible proxy in front of model providers, with a budgeted key per use. Our house one serves the `fates` and `wrights` keys. A gateway seat calls it by IP. |
-| **MCP** | Model Context Protocol: how an agent reaches tools. A daedalus bundle lists its MCP servers; tool servers it starts see only part of the environment ([11](11-egress.md#gotchas)). |
+| **MCP** | Model Context Protocol: how an agent reaches tools. A daedalus bundle lists its MCP servers; tool servers it starts see only part of the environment ([09](09-egress.md#gotchas)). |
 | **NetworkPolicy** | Kubernetes rules on which pods a pod may connect to or accept from, by label, namespace or IP. ergon denies all egress, then opens each role's paths. |
 | **pi** | A coding agent that daedalus can run as an engine. Rendered wrights use it. |
 | **Pod Security Standard** (`restricted`) | A namespace label that makes the API server refuse pods that run as root, escalate privilege, keep capabilities or skip seccomp. The set's namespace enforces it, and so does the runners namespace when there is one. |
 | **PVC**, **subPath** | A PersistentVolumeClaim is the set's one volume. A subPath mounts one directory of it, which is how each seat sees only its own parts. |
-| **Smokescreen** | Stripe's HTTP CONNECT proxy that allows or refuses each connection by hostname. A set's only way to the internet. [11](11-egress.md) |
+| **Smokescreen** | Stripe's HTTP CONNECT proxy that allows or refuses each connection by hostname. A set's only way to the internet. [09](09-egress.md) |

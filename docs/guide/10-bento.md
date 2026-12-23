@@ -1,4 +1,4 @@
-# 08 bento
+# 10 bento
 
 bento is the tenish suite in one container. Inside is a single-node k3s, with every service's image
 baked in, so installing needs no network. You open kobo in a browser, tell it where your model is,
@@ -102,7 +102,7 @@ The plan (2026-12-20): in bento, the Fates and wrights join bento's cabal, so ev
 reach every other, and kobo is the one place agent definitions come from. The seats become kobo
 agents running on the daedalus runtime image. ergon's Work view (what every set is doing) would sit
 in bento as a page kobo links to. Only its data is built (`ergon serve`, outside bento); the rest
-is not built yet; see [10](10-status.md).
+is not built yet; see [13](13-status.md).
 
 Separately, a **scratch bento** on our team server is used as the k3s target for `ergon render`'s Fates
 (container `bento-fates`). That is ergon's standalone shape borrowing bento's k3s, not bento's suite.

@@ -1,4 +1,4 @@
-# 10 Where things run, and what's next
+# 13 Where things run, and what's next
 
 As of the night of 2026-12-22, ergon main `4e12432`. This page goes stale fastest; check the PR
 numbers before relying on it.
@@ -45,7 +45,7 @@ a bento with the Fates applied into it, on each person's own Claude login, revie
 repos. What stands in the way:
 
 - **Cut a release** that includes PRs 185 and 190, so the image and the install name one version.
-- **A starter set file and walkthrough** are in [13 First install](13-first-install.md); ergon issue
+- **A starter set file and walkthrough** are in [11 First install](11-first-install.md); ergon issue
   77 asks for one that `ergon` writes itself.
 
 ## Designed, not built
