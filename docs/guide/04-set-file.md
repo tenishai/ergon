@@ -157,13 +157,14 @@ How `ergon run` delivers the primus's questions to you: `ask_command`, `ask_fall
 
 ### `[serve]`
 
-The limits on `ergon serve`'s write tools (`request_review`, `cancel`); the [command reference](../reference.md) has the detail.
+The limits on `ergon serve`'s write tools (`request_review`, `cancel`), and in a rendered set, `ergon serve` itself; the [command reference](../reference.md) has the detail.
 
 | Key | Default | What |
 |---|---|---|
 | `review_repos` | none | Repos (`owner/name`) whose PRs `request_review` may send to the Fates; empty allows none |
 | `max_open_reviews` | 2 | Reviews started through `ergon serve` that may be open at once |
 | `max_reviews_per_day` | 10 | Reviews started through `ergon serve` per UTC day |
+| `token_secret` | none | A file in the set's secrets dir holding `ergon serve`'s bearer token. Needed in a rendered set, where a `[serve]` table makes `ergon render` run `ergon serve` beside the set (`40-serve.yaml`) |
 
 ### `[deploy]` (Kubernetes only)
 

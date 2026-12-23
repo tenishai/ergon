@@ -76,6 +76,9 @@ HEADER = "# Rendered by `ergon render` from {path} (profile {profile}). Don't ed
 MODEL_KEY_VARS = ("ERGON_MODEL_KEY", "OPENAI_API_KEY")
 PROXY = "egress-proxy"
 PROXY_PORT = 4750
+#: `ergon serve` beside a rendered set with a [serve] table (the MCP design's step 4).
+SERVE = "ergon-serve"
+SERVE_PORT = 8090
 PROXY_UID = 65532  # the Smokescreen image's nonroot user
 PSA = {"pod-security.kubernetes.io/enforce": "restricted"}
 # Where the proxy may never connect, on top of Smokescreen's own refusal of private
@@ -103,7 +106,13 @@ def secret_names(s: Set, chosen: list[Agent]) -> dict[str, str]:
             out[f"{s.name}-model-{src.name}"] = f"key: [models.{src.name}]'s key"
         if a.ssh_key and not a.fate:
             out[ssh_secret(s, a)] = f"key: {a.name}'s git push key (secrets/{a.ssh_key})"
+    if s.serve.declared:
+        out[serve_secret(s)] = f"token: ergon serve's bearer token (secrets/{s.serve.token_secret})"
     return out
+
+
+def serve_secret(s: Set) -> str:
+    return f"{s.name}-serve"
 
 
 def ssh_secret(s: Set, a: Agent) -> str:
@@ -155,6 +164,10 @@ def _check(s: Set, chosen: list[Agent]) -> None:
         if not _SECRET_PART.match(src.name):
             raise ConfigError(f"[models.{src.name}]: a rendered set's model source names must be lowercase "
                               "letters, digits and '-' (they name a Secret)")
+    if s.serve.declared and not s.serve.token_secret:
+        # Off loopback, `ergon serve` refuses to start without a token; the pod would crash-loop.
+        raise ConfigError("[serve]: a rendered set runs ergon serve off loopback, so it needs token_secret, "
+                          "a file in the set's secrets dir holding its bearer token")
     if s.schedules:
         log.warning("[[schedule]]: `ergon render` doesn't book schedules; book them with `ergon cbl`")
 
@@ -296,6 +309,11 @@ class Render:
         self.register = f"{s.name}-register"
         self.proxy_url = f"http://{PROXY}.{self.ns}.svc.cluster.local:{PROXY_PORT}"
         self.gateways = self._gateways()
+        self.serve = s.serve.declared
+        if self.serve and not self.deploy.api_server:
+            raise ConfigError("[serve]: ergon serve reads the set's pods through the API server, so a rendered "
+                              "set with [serve] needs [deploy] api_server; `ergon render` and `ergon apply` read "
+                              "it from the cluster when it's unset")
         if self.runner_pod and not self.deploy.api_server:
             raise ConfigError('[fates] runner = "pod" needs [deploy] api_server ("<ip>:<port>", the API '
                               "server as pods reach it), or Prudence can't make her runner pods under "
@@ -313,6 +331,8 @@ class Render:
         out["25-register-job.yaml"] = [self.register_job()]
         if self.runner_pod:
             out["30-runner.yaml"] = self.runner()
+        if self.serve:
+            out["40-serve.yaml"] = self.serve_docs()
         return out
 
     def namespace(self) -> list[dict]:
@@ -480,7 +500,7 @@ class Render:
         """The pods (by app label) that reach the internet, all through the proxy: cabal and
         the render Job (GitHub), Prudence (GitHub, to post and read), every wright (GitHub,
         to clone and push), and every Claude Code seat (CLAUDE_HOSTS)."""
-        return ["cabal", self.job, *(a.name for a in self.chosen if a.fate == "prudence"),
+        return ["cabal", self.job, *([SERVE] if self.serve else []), *(a.name for a in self.chosen if a.fate == "prudence"),
                 *(a.name for a in self.chosen if not a.fate),
                 *(a.name for a in self.chosen if a.fate != "prudence" and a.engine == "claude-code")]
 
@@ -528,6 +548,13 @@ class Render:
                 host, _, port = self.deploy.api_server.rpartition(":")
                 rules.append({"to": [{"ipBlock": {"cidr": f"{host}/32"}}], "ports": [{"port": int(port)}]})
             docs.append(policy(f"{a.name}-egress", {"matchLabels": {"app": a.name}}, egress=rules))
+        if self.serve and self.deploy.api_server:
+            # cabal (tasks and reviews), the API server (the set's pods), and GitHub through the proxy.
+            host, _, port = self.deploy.api_server.rpartition(":")
+            docs.append(policy(f"{SERVE}-egress", {"matchLabels": {"app": SERVE}},
+                               egress=[{"to": [app("cabal")], "ports": [{"port": s.cabal_port}]},
+                                       {"to": [{"ipBlock": {"cidr": f"{host}/32"}}], "ports": [{"port": int(port)}]},
+                                       to_proxy]))
         # The proxy: only the clients above may connect, and it may reach only public addresses.
         docs.append(policy(PROXY, {"matchLabels": {"app": PROXY}},
                            ingress=[{"from": [app(c) for c in self.proxy_clients()], "ports": [{"port": PROXY_PORT}]}],
@@ -748,6 +775,39 @@ class Render:
                          "selector": {"matchLabels": {"app": labels["app"]}},
                          "template": {"metadata": {"labels": labels, **({"annotations": annotations} if annotations else {})},
                                       "spec": spec}}}
+
+    # --- ergon serve ---------------------------------------------------------------------
+    def serve_docs(self) -> list[dict]:
+        """`ergon serve` for this set: GET /work and /mcp on SERVE_PORT, behind its bearer token.
+        It reads the set file from the ConfigMap, cabal's operator login from the volume, and the
+        set's pods through a ServiceAccount that may only list and read pods in the namespace."""
+        s = self.s
+        env = [{"name": "ERGON_HOME", "value": str(DATA)},
+               _secret_env("ERGON_SERVE_TOKEN", serve_secret(s), "token")]
+        if self.github:
+            env.append(_secret_env("GH_TOKEN", self.github, "token"))
+        env += self.proxy_env()
+        labels = {"app": SERVE, SET_LABEL: s.name}
+        return [
+            {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": _meta(SERVE, self.ns)},
+            {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role", "metadata": _meta(SERVE, self.ns),
+             "rules": [{"apiGroups": [""], "resources": ["pods"], "verbs": ["get", "list"]}]},
+            {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding", "metadata": _meta(SERVE, self.ns),
+             "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": SERVE},
+             "subjects": [{"kind": "ServiceAccount", "name": SERVE, "namespace": self.ns}]},
+            {"apiVersion": "v1", "kind": "Service", "metadata": _meta(SERVE, self.ns),
+             "spec": {"selector": {"app": SERVE}, "ports": [{"name": "http", "port": SERVE_PORT}]}},
+            self.deployment(SERVE, labels, {
+                "name": SERVE, "image": self.image,
+                "command": ["ergon", "serve", "/config/set.toml", "--listen", f"0.0.0.0:{SERVE_PORT}"],
+                "env": env, "ports": [{"containerPort": SERVE_PORT}],
+                "readinessProbe": {"httpGet": {"path": "/healthz", "port": SERVE_PORT}, "periodSeconds": 10},
+                "volumeMounts": [{"name": "data", "mountPath": str(DATA), "readOnly": True},
+                                 {"name": "config", "mountPath": "/config", "readOnly": True}],
+            }, [{"name": "config", "configMap": {"name": self.config}}], service_account=SERVE,
+               # It reads the set file once, at start: a changed one, or a new image, rolls it.
+               annotations={CONFIG_HASH: config_hash({"set.toml": self.config_data()["set.toml"], "image": self.image})}),
+        ]
 
     # --- Prudence's runner pods --------------------------------------------------------
     def runner_namespace(self) -> str:

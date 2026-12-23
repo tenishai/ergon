@@ -40,7 +40,7 @@ import time
 from pathlib import Path
 
 from .config import Set
-from .k8s import Render, dump, secret_names, seats, ssh_secret
+from .k8s import Render, dump, secret_names, seats, serve_secret, ssh_secret
 from .state import StateDir
 from .work import describe
 
@@ -106,11 +106,12 @@ def cluster_api_server(k: Kubectl) -> str:
 
 
 def with_api_server(s: Set, profile: str, k: Kubectl) -> Set:
-    """The set, with [deploy] api_server read from the cluster when a Prudence runner pod needs
-    it and the set file leaves it out. An address in the set file always wins."""
+    """The set, with [deploy] api_server read from the cluster when a Prudence runner pod or
+    `ergon serve` ([serve]) needs it and the set file leaves it out. An address in the set file always wins."""
     d = s.deploy
-    if d is None or d.api_server or not (s.fates and s.fates.runner_pod
-                                         and any(a.fate == "prudence" for a in seats(s, profile))):
+    needs = s.serve.declared or (s.fates and s.fates.runner_pod
+                                 and any(a.fate == "prudence" for a in seats(s, profile)))
+    if d is None or d.api_server or not needs:
         return s
     api = cluster_api_server(k)
     print(f"ergon: api_server {api}, read from the cluster ([deploy] api_server is unset)")
@@ -286,6 +287,9 @@ def secret_values(s: Set, r: Render) -> dict[str, tuple[str, bytes | None]]:
         elif name == f"{s.name}-github":
             v = state.read_secret(_github_file(s))
             out[name] = ("token", v.strip().encode() if v else None)
+        elif name == serve_secret(s):
+            v = state.read_secret(s.serve.token_secret or "")
+            out[name] = ("token", v.strip().encode() if v and v.strip() else None)
         elif name in ssh_keys:
             # A private key keeps its trailing newline: ssh refuses one without it.
             v = state.read_secret(ssh_keys[name])
@@ -333,6 +337,8 @@ def _github_file(s: Set) -> str:
 def _source(s: Set, name: str) -> str:
     if name == f"{s.name}-github":
         return f"{StateDir(s.name).secrets / _github_file(s)}"
+    if name == serve_secret(s):
+        return f"{StateDir(s.name).secrets / (s.serve.token_secret or '')} ([serve] token_secret)"
     for a in s.agents:
         if a.ssh_key and name == ssh_secret(s, a):
             return f"{StateDir(s.name).secrets / a.ssh_key} ([[agent]] {a.name} ssh_key)"

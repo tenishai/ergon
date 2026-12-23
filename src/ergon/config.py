@@ -243,9 +243,13 @@ class ServeConfig:
     # Reviews started through `ergon serve` that may be open at once, and per UTC day.
     max_open_reviews: int = 2
     max_reviews_per_day: int = 10
+    # True when the set file has a [serve] table: `ergon render` then runs `ergon serve` beside
+    # the set (design step 4), with token_secret, a file in the set's secrets dir, as its token.
+    declared: bool = False
+    token_secret: str | None = None
 
 
-_SERVE_KEYS = ("review_repos", "max_open_reviews", "max_reviews_per_day")
+_SERVE_KEYS = ("review_repos", "max_open_reviews", "max_reviews_per_day", "token_secret")
 _OWNER_REPO = re.compile(r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")
 
 
@@ -267,7 +271,11 @@ def _serve_table(raw: dict) -> ServeConfig:
         if isinstance(v, bool) or not isinstance(v, int) or v < 0:
             raise ConfigError(f"[serve] {key} must be a whole number, 0 or more, got {v!r}")
         caps[key] = v
-    return ServeConfig(tuple(sorted(set(repos))), caps["max_open_reviews"], caps["max_reviews_per_day"])
+    token = table.get("token_secret")
+    if token is not None and (not isinstance(token, str) or not _SECRET_NAME.match(token)):
+        raise ConfigError(f"[serve] token_secret must name a file in the set's secrets dir, got {token!r}")
+    return ServeConfig(tuple(sorted(set(repos))), caps["max_open_reviews"], caps["max_reviews_per_day"],
+                       declared=True, token_secret=token)
 
 
 @dataclass(frozen=True)
