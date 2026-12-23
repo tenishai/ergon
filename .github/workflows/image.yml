@@ -17,9 +17,8 @@
 #   gh workflow run image.yml --ref main        # publish :main and :<sha>, and :main-dev and :<sha>-dev
 #   gh workflow run image.yml --ref <branch>    # dry run: build, check, scan; push nothing
 #
-# The package is private, as this repository is: pulling needs `docker login ghcr.io` by a
-# tenishai member. Runs on GitHub-hosted runners, on a tag push or by hand only, never on a
-# pull request.
+# The package is public: anyone can pull it without logging in. Runs on GitHub-hosted
+# runners, on a tag push or by hand only, never on a pull request.
 name: image
 on:
   push:

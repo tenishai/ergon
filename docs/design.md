@@ -304,8 +304,8 @@ search handlers overlap what techne already gives that agent (knowledge #2925).
 
 **Revised 2026-12-01:** the first thin image is the Fates image (`image/`): it builds ergon
 from this checkout, since `tenish-ergon` wasn't published then, and its entrypoint writes a Fates
-set file from the environment and then runs `ergon up`. Its package is private, as this
-repository is.
+set file from the environment and then runs `ergon up`. The package was private until the
+repository went public; it is public now and needs no login to pull.
 
 **Revised 2026-12-03:** `tenish-ergon` 0.1.0 is on pypi.tenish.ai, for testers with a login.
 The Fates image still builds from the checkout.
