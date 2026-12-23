@@ -199,8 +199,11 @@ class Pods:
         q = urllib.parse.urlencode({"labelSelector": selector})
         req = urllib.request.Request(f"{self.api}/api/v1/namespaces/{namespace}/pods?{q}",
                                      headers={"Authorization": f"Bearer {token}"})
+        # Never through HTTPS_PROXY: in a rendered set that is the egress proxy, which refuses
+        # cluster addresses, and KUBERNETES_SERVICE_HOST is an IP that NO_PROXY doesn't name.
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx))
         try:
-            with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:  # noqa: S310
+            with opener.open(req, timeout=10) as resp:
                 return list(json.loads(resp.read(8_000_000)).get("items", []))
         except urllib.error.HTTPError as exc:
             raise SourceError(f"the Kubernetes API answered {exc.code} listing pods") from exc

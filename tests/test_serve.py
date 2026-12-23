@@ -380,3 +380,18 @@ def test_list_workers_has_groups_and_seats(world):
     body = json.loads(text)["sets"][0]
     assert not err and body["groups"]["wright"] == ["wright-a", "wright-b"]
     assert {s["seat"] for s in body["seats"]} == {"prudence", "wright-a"}
+
+
+def test_pods_never_go_through_the_proxy(tmp_path, monkeypatch):
+    # In a rendered set HTTPS_PROXY is the egress proxy, which refuses cluster addresses; the API
+    # server's address is an IP that NO_PROXY doesn't name (found live in bento).
+    api = Fake({"/api/v1/namespaces/fates/pods": {"items": [{"metadata": {"name": "p"}}]}})
+    try:
+        for var in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"):
+            monkeypatch.setenv(var, "http://127.0.0.1:9")  # nothing listens there
+        monkeypatch.delenv("NO_PROXY", raising=False)
+        monkeypatch.delenv("no_proxy", raising=False)
+        (tmp_path / "token").write_text("sa-token")
+        assert serve.Pods(sa_dir=tmp_path, api=api.url).list("fates", "x=y") == [{"metadata": {"name": "p"}}]
+    finally:
+        api.close()
