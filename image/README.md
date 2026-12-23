@@ -31,9 +31,6 @@ in one volume.
 
   Every runner posts as the same account, so the review is what counts as the approval on
   `main`. Never share a token between people.
-- Access to the image. ergon is a private repository, so its image is private to the
-  tenishai organization: run `docker login ghcr.io` with your own GitHub account (a token
-  with `read:packages`) first.
 
 ## Start it
 
