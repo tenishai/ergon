@@ -128,3 +128,58 @@ def test_no_two_seats_share_a_writable_mount(tmp_path, release, home, engine):
                 continue
             assert m["subPath"] not in seen, f"{name} and {seen.get(m['subPath'])} both write {m['subPath']}"
             seen[m["subPath"]] = name
+
+
+# --- ergon issue 47: a seat's config dir is scrubbed of what Claude Code would load ----------
+def _claude_dir(root):
+    d = root / "claude"
+    (d / "hooks").mkdir(parents=True)
+    (d / "projects" / "p").mkdir(parents=True)
+    for f in (".credentials.json", ".claude.json", "CLAUDE.md", "settings.json"):
+        (d / f).write_text("x")
+    (d / "hooks" / "pre.sh").write_text("x")
+    return d
+
+
+def test_a_claude_code_seat_starts_with_only_its_login(tmp_path, release, home):
+    import subprocess
+    _, files = rendered(tmp_path, release, engine="claude-code", model="")
+    (init,) = seat(files, "constance")["initContainers"]
+    cmd = init["command"]
+    assert cmd[:2] == ["sh", "-c"] and cmd[4] == "/data/fates/homes/constance/claude"
+    d = _claude_dir(tmp_path / "home")
+    made = tmp_path / "made"
+    subprocess.run([*cmd[:4], str(d), str(made)], check=True)
+    assert made.is_dir()  # the seat's directories are still made
+    assert sorted(p.name for p in d.iterdir()) == [".claude.json", ".credentials.json"]
+
+
+def test_a_gateway_seat_keeps_the_plain_init(tmp_path, release, home):
+    _, files = rendered(tmp_path, release)
+    (init,) = seat(files, "constance")["initContainers"]
+    assert init["command"][:2] == ["mkdir", "-p"]
+
+
+def test_each_review_first_removes_what_claude_code_loads(tmp_path, release, home):
+    import subprocess
+    import tomllib
+    p = set_file(tmp_path, release, engine="claude-code", model="")
+    p.write_text(p.read_text().replace('label = "ready-for-review"', 'label = "ready-for-review"\n'
+                                       'prepare_command = ["echo", "{seat}", "{workspace}"]\n'
+                                       'cleanup_command = ["true"]'))
+    s = load(p)
+    review = tomllib.loads(Render(s, "fates").identity())["review"]
+    cmd = review["prepare_command"]
+    assert cmd[:2] == ["sh", "-c"] and cmd[4] == "/data/fates/homes/{seat}/claude"
+    assert cmd[5:] == ["echo", "{seat}", "{workspace}"]
+    d = _claude_dir(tmp_path / "home")
+    out = subprocess.run([*cmd[:4], str(d), "echo", "ran"], check=True, capture_output=True, text=True)
+    assert out.stdout == "ran\n"  # the prepare step still runs, and its output is cabal's
+    assert sorted(p.name for p in d.iterdir()) == [".claude.json", ".credentials.json", "projects"]
+    # A seat that swapped its dir for a link doesn't get cabal to delete elsewhere.
+    target = _claude_dir(tmp_path / "elsewhere")
+    link = tmp_path / "linked"
+    link.mkdir()
+    (link / "claude").symlink_to(target)
+    subprocess.run([*cmd[:4], str(link / "claude"), "true"], check=True)
+    assert (target / "CLAUDE.md").exists()

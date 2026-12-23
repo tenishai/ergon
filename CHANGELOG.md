@@ -25,6 +25,11 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Changed
 
+- A rendered Claude Code Fate's config dir is scrubbed of anything Claude Code would load: down to
+  the login when the seat starts, and, in a set whose `[cabal.review]` has a `prepare_command`, its
+  `CLAUDE.md`, settings, hooks, plugins and skills before each review. A review that took over a
+  seat could otherwise plant instructions or hooks there for that seat's later reviews (issue 47).
+
 - `SECURITY.md` says which release gets fixes and what's in scope, now that ergon ships. The
   glossary lists the Fates in the order they run, and `init.py`'s docstring says the `--bento` set
   posts reviews.

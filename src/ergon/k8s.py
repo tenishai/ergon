@@ -10,7 +10,8 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
 - one PVC, `<set>-data`, holding the set's state dir as `ergon up` lays it out. cabal and the two
   Jobs mount all of it at /data (ERGON_HOME); a Fate seat mounts only subPaths: `<set>/fates`
   read-only, its own home, and `<set>/workspaces` read-only (ergon issue 153); a wright seat's
-  container mounts only its own home (each seat's init step mounts the volume to make the home);
+  container mounts only its own home (each seat's init step mounts the volume to make the home,
+  and a Claude Code Fate's also scrubs its config dir, ergon issue 47);
 - a ConfigMap with cabal's identity.toml and the set file without the wrights' [[agent]] tables
   or any [[schedule]] (the render Job loads it; a wright's bundle and a schedule's message file
   are host paths, and a schedule may name a wright);
@@ -192,6 +193,29 @@ CLAUDE_QUIET = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
 def claude_dir(state: StateDir, seat: str) -> Path:
     """A rendered Claude Code seat's own config dir: in its home, never shared (ergon issue 179)."""
     return state.home(seat) / "claude"
+
+
+# A Fate reads untrusted pull requests and can write files (Constance's and Temperance's exec
+# lists take python3, sed and find), and its config dir must stay writable, because Claude Code
+# rewrites its login there. daedalus loads the user settings from that dir
+# (setting_sources=["user"]), so a review that took over a seat could plant instructions,
+# settings or hooks for its later reviews. A rendered seat carries none of its own (a set's
+# [claude_code] config isn't rendered), so anything Claude Code would load there was put there
+# by something else, and is removed (ergon issue 47):
+#
+# - when the seat starts, everything but the login and Claude Code's account record goes;
+# - before each review, in a set whose [cabal.review] has a prepare_command, cabal's prepare step
+#   removes the files Claude Code loads, leaving the session state alone, since the seat may
+#   still be working on another review. A set with none gets only the start scrub.
+CLAUDE_KEEP = (".credentials.json", ".claude.json", ".claude.json.backup*", "backups")
+CLAUDE_LOADED = ("CLAUDE.md", "CLAUDE.local.md", "settings.json", "settings.local.json", "hooks",
+                 "commands", "agents", "skills", "output-styles", "plugins", "rules")
+_SCRUB_START = ('d=$1; shift; mkdir -p "$@" && if [ -d "$d" ] && [ ! -L "$d" ]; then '
+                'find "$d" -mindepth 1 -maxdepth 1 '
+                + " ".join(f"! -name '{n}'" for n in CLAUDE_KEEP)
+                + ' -exec rm -rf -- {} +; fi')
+_SCRUB_REVIEW = ('d=$1; shift; if [ -d "$d" ] && [ ! -L "$d" ]; then (cd "$d" && rm -rf -- '
+                 + " ".join(CLAUDE_LOADED) + '); fi; exec "$@"')
 #: GitHub's SSH host keys, from `gh api meta` (.ssh_keys) on 2026-12-22, pinned so a wright
 #: never trusts a key on first use. A rotation makes pushes fail with a host key mismatch.
 GITHUB_HOST_KEYS = (
@@ -352,8 +376,14 @@ class Render:
         for a in self.chosen:
             if a.group:
                 groups.setdefault(a.group, []).append(a.name)
+        review = dict(review) if review is not None else None
+        if review and review.get("prepare_command") and any(a.engine == "claude-code" for a in self.chosen):
+            # cabal fills {seat} inside an argument, and its pod mounts the whole volume.
+            seat_dir = str(claude_dir(self.state, "{seat}"))
+            review["prepare_command"] = ["sh", "-c", _SCRUB_REVIEW, "scrub", seat_dir,
+                                         *review["prepare_command"]]
         return identity_toml(self.s, BIND_ALL, f"# Rendered by `ergon render` for set {self.s.name}.\n",
-                             dict(review) if review is not None else None, groups)
+                             review, groups)
 
     def cabal(self) -> list[dict]:
         s, home = self.s, str(self.state.cabal_home)
@@ -629,10 +659,13 @@ class Render:
         mounts: list[dict] = [{"name": "data", "mountPath": str(d), "subPath": str(d.relative_to(DATA)),
                                **({"readOnly": True} if ro else {})} for d, ro in own]
         # kubelet makes a missing subPath directory as root, which the seat couldn't write
-        # (knowledge 6843), so a fixed init step makes them first as the seat's own uid.
+        # (knowledge 6843), so a fixed init step makes them first as the seat's own uid. A Claude
+        # Code seat's init step first scrubs its config dir down to the login (_SCRUB_START).
+        dirs = [str(d) for d, _ in own]
+        command = (["sh", "-c", _SCRUB_START, "scrub", str(claude_dir(self.state, a.name)), *dirs]
+                   if a.engine == "claude-code" else ["mkdir", "-p", *dirs])
         init = {"name": "dirs", "image": self.image, "securityContext": _container_security(),
-                "command": ["mkdir", "-p", *(str(d) for d, _ in own)],
-                "volumeMounts": [{"name": "data", "mountPath": str(DATA)}]}
+                "command": command, "volumeMounts": [{"name": "data", "mountPath": str(DATA)}]}
         volumes: list[dict] = []
         if a.fate == "prudence" and s.fates and s.fates.post and self.github:
             # Her token is a file the bundle names (PRUDENCE_GH_TOKEN_FILE, in the state dir's

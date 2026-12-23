@@ -15,7 +15,7 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | **bundle** | One daedalus agent as a directory: `agent.yaml`, `persona.md`, `agent-card.json`, optional tools and skills. |
 | **cabal** | The broker every task goes through: checks the caller's token, records the task, dispatches it over A2A, schedules work, runs the PR review engine and meters model spend. One per set. |
 | **cbl** | cabal's command line. `ergon cbl --set <set> ...` runs it against a set's cabal with the operator's login. |
-| **Claude login dir** | A Claude Code config directory holding a Claude subscription login, plus the `CLAUDE.md`, settings and hooks Claude Code loads. Under `ergon up` a set's Claude Code agents share one (`~/.ergon/<set>/claude`, signed in with `ergon login`); a rendered Claude Code seat has its own, `claude/` in its home, signed in with `kubectl exec -it ... claude auth login`. |
+| **Claude login dir** | A Claude Code config directory holding a Claude subscription login, plus the `CLAUDE.md`, settings and hooks Claude Code loads. Under `ergon up` a set's Claude Code agents share one (`~/.ergon/<set>/claude`, signed in with `ergon login`); a rendered Claude Code seat has its own, `claude/` in its home, signed in with `kubectl exec -it ... claude auth login`, and anything else Claude Code would load there is removed when the seat starts and, if `[cabal.review]` has a `prepare_command`, before each review. [08](08-ergon-on-kubernetes.md) |
 | **Constance** | The Fate that checks a claim holds the same everywhere it appears (docs, code, comments), not whether it's true. |
 | **daedalus** | The agent runtime. Loads a bundle, serves it over A2A, and runs its turns on an engine. |
 | **drain** | Telling cabal to start no new tasks and waiting for running ones to end. `ergon apply --drain` and `ergon restart --drain` use it. |
@@ -53,7 +53,7 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | **Claude Code** | Anthropic's coding agent. daedalus's `claude-code` engine drives it; on a Claude subscription its usage counts against the plan, not per-token API spend. |
 | **config hash** | An annotation ergon puts on a Deployment with a hash of its ConfigMap, so a changed config restarts the pod. Used for cabal, the Fate seats, the egress proxy and wrights. |
 | **gVisor**, **RuntimeClass** | gVisor runs a pod against a user-space kernel, so code in it can't reach the host's kernel directly. A RuntimeClass named `gvisor` selects it; runner pods require it. |
-| **init step** | A seat's short first container that makes its directories on the volume before the seat starts. |
+| **init step** | A seat's short first container that makes its directories on the volume before the seat starts. A Claude Code Fate's also removes everything in its Claude login dir but the login (ergon issue 47). |
 | **k3s** | A small, single-binary Kubernetes. bento and our scratch clusters run it inside a Docker container. |
 | **kube-dns** | The cluster's DNS. Every pod may reach it, even under deny-all egress. |
 | **LiteLLM gateway** | An OpenAI-compatible proxy in front of model providers, with a budgeted key per use. Our house one serves the `fates` and `wrights` keys. A gateway seat calls it by IP. |
