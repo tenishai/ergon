@@ -51,6 +51,11 @@ EX_FAILED = 1
 JOB_TIMEOUT_S = 600
 JOB_POLL_S = 3.0
 CABAL_ROLLOUT_S = 300
+#: A Job pod's container waiting for one of these won't start without a new image or render, so
+#: the Job never reaches Complete or Failed (ergon issue 43). ErrImagePull isn't here: it can be
+#: a registry hiccup, and turns into ImagePullBackOff once the retry fails too.
+STUCK_REASONS = frozenset({"ImagePullBackOff", "ErrImageNeverPull", "InvalidImageName",
+                           "CreateContainerConfigError", "CreateContainerError"})
 
 
 class ApplyError(Exception):
@@ -251,10 +256,34 @@ def undrain(k: Kubectl, r: Render) -> None:
           f"`cbl drain --cancel` in the cabal pod of {r.ns}.", file=sys.stderr)
 
 
+def job_stuck(k: Kubectl, r: Render, job: str, uid: str) -> str:
+    """Why the Job with this uid can't run, or "": its controller can't create its pod (a
+    FailedCreate event, such as a PodSecurity refusal), or its pod waits on a reason in
+    STUCK_REASONS. Neither sets a Job condition, so wait_job would sit out its timeout (ergon
+    issue 43). Filtered by uid, so a deleted Job of the same name doesn't count."""
+    events = _json(k.run("-n", r.ns, "get", "events", "-o", "json", "--field-selector",
+                         f"involvedObject.uid={uid},reason=FailedCreate").stdout)
+    for e in events.get("items") or []:
+        return f"its pod can't be created: {e.get('message', '')}"
+    pods = _json(k.run("-n", r.ns, "get", "pods", "-l", f"job-name={job}", "-o", "json").stdout)
+    for pod in pods.get("items") or []:
+        if not any(o.get("uid") == uid for o in pod.get("metadata", {}).get("ownerReferences") or []):
+            continue
+        st = pod.get("status") or {}
+        for c in (st.get("initContainerStatuses") or []) + (st.get("containerStatuses") or []):
+            waiting = (c.get("state") or {}).get("waiting") or {}
+            if waiting.get("reason") in STUCK_REASONS:
+                return (f"container {c.get('name')} of pod {pod['metadata'].get('name')} is waiting: "
+                        f"{waiting['reason']}: {waiting.get('message', '')}")
+    return ""
+
+
 def wait_job(k: Kubectl, r: Render, job: str) -> None:
     """Wait until the Job completes, and fail as soon as it fails (`kubectl wait` takes one
-    condition, so a Failed Job waited out the whole timeout: ergon issue 165)."""
+    condition, so a Failed Job waited out the whole timeout: ergon issue 165) or can't run
+    (job_stuck, ergon issue 43)."""
     deadline = time.monotonic() + JOB_TIMEOUT_S
+    uid = ""
     while True:
         g = k.run("-n", r.ns, "get", f"job/{job}", "-o",
                   "jsonpath={.status.conditions[?(@.status=='True')].type}")
@@ -266,6 +295,12 @@ def wait_job(k: Kubectl, r: Render, job: str) -> None:
             what = "failed" if "Failed" in state else f"didn't complete in {JOB_TIMEOUT_S}s"
             logs = _text(k.run("-n", r.ns, "logs", f"job/{job}", "--tail=15").stdout)
             raise ApplyError(f"job {job} {what}; its last lines:\n{logs}")
+        if not uid:
+            u = k.run("-n", r.ns, "get", f"job/{job}", "-o", "jsonpath={.metadata.uid}")
+            uid = _text(u.stdout) if u.returncode == 0 else ""
+        why = job_stuck(k, r, job, uid) if uid else ""
+        if why:
+            raise ApplyError(f"job {job} can't run: {why}")
         time.sleep(JOB_POLL_S)
 
 

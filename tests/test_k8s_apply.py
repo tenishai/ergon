@@ -25,16 +25,18 @@ class FakeKubectl(k8s_apply.Kubectl):
     `tasks` is what cabal reports running, `drain_rc` what `cbl drain --wait` exits with.
     `outcomes` is a Job's state once it ran ("Complete", "Failed" or "" for still running;
     default Complete); `cancel_rc` what `cbl drain --cancel` exits with, and `draining` what
-    `cbl tasks --json` says after it."""
+    `cbl tasks --json` says after it. A Job's uid is `uid-<name>`; `events` maps a uid to its
+    FailedCreate messages, and `pods` maps a Job to its pods (name, owner uid, waiting reason)."""
 
     def __init__(self, *, exists=True, secrets=(), diff_rest=0, jobs=None, tasks=(), drain_rc=0, get_fails=(),
-                 outcomes=None, cancel_rc=0, draining=False):
+                 outcomes=None, cancel_rc=0, draining=False, events=None, pods=None):
         super().__init__(["kubectl"])
         self.get_fails = set(get_fails)  # objects whose `get` fails with something other than NotFound
         self.exists, self.secrets, self.diff_rest = exists, set(secrets), diff_rest
         self.jobs = jobs if jobs is not None else {"fates-render": (True, 0), "fates-register": (True, 0)}
         self.tasks, self.drain_rc = list(tasks), drain_rc
         self.outcomes, self.cancel_rc, self.draining = outcomes or {}, cancel_rc, draining
+        self.events, self.pods = events or {}, pods or {}
         self.calls: list[tuple[tuple[str, ...], bytes | None]] = []
         self.held = False  # cabal is draining now; a re-applied cabal Deployment forgets it
         self.held_at_render_wait: list[bool] = []
@@ -64,6 +66,17 @@ class FakeKubectl(k8s_apply.Kubectl):
                 return 1, ""
             there = self.exists if obj == "deploy/cabal" else obj.removeprefix("secret/") in self.secrets
             return 0, (obj if there else "")
+        if "get" in a and "events" in a:
+            uid = next(x for x in a if x.startswith("involvedObject.uid=")).split(",")[0].split("=")[1]
+            return 0, json.dumps({"items": [{"message": m} for m in self.events.get(uid, [])]})
+        if "get" in a and "pods" in a:
+            job = next(x for x in a if x.startswith("job-name=")).removeprefix("job-name=")
+            return 0, json.dumps({"items": [
+                {"metadata": {"name": n, "ownerReferences": [{"uid": owner}]},
+                 "status": {"containerStatuses": [{"name": "c", "state": {"waiting": {"reason": why, "message": "m"}}}]}}
+                for n, owner, why in self.pods.get(job, [])]})
+        if "get" in a and "jsonpath={.metadata.uid}" in a:
+            return 0, "uid-" + next(x for x in a if x.startswith("job/")).removeprefix("job/")
         if a[:1] == ["apply"] and stdin and b"kind: Deployment" in stdin and b"\n  name: cabal\n" in stdin:
             self.held = False
         if "get" in a and any(x.startswith("job/") for x in a) and any(".type}" in x for x in a):
@@ -319,6 +332,40 @@ def test_a_failed_job_fails_the_apply_at_once(setup, monkeypatch):
         go(setup, k)
     assert e.value.code != 0 and "fates-register failed" in str(e.value)
     assert k.ran("logs", "job/fates-register")
+
+
+def test_a_job_whose_pod_cant_be_created_fails_the_apply_at_once(setup, monkeypatch):
+    # No Job condition is set while its controller retries a refused pod (ergon issue 43).
+    monkeypatch.setattr(k8s_apply.time, "sleep", lambda _: pytest.fail("polled a Job that can't run"))
+    k = FakeKubectl(secrets={"fates-cabal"}, exists=False, outcomes={"fates-render": ""},
+                    events={"uid-fates-render": ['violates PodSecurity "restricted:latest"']})
+    with pytest.raises(k8s_apply.ApplyError) as e:
+        go(setup, k)
+    assert "fates-render can't run: its pod can't be created" in str(e.value) and "PodSecurity" in str(e.value)
+
+
+@pytest.mark.parametrize("reason", sorted(k8s_apply.STUCK_REASONS))
+def test_a_job_whose_pod_waits_on_its_image_or_config_fails_the_apply_at_once(setup, monkeypatch, reason):
+    monkeypatch.setattr(k8s_apply.time, "sleep", lambda _: pytest.fail("polled a Job that can't run"))
+    k = FakeKubectl(secrets={"fates-cabal"}, exists=False, outcomes={"fates-render": ""},
+                    pods={"fates-render": [("fates-render-x", "uid-fates-render", reason)]})
+    with pytest.raises(k8s_apply.ApplyError) as e:
+        go(setup, k)
+    assert f"fates-render can't run: container c of pod fates-render-x is waiting: {reason}" in str(e.value)
+
+
+def test_a_pull_that_may_still_work_or_an_old_jobs_pod_and_events_are_waited_on(setup, monkeypatch):
+    # ErrImagePull can be a registry hiccup; a deleted Job of the same name isn't this one.
+    k = FakeKubectl(secrets={"fates-cabal"}, exists=False, outcomes={"fates-render": ""},
+                    events={"uid-old": ["refused"]},
+                    pods={"fates-render": [("a", "uid-fates-render", "ErrImagePull"), ("b", "uid-old", "ImagePullBackOff")]})
+    polls = []
+
+    def sleep(_):
+        polls.append(1)
+        k.outcomes["fates-render"] = "Complete"
+    monkeypatch.setattr(k8s_apply.time, "sleep", sleep)
+    assert go(setup, k) == 0 and polls == [1]
 
 
 def test_a_job_still_running_at_the_deadline_times_out(setup, monkeypatch):
