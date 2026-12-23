@@ -210,6 +210,14 @@ def test_cabal_down_empties_the_items_and_says_so(world, tmp_path):
     assert "op-token" not in json.dumps(b)
 
 
+def test_a_cabal_failure_on_its_last_call_drops_what_the_earlier_calls_read(world):
+    world.cabal.status["/admin/conversations"] = 500
+    b = serve.build_set(world.housed[0], world.github, NOW)
+    assert [e["source"] for e in b["errors"]] == ["cabal"]
+    assert all(not b["items"][g] for g in serve.GROUPS)
+    assert all(s["working_on"] is None for s in b["seats"])
+
+
 def test_a_missing_pr_is_its_own_error_but_a_github_failure_stops_the_rest(world):
     del world.gh.routes["/repos/o/r/pulls/7"]
     b = serve.build_set(world.housed[0], world.github, NOW)

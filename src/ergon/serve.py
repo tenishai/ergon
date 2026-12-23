@@ -334,7 +334,7 @@ def build_set(h: Housed, github: GitHub, now: datetime | None = None) -> dict[st
         questions = cabal.get("/admin/conversations", state="input-required", limit=200).get("conversations", [])
     except (SourceError, CabalError) as e:
         errors.append({"source": "cabal", "detail": str(e)})
-        runs, questions = [], []
+        runs, running, questions = [], [], []  # all or nothing: a part read before the failure is dropped too
 
     seen: set[tuple[str, int]] = set()
     step_of: dict[str, str] = {}  # a review seat's task id -> the item key
