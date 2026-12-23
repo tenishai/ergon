@@ -564,7 +564,7 @@ One script (`smoke/run.sh`) that installs techne, cabal, daedalus and kobo's API
 
 In the new repo, stand up the tiers for **three agents**: two working agents from seeded bundles, each with its own `TECHNE_HOME`, plus an **Archivist** — behind one liminal gateway and one cabal core, with kobo's api alongside. Per the 2026-10-28 revision in §3, the Archivist is cabal's archivist handler behind liminal, so `ergon up`'s lab set has three plain agents: A and B in one group, C outside it.
 
-**Revised (2026-12-23):** ergon starts no liminal (ergon issue #80), so the lab set is one cabal and the three agents, with no tools, and the smoke script no longer installs liminal. The archivist this test reads through is no longer in the set; ergon issue #1 has the open question.
+**Revised (2026-12-23):** ergon starts no liminal (ergon issue #80), so the lab set is one cabal and the three agents, with no tools, and the smoke script no longer installs liminal. The archivist this test reads through is no longer in the set, so the `archivist: store` step below is the original plan, not how a set runs today; ergon issue #1 has the open question.
 
 Three agents rather than two, because the third is what makes the team lane real. Set `archivist: store` (or `archivist_db_path`) so the `archivist_knowledge` outbox sink has a producer, and confirm a fact learned by agent A becomes readable by agent B **through the pool**, not by sharing a file.
 

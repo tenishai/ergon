@@ -716,10 +716,10 @@ def test_an_agent_that_isnt_a_fate_gets_the_commit_hooks(tmp_path):
     from ergon import githooks
 
     suite, _ = team(tmp_path, "linux")
-    env = suite.agent_env(suite.s.agents[2], "tok")
+    env = suite.agent_env(suite.s.agents[2])
     hooks = suite.state.root / "git-hooks"
     assert env["GIT_CONFIG_COUNT"] == "1" and env["GIT_CONFIG_KEY_0"] == "core.hooksPath"
     assert env["GIT_CONFIG_VALUE_0"] == str(hooks)
     assert sorted(p.name for p in hooks.iterdir()) == sorted(githooks.NAMES)
-    fate = suite.agent_env(dataclasses.replace(suite.s.agents[2], fate="prudence"), "tok")
+    fate = suite.agent_env(dataclasses.replace(suite.s.agents[2], fate="prudence"))
     assert "GIT_CONFIG_KEY_0" not in fate
