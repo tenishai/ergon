@@ -3,7 +3,7 @@
 One TOML file, usually `ergon.toml`, describes a set. Paths in it are relative to the file,
 except `[models.*] key_file` and `[fates] python`, which are read as written (a relative one
 resolves against the directory you run ergon from). ergon refuses unknown keys in `[deploy]`,
-`[limits]`, `[run]`, `[fates]`, `[[schedule]]` and `[claude_code]`; in `[set]`, `[cabal]`,
+`[limits]`, `[run]`, `[serve]`, `[fates]`, `[[schedule]]` and `[claude_code]`; in `[set]`, `[cabal]`,
 `[liminal]`, `[models.*]` and `[[agent]]` a misspelt key is ignored. It passes `[cabal.review]` to cabal as given, and cabal
 ignores keys it doesn't know, so a misspelt review key fails silently: compare it against cabal's
 `identity.toml.example`.
@@ -154,6 +154,16 @@ Caps on what the set's agents use on a build host through `mash-run`: `runs` (2)
 How `ergon run` delivers the primus's questions to you: `ask_command`, `ask_fallback_command`
 (argv lists with `{run}`, `{set}`, `{id}`, `{question}`, `{for_whom}`, `{deadline}`),
 `ask_deadline_h` (24) and `ask_max_open` (5). See [06](06-ergon-run.md).
+
+### `[serve]`
+
+The limits on `ergon serve`'s write tools (`request_review`, `cancel`); the [command reference](../reference.md) has the detail.
+
+| Key | Default | What |
+|---|---|---|
+| `review_repos` | none | Repos (`owner/name`) whose PRs `request_review` may send to the Fates; empty allows none |
+| `max_open_reviews` | 2 | Reviews started through `ergon serve` that may be open at once |
+| `max_reviews_per_day` | 10 | Reviews started through `ergon serve` per UTC day |
 
 ### `[deploy]` (Kubernetes only)
 

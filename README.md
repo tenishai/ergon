@@ -25,8 +25,9 @@ set: a [cabal](https://github.com/tenishai/cabal) that passes work between agent
   passes.
 - **Runs where you do.** As processes on your machine with `ergon up`, or on k3s (including
   [bento](https://github.com/tenishai/bento)) with `ergon render` and `ergon apply`.
-- **Shows what's in flight.** `ergon serve` answers `GET /work` and offers read-only MCP tools, so a
-  chat client can ask what needs you; see the command reference.
+- **Shows what's in flight.** `ergon serve` answers `GET /work` and offers MCP tools, so a chat
+  client can ask what needs you, and within the set's limits ask for a review or cancel one; see the
+  command reference.
 
 ## Install
 
