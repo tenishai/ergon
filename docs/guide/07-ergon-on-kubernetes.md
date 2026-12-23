@@ -7,7 +7,7 @@ and in bento's own k3s beside bento's suite. We chose k3s over kind because k3s 
 tooling installed.
 
 This page is current to ergon main `4e12432`.
-The README's `ergon render` and `ergon apply` paragraphs are the full specification.
+The `ergon render` and `ergon apply` paragraphs of [the reference](../reference.md#commands) are the full specification.
 
 ## Render
 
