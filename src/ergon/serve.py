@@ -33,7 +33,8 @@ Two more write (issue 51): `start_work` sends a brief to one wright (or group of
 cabal's meter enforces, so it is refused while the set's meter is off; at most max_open_work of its
 tasks are open at once, counted from `serve/work.jsonl`, a send whose reply was lost included. Its
 request_id makes a retry find the first task instead of starting a second, and is refused for
-different work. `answer` replies to a task of one of the set's agents that stopped with a question,
+different work. A send whose reply was lost is looked up by its contextId; while cabal can't show
+its task it holds a place, which `cancel request:<id>` frees. `answer` replies to a task of one of the set's agents that stopped with a question,
 not a review seat's, and records who asked in `serve/answers.jsonl`. `setup_status` reads what a
 set has and lacks, with the next step for each gap; it never returns a secret, an absolute path or
 a source's raw error, only where a secret goes and whether it is there or works.
@@ -689,6 +690,8 @@ def cancel(housed: list[Housed], github: GitHub, key: str, set: str | None = Non
             log.info("cancel %s: skipping %s, its cabal can't be read: %s", key, h.set.name, e)
             return None
 
+    if key.startswith("request:"):
+        return _abandon(chosen, key.removeprefix("request:"), set, by)
     if "#" in key:
         repo, number = _pr_key(key)
         for h in chosen:
@@ -726,6 +729,35 @@ def cancel(housed: list[Housed], github: GitHub, key: str, set: str | None = Non
 
 # -- start_work and answer (issue 51) --------------------------------------------------------
 
+def _abandon(chosen: list[Housed], rid: str, set: str | None, by: str) -> dict[str, Any]:  # noqa: A002
+    """Free the place of a start_work send whose reply was lost and whose task cabal can't show:
+    look it up once more by its contextId, and if it's still not there, record it abandoned. A
+    task it did start, still running, then runs on outside the cap; list_work still shows it."""
+    if not REQUEST_ID_RE.match(rid):
+        raise ToolError("a request key is request:<request_id>, as start_work's refusal names it")
+    for h in chosen:
+        with h.lock:
+            rows = _rows(h.work_log)
+            if not any(r.get("request_id") == rid for r in rows):
+                continue
+            if not _lost(rows, rid):
+                raise ToolError(f"request {rid} isn't a lost send in {h.set.name}: it has a task id, or was refused "
+                                "or abandoned; cancel a running task by its task id")
+            try:
+                tid = _find_lost(h, h.cabal(), rows, rid)
+            except (SourceError, CabalError) as e:
+                raise ToolError("the set's cabal didn't answer, so the send can't be checked; nothing changed") from e
+            if tid is not None:
+                return {"set": h.set.name, "key": f"request:{rid}", "task": tid,
+                        "note": "cabal has this send's task; it is counted by its task id now"}
+            _record(h, {"request_id": rid, "abandoned": True, "by": by, "at": datetime.now(UTC).isoformat()},
+                    h.work_log)
+            log.info("cancel: abandoned lost send %s in %s by %s", rid, h.set.name, by)
+            return {"set": h.set.name, "key": f"request:{rid}", "abandoned": True,
+                    "note": "its place is free; if it did start a task, that task runs on outside the cap"}
+    raise ToolError(f"no start_work send {rid!r} in {set or 'the sets this ergon serves'}")
+
+
 class Refused(ToolError):
     """cabal answered that it didn't take the message: a JSON-RPC error, or a 4xx other than
     MAYBE_ACTED. Anything else (no answer, a 5xx, a 200 with no task) may have started a task."""
@@ -758,19 +790,69 @@ def _task_state(task: dict[str, Any]) -> str:
     return raw.removeprefix("TASK_STATE_").lower().replace("_", "-")
 
 
+def _lost(rows: list[dict[str, Any]], rid: str) -> bool:
+    """Whether a send under `rid` may have reached cabal with no task id recorded: more pending
+    lines than refusals, no task id and no abandon line."""
+    mine = [r for r in rows if r.get("request_id") == rid]
+    if any(r.get("task_id") or r.get("abandoned") for r in mine):
+        return False
+    return sum(1 for r in mine if not r.get("refused")) > sum(1 for r in mine if r.get("refused"))
+
+
+def _context_id(request_id: str) -> str:
+    return f"ergon-serve-{request_id}"
+
+
+def _find_lost(h: Housed, cabal: Cabal, rows: list[dict[str, Any]], rid: str) -> str | None:
+    """The task a lost send started, looked up by its contextId on each agent it could have gone
+    to (a group's members). cabal 0.7.1 stores a task's contextId only once the task ends, so this
+    finds a lost send that started and has ended; one still running, or never started, isn't
+    found, and stays open. A found task gets its task id line. Raises CabalError if cabal can't
+    be asked."""
+    first = next((r for r in rows if r.get("request_id") == rid and "worker" in r), None)
+    if first is None:
+        return None
+    worker = str(first["worker"])
+    if worker.startswith("group:"):
+        agents = [str(a) for a in (cabal.get("/admin/groups").get("groups") or {}).get(worker.removeprefix("group:"), [])]
+    else:
+        agents = [worker]
+    for agent in agents:
+        body = {"jsonrpc": "2.0", "id": f"req-{os.urandom(4).hex()}", "method": "ListTasks",
+                "params": {"contextId": _context_id(rid)}}
+        reply = cabal.call("POST", f"/agents/{urllib.parse.quote(agent, safe='')}/a2a", body=body, headers=A2A_HEADERS)
+        tasks = ((reply or {}).get("result") or {}).get("tasks") if isinstance(reply, dict) else None
+        for task in tasks or []:
+            if isinstance(task, dict) and task.get("id"):
+                _record(h, {"request_id": rid, "worker": worker, "task_id": str(task["id"]), "found": "contextId",
+                            "at": datetime.now(UTC).isoformat()}, h.work_log)
+                log.info("start_work: found the task %s of lost send %s in %s", task["id"], rid, h.set.name)
+                return str(task["id"])
+    return None
+
+
 def _open_work(h: Housed, cabal: Cabal, rows: list[dict[str, Any]]) -> list[str]:
     """The tasks this server started for the set that haven't ended, by task id, or by request id
-    for a send whose reply was lost (it may be running). A task cabal can't find is counted open:
-    the cap fails closed. A task seen ended gets an `ended` line, and isn't asked about again."""
+    for a send whose reply was lost: such a send is first looked up by its contextId (_find_lost),
+    and stays open while it can't be found, since it may be running, until `cancel` abandons it.
+    A task cabal can't find is counted open: the cap fails closed. A task seen ended gets an
+    `ended` line, and isn't asked about again. If cabal can't be asked, nothing is counted and
+    ToolError is raised, so nothing is sent."""
     ended = {str(r["task_id"]) for r in rows if r.get("ended") and r.get("task_id")}
     started = {str(r["request_id"]): str(r["task_id"]) for r in rows if r.get("task_id") and r.get("request_id")}
     out = []
     for rid in dict.fromkeys(str(r["request_id"]) for r in rows if r.get("request_id")):
         tid = started.get(rid)
+        if tid is None and _lost(rows, rid):
+            try:
+                tid = _find_lost(h, cabal, rows, rid)
+            except CabalError as e:
+                raise ToolError("the set's cabal didn't answer, so the open tasks can't be counted; "
+                                "nothing was sent") from e
+            if tid is None:
+                out.append(f"request:{rid}")  # sent, reply lost, not found: it may be running
+                continue
         if tid is None:
-            mine = [r for r in rows if r.get("request_id") == rid]
-            if sum(1 for r in mine if not r.get("refused")) > sum(1 for r in mine if r.get("refused")):
-                out.append(rid)  # sent, reply lost
             continue
         if tid in ended:
             continue
@@ -827,13 +909,17 @@ def start_work(housed: list[Housed], github: GitHub, worker: str, brief: str, bu
         if done is not None:
             return {"set": h.set.name, "key": done["task_id"], "worker": worker, "budget": budget,
                     "note": "this request_id already started this task; nothing new was sent"}
-        if sum(1 for r in mine if not r.get("refused")) > sum(1 for r in mine if r.get("refused")):
+        if _lost(rows, request_id):
             raise ToolError("a task was sent with this request_id but its reply was lost; look for it with "
                             "list_work before sending again with a new request_id")
-        n_open = len(_open_work(h, cabal, rows))
-        if n_open >= h.set.serve.max_open_work:
-            raise ToolError(f"{h.set.name} has {n_open} tasks from chat still open, its [serve] max_open_work; "
-                            "wait for one to end, or cancel one")
+        opened = _open_work(h, cabal, rows)
+        if len(opened) >= h.set.serve.max_open_work:
+            lost = [o for o in opened if o.startswith("request:")]
+            hint = (f" {', '.join(lost)} {'is a send' if len(lost) == 1 else 'are sends'} whose reply was lost and "
+                    "whose task cabal can't show yet: if list_work shows no such task, `cancel` with that key frees "
+                    "its place" if lost else "")
+            raise ToolError(f"{h.set.name} has {len(opened)} tasks from chat still open, its [serve] max_open_work; "
+                            f"wait for one to end, or cancel one.{hint}")
         target, metadata = worker, {"cabal_root_budget": budget, "ergon_serve_by": by,
                                     "ergon_serve_request": request_id}
         if worker.startswith("group:"):
@@ -1036,7 +1122,7 @@ TOOLS: list[dict[str, Any]] = [
      "id at once; follow it with get_work. Limited to the set's allowed repos and review caps.",
      "inputSchema": _schema({"pr": {"type": "string", "description": "owner/repo#N"}, "set": _SET}, ["pr"])},
     {"name": "cancel", "description": "Stop a PR's open review (key owner/repo#N) or a running task "
-     "(key: its id).",
+     "(key: its id), or free a lost start_work send (key request:<id>, as start_work names it).",
      "inputSchema": _schema({"key": {"type": "string"}, "set": _SET}, ["key"])},
     {"name": "start_work", "description": "Give a worker a task. worker: a name from list_workers or "
      "group:<name>. budget: most tokens (input+output) it may use, on any model. request_id: any new "

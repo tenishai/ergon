@@ -25,6 +25,9 @@ class FakeCabal:
         self.groups = groups or {"devs": ["wright-a", "wright-b"]}
         self.refuse = refuse  # (status, body) to answer every send with
         self.conv_gets: list[str] = []
+        self.lists: list[tuple[str, str]] = []  # (agent, contextId) of each ListTasks
+        self.create_then_fail = False  # make the task, then answer the send with a 500
+        self.list_fails = False  # answer ListTasks with a 503
         fake = self
 
         class H(BaseHTTPRequestHandler):
@@ -57,6 +60,16 @@ class FakeCabal:
                 if not (path.startswith("/agents/") and path.endswith("/a2a")):
                     return self._send(404, {"detail": "no"})
                 agent = unquote(path.split("/")[2])
+                if body.get("method") == "ListTasks":
+                    ctx = body["params"]["contextId"]
+                    fake.lists.append((agent, ctx))
+                    if fake.list_fails:
+                        return self._send(503, {"detail": "down"})
+                    # As cabal 0.7.1: a task's contextId is stored only once it has ended.
+                    found = [{"id": t["task_id"], "contextId": ctx} for t in fake.tasks.values()
+                             if t.get("context") == ctx and t["target_agent"] == agent
+                             and t["state"] in ("completed", "failed", "canceled", "rejected")]
+                    return self._send(200, {"result": {"tasks": found}})
                 fake.sends.append((agent, body))
                 if fake.refuse:
                     return self._send(*fake.refuse)
@@ -67,7 +80,10 @@ class FakeCabal:
                     return self._send(200, {"result": {"task": {"id": t["task_id"],
                                                                 "status": {"state": "TASK_STATE_SUBMITTED"}}}})
                 tid = f"task-{len(fake.tasks) + 1}"
-                fake.tasks[tid] = {"task_id": tid, "target_agent": agent, "state": "working"}
+                fake.tasks[tid] = {"task_id": tid, "target_agent": agent, "state": "working",
+                                   "context": msg.get("contextId")}
+                if fake.create_then_fail:
+                    return self._send(500, {"detail": "lost"})
                 return self._send(200, {"result": {"task": {"id": tid, "status": {"state": "TASK_STATE_SUBMITTED"}}}})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -415,6 +431,52 @@ def test_a_lost_reply_counts_against_the_open_cap(w):
     assert not start(w, "req-0002")[1]
     out, err = start(w, "req-0003")
     assert err and "max_open_work" in out
+
+
+def test_a_lost_send_that_never_started_holds_its_place_until_cancelled(w):
+    w.cabal.refuse = (500, {"detail": "x"})  # no task made
+    start(w, "req-0001")
+    w.cabal.refuse = None
+    start(w, "req-0002")
+    out, err = start(w, "req-0003")
+    assert err and "request:req-0001" in out and "cancel" in out
+    assert ("wright-a", "ergon-serve-req-0001") in w.cabal.lists
+    out, err = call(w, "cancel", key="request:req-0001")
+    assert not err and out["abandoned"] is True
+    out, err = start(w, "req-0003")
+    assert not err, out
+    out, err = call(w, "cancel", key="request:req-0001")
+    assert err and "isn't a lost send" in out
+
+
+def test_a_lost_send_that_started_is_found_by_its_context_id_once_it_ends(w):
+    w.cabal.create_then_fail = True  # task-1 made, the reply lost
+    start(w, "req-0001")
+    w.cabal.create_then_fail = False
+    start(w, "req-0002")
+    out, err = start(w, "req-0003")
+    assert err and "request:req-0001" in out  # still running: it can't be told from never started
+    w.cabal.tasks["task-1"]["state"] = "completed"
+    out, err = start(w, "req-0003")
+    assert not err, out
+    rows = [json.loads(line) for line in (w.h.state.root / "serve" / "work.jsonl").read_text().splitlines()]
+    assert {"request_id": "req-0001", "task_id": "task-1", "found": "contextId"}.items() <= \
+        next(r for r in rows if r.get("found")).items()
+    out, err = start(w, "req-0001")  # a retry now finds the first task
+    assert not err and out["key"] == "task-1"
+
+
+def test_a_lost_send_counts_open_when_cabal_cant_be_asked(w):
+    w.cabal.refuse = (500, {"detail": "x"})
+    start(w, "req-0001")
+    w.cabal.refuse, w.cabal.list_fails = None, True
+    n = len(w.cabal.sends)
+    out, err = start(w, "req-0002")
+    assert err and "didn't answer" in out and len(w.cabal.sends) == n
+    out, err = call(w, "cancel", key="request:req-0001")
+    assert err and "didn't answer" in out
+    assert not any(json.loads(line).get("abandoned")
+                   for line in (w.h.state.root / "serve" / "work.jsonl").read_text().splitlines())
 
 
 @pytest.mark.parametrize("change", [{"brief": "other"}, {"worker": "group:devs"}, {"budget": 9_999}])
