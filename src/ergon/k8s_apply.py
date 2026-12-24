@@ -256,10 +256,12 @@ def guard_busy(k: Kubectl, r: Render, changed: bool, jobs: list[str], *, drain: 
             raise ApplyError("interrupted while draining; not applying, and cabal takes work again", 130)
         if w.returncode != 0:
             undrain(k, r)
-            body = _json(w.stdout)
-            raise ApplyError(f"{len(body.get('tasks', []))} task(s) still running after {timeout:g}s, or the drain "
-                             f"failed ({_text(w.stderr)[-200:]}); not applying. Wait longer, or apply with --force.",
-                             EX_TEMPFAIL)
+            left = _json(w.stdout).get("tasks", [])
+            if left:  # timed out: only these words say tasks still ran (the setup helper matches them)
+                raise ApplyError(f"{len(left)} task(s) still running after {timeout:g}s; not applying. Wait "
+                                 "longer, or apply with --force.", EX_TEMPFAIL)
+            raise ApplyError(f"the drain failed ({_text(w.stderr)[-200:]}); not applying. Apply again, or apply "
+                             "with --force.", EX_TEMPFAIL)
         return True
     t = cbl(k, r, "tasks", "--json")
     if t.returncode != 0:

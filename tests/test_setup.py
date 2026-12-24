@@ -596,7 +596,8 @@ def test_a_busy_cabal_changes_nothing_and_the_record_stays(tmp_path):
 #: What `ergon apply` prints when it refuses a busy set, and when its drain times out.
 BUSY = (b"ergon: ergon has 1 task(s) running; applying would change the set under them:\n"
         b"  prudence: task t1 (working)\nLet them finish with --drain, or apply now with --force (they fail).\n")
-DRAIN_TIMEOUT = b"ergon: 1 task(s) still running after 600s, or the drain failed (); not applying.\n"
+DRAIN_TIMEOUT = b"ergon: 1 task(s) still running after 600s; not applying. Wait longer, or apply with --force.\n"
+DRAIN_FAILED = b"ergon: the drain failed (cabal: connection refused); not applying. Apply again, or apply with --force.\n"
 
 
 def test_apply_that_couldnt_ask_cabal_says_so_not_that_tasks_run(tmp_path):
@@ -994,6 +995,15 @@ def test_a_new_token_with_reviews_still_running_says_it_is_stored_and_the_restar
     got = h.approve(h.propose("change_repos", ["acme/shop"])["plan_id"], "a@b")
     assert got["state"] == setup.DONE and applies(runner)[-1][-3:] == ["--drain", "--timeout", str(setup.DRAIN_S)]
     assert not h._owed()
+
+
+def test_a_drain_that_failed_isnt_reported_as_reviews_still_running(tmp_path):
+    h, runner = installed(tmp_path)
+    runner.fail, runner.code, runner.err = "apply", setup.EX_BUSY, DRAIN_FAILED
+    got = h.approve(h.propose("change_repos", ["acme/other"])["plan_id"], "a@b", github_token=NEW_TOKEN)
+    assert got["state"] == setup.FAILED
+    assert "still running" not in got["steps"][-1] and "ergon apply failed" in got["steps"][-1]
+    assert h._owed()  # the restart is still owed to the next plan
 
 
 def test_with_sero_a_new_token_waits_until_the_cluster_secret_holds_it(tmp_path, monkeypatch):

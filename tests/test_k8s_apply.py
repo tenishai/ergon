@@ -240,6 +240,14 @@ def test_a_drain_that_runs_out_ends_the_drain_and_applies_nothing(setup):
     assert k.ran("drain", "--cancel") and k.applied() == []
 
 
+def test_a_drain_that_failed_says_so_not_that_tasks_still_run(setup):
+    k = FakeKubectl(secrets={"fates-cabal"}, diff_rest=1, drain_rc=1, tasks=[])
+    with pytest.raises(k8s_apply.ApplyError) as e:
+        go(setup, k, drain=True, timeout=5)
+    assert e.value.code == 75 and "the drain failed" in str(e.value) and "still running" not in str(e.value)
+    assert k.ran("drain", "--cancel") and k.applied() == []
+
+
 def test_force_skips_the_check_but_not_the_job_rule(setup):
     k = FakeKubectl(secrets={"fates-cabal"}, diff_rest=1, tasks=[{"task_id": "t1", "target_agent": "prudence"}])
     assert go(setup, k, force=True) == 0
