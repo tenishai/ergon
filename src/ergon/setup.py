@@ -884,7 +884,8 @@ def set_text(s: Settings, inst: dict[str, Any], github_login: str | None) -> str
     script = f"{root}/fates/agents-{BUILTIN}/scripts"
     ws = f"FATES_WORKSPACES={root}/workspaces"
     prepare = ["env", ws, f"{script}/fates-dispatch.sh", "--prepare-only", "--notes", "{notes}",
-               "--prepass", "{prepass}", "{seat}", "{repo}", "{pr}", "{sha}"]
+               "--prepass", "{prepass}", "--prepass-dir", "{prepass_dir}",
+               "{seat}", "{repo}", "{pr}", "{sha}"]
     cleanup = ["env", ws, f"{script}/fates-cleanup.sh", "{workspace}"]
     post = bool(github_login)
     lines = ["# Written by `ergon setup serve` (bento's setup helper); it rewrites this file on every change.",

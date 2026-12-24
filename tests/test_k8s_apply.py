@@ -455,9 +455,9 @@ def test_an_api_server_in_the_set_file_wins_and_no_cluster_call_is_made(tmp_path
     assert k.calls == []
 
 
-def test_no_cluster_call_without_prudence(tmp_path, release, home):
+def test_no_cluster_call_without_a_runner_pod(tmp_path, release, home):
     k = SliceKubectl([ep_slice(["10.0.0.9"])])
-    s = no_api_set(tmp_path, release, seats=("constance", "temperance"))
+    s = no_api_set(tmp_path, release, runner='["runner-exec"]')
     assert k8s_apply.with_api_server(s, "fates", k).deploy.api_server is None
     assert k.calls == []
 
@@ -558,8 +558,8 @@ def test_namespaced_only_sends_no_cluster_scoped_object_to_diff_or_apply(setup):
             for d in yaml.safe_load_all(stdin.decode()) if d]
     assert sent and not [d for d in sent if d["kind"] in CLUSTER_KINDS]
     applied = k.applied()
-    # Everything namespaced still goes in: the PVC, cabal, the runner's Role and binding.
-    for want in ("PersistentVolumeClaim/fates-data", "Deployment/cabal", "Role/runner", "RoleBinding/prudence-runner"):
+    # Everything namespaced still goes in: the PVC, cabal, the runners' Roles and bindings.
+    for want in ("PersistentVolumeClaim/fates-data", "Deployment/cabal", "Role/runner-prudence", "RoleBinding/runner-prudence"):
         assert want in applied
 
 

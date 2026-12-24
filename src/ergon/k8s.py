@@ -25,8 +25,8 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
   own Secrets and accepts connections only from cabal (an ingress NetworkPolicy);
 - egress (05-egress.yaml): denied for every pod but DNS, then opened per role. Seats reach
   cabal and their model gateway (with the meter, cabal reaches the gateway instead); Prudence
-  also her proxy and the API server; a wright and a Claude Code seat also their proxy; cabal
-  the seats and its proxy (and, with the meter, the metered seats' gateways); the render Job
+  also her proxy; a Fate with a runner pod also the API server; a wright and a Claude Code seat
+  also their proxy; cabal the seats and its proxy (and, with the meter, the metered seats' gateways); the render Job
   its proxy. A proxy (Smokescreen) is the only way to the internet, one per allowlist (ergon
   issue 46): `egress-proxy` allows only [deploy] proxy_allow, plus ssh.github.com when a pi
   wright has a push key, for cabal (unless it meters a Claude Code seat), the render Job,
@@ -41,13 +41,13 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
   through cabal's meter, with its own key from `<set>-meter-<seat>` (made once by `ergon apply`);
   cabal's start adds each seat's key hash to its identity.toml, and cabal may reach those seats'
   gateways and, for Claude Code, the Claude API through `egress-proxy-github-claude`;
-- with `[fates] runner = "pod"`: Prudence's ServiceAccount, the `<namespace>-runners` namespace
-  (deny-all networking), RBAC that lets her create pods there but get, delete and exec only
-  `runner-prudence` (RBAC can't limit create by name), an admission policy holding every pod
-  there to pod.json's name, image, single container (no init or ephemeral containers) and
+- with `[fates] runner = "pod"`: a ServiceAccount per Fate, the `<namespace>-runners` namespace
+  (deny-all networking), RBAC that lets each Fate create pods there but get, delete and exec only
+  its own, `runner-<seat>` (RBAC can't limit create by name), an admission policy holding every pod
+  there to one of those three names and to pod.json's image, single container (no init or ephemeral containers) and
   security settings (uid and gid, no token, not privileged and no privilege escalation, seccomp,
   AppArmor, capabilities, read-only root, emptyDir only, no env, no host namespaces or ports,
-  its deadline and limits as ceilings), and the client (k8s_runner.py). `admission_rules` is the
+  its deadline and limits as ceilings), and each Fate's client (k8s_runner.py). `admission_rules` is the
   full list; the command, labels and scheduling fields aren't held.
 """
 from __future__ import annotations
@@ -77,7 +77,6 @@ _SECRET_PART = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
 DATA = Path("/data")
 UID = 10001
 RUNNER_UID = 10002  # the image's runner user
-RUNNER_POD = "runner-prudence"
 # The cluster's gVisor RuntimeClass (bento has it from tenishai/bento PR 29); k8s_runner.py checks the pod got it.
 RUNNER_RUNTIME_CLASS = "gvisor"
 RUNNER_DIR = posixpath.dirname(RUNNER_POD_CLIENT)
@@ -108,6 +107,19 @@ PSA = {"pod-security.kubernetes.io/enforce": "restricted"}
 # addresses: the LAN, the cluster, link-local and loopback.
 NOT_INTERNET = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
                 "169.254.0.0/16", "127.0.0.0/8")
+
+
+def runner_pod(seat: str) -> str:
+    """A Fate's runner pod. One each: `init` replaces the pod, so a shared one would end another
+    seat's checks mid-review."""
+    return f"runner-{seat}"
+
+
+def runner_seats(s: Set, agents: list[Agent]) -> list[str]:
+    """The Fates among `agents` that run a pull request's code in a runner pod."""
+    if not (s.fates and s.fates.runner_pod):
+        return []
+    return [seat for seat in SEATS if any(a.fate == seat for a in agents)]
 
 
 def seats(s: Set, profile: str) -> list[Agent]:
@@ -297,9 +309,9 @@ def claude_dir(state: StateDir, seat: str) -> Path:
     return state.home(seat) / "claude"
 
 
-# A Fate reads untrusted pull requests and can write files (Constance's and Temperance's exec
-# lists take python3, sed and find), and its config dir must stay writable, because Claude Code
-# rewrites its login there. daedalus loads the user settings from that dir
+# A Fate reads untrusted pull requests, and its checks can write files as the seat itself when no
+# runner is set, or when the agents release is too old for one (python3, sed and find). Its config
+# dir must stay writable, because Claude Code rewrites its login there. daedalus loads the user settings from that dir
 # (setting_sources=["user"]), so a review that took over a seat could plant instructions,
 # settings or hooks for its later reviews. A rendered seat carries none of its own (a set's
 # [claude_code] config isn't rendered), so anything Claude Code would load there was put there
@@ -434,7 +446,7 @@ class Render:
         self.pvc = f"{s.name}-data"
         self.config = f"{s.name}-config"
         self.cabal_url = f"http://cabal.{self.ns}.svc.cluster.local:{s.cabal_port}"
-        self.runner_pod = bool(s.fates and s.fates.runner_pod and any(a.fate == "prudence" for a in self.chosen))
+        self.runner_seats = runner_seats(s, self.chosen)
         self.github = f"{s.name}-github" if s.github_token_secret or (s.fates and s.fates.post) else None
         self.job = f"{s.name}-render"
         self.register = f"{s.name}-register"
@@ -444,9 +456,9 @@ class Render:
             raise ConfigError("[serve]: ergon serve reads the set's pods through the API server, so a rendered "
                               "set with [serve] needs [deploy] api_server; `ergon render` and `ergon apply` read "
                               "it from the cluster when it's unset")
-        if self.runner_pod and not self.deploy.api_server:
+        if self.runner_seats and not self.deploy.api_server:
             raise ConfigError('[fates] runner = "pod" needs [deploy] api_server ("<ip>:<port>", the API '
-                              "server as pods reach it), or Prudence can't make her runner pods under "
+                              "server as pods reach it), or the Fates can't make their runner pods under "
                               "deny-by-default egress; `ergon render` and `ergon apply` read it from the "
                               "cluster when it's unset, and `kubectl get endpointslices -l "
                               "kubernetes.io/service-name=kubernetes` shows it")
@@ -459,7 +471,7 @@ class Render:
         for a in self.chosen:
             out[f"20-seat-{a.name}.yaml"] = self.seat(a) if a.fate else self.wright_seat(a)
         out["25-register-job.yaml"] = [self.register_job()]
-        if self.runner_pod:
+        if self.runner_seats:
             out["30-runner.yaml"] = self.runner()
         if self.serve:
             out["40-serve.yaml"] = self.serve_docs()
@@ -782,7 +794,7 @@ class Render:
                 rules.append({"to": [_peer(kind, peer)], "ports": [{"port": port}]})
             if a.name in self.proxy_clients():
                 rules.append(to_proxy(a.name))
-            if self.runner_pod and a.fate == "prudence" and self.deploy.api_server:
+            if a.fate in self.runner_seats and self.deploy.api_server:
                 host, _, port = self.deploy.api_server.rpartition(":")
                 rules.append({"to": [{"ipBlock": {"cidr": f"{host}/32"}}], "ports": [{"port": int(port)}]})
             docs.append(policy(f"{a.name}-egress", {"matchLabels": {"app": a.name}}, egress=rules))
@@ -875,7 +887,7 @@ class Render:
         # Code loads) is inside its own home, so no seat can read another's credential or plant
         # files another seat loads. Unlike `ergon up`, there is no set-wide login to share.
         own = [(fates_dir, True), (home, False), (workspaces, True)]
-        runner = self.runner_pod and a.fate == "prudence"
+        runner = a.fate in self.runner_seats
         mounts: list[dict] = [{"name": "data", "mountPath": str(d), "subPath": str(d.relative_to(DATA)),
                                **({"readOnly": True} if ro else {})} for d, ro in own]
         # kubelet makes a missing subPath directory as root, which the seat couldn't write
@@ -896,7 +908,7 @@ class Render:
                 "items": [{"key": "token", "path": "prudence-gh-token"}]}})
         if runner:
             mounts.append({"name": "runner-client", "mountPath": RUNNER_DIR, "readOnly": True})
-            volumes.append({"name": "runner-client", "configMap": {"name": f"{s.name}-runner-client",
+            volumes.append({"name": "runner-client", "configMap": {"name": self.runner_client(a.fate),
                                                                      "defaultMode": 0o555}})
         labels = {"app": a.name, SET_LABEL: s.name, SEAT_LABEL: a.name}
         dep = self.deployment(a.name, labels, {
@@ -904,7 +916,7 @@ class Render:
             "env": self.seat_env(a), "ports": [{"containerPort": a.port}],
             "readinessProbe": {"tcpSocket": {"port": a.port}, "periodSeconds": 5},
             "volumeMounts": mounts,
-        }, volumes, service_account="prudence" if runner else None, init=[init],
+        }, volumes, service_account=a.fate if runner else None, init=[init],
             annotations={CONFIG_HASH: self.fates_hash()})
         # The policy comes first: kubectl applies a file in order, and the namespace has no
         # default ingress deny, so a pod started before it would take any caller.
@@ -1106,14 +1118,17 @@ class Render:
                annotations={CONFIG_HASH: config_hash({"set.toml": self.config_data()["set.toml"], "image": self.image})}),
         ]
 
-    # --- Prudence's runner pods --------------------------------------------------------
+    # --- the Fates' runner pods --------------------------------------------------------
     def runner_namespace(self) -> str:
         return f"{self.ns}-runners"
 
-    def pod_template(self) -> dict:
+    def runner_client(self, seat: str) -> str:
+        return f"{self.s.name}-runner-client-{seat}"
+
+    def pod_template(self, seat: str) -> dict:
         return {
             "apiVersion": "v1", "kind": "Pod",
-            "metadata": _meta(RUNNER_POD, **{"app": "runner", SET_LABEL: self.s.name}),
+            "metadata": _meta(runner_pod(seat), **{"app": "runner", SET_LABEL: self.s.name}),
             "spec": {
                 # gVisor's own kernel between the PR's code and the host's (ergon issue 172):
                 # bento runs privileged, so an escape from runc would land in a privileged container.
@@ -1138,7 +1153,9 @@ class Render:
         image = json.dumps(self.image).replace('"', "'")  # a CEL string literal; image has no quotes
         c = "object.spec.containers"
         return [
-            {"expression": f"object.metadata.name == '{RUNNER_POD}'", "message": f"runner pods are named {RUNNER_POD}"},
+            # Every Fate, not only this set's: adding one needs no new policy, which only an administrator can apply.
+            {"expression": "object.metadata.name in [" + ", ".join(f"'{runner_pod(x)}'" for x in SEATS) + "]",
+             "message": "runner pods are named " + ", ".join(runner_pod(x) for x in SEATS)},
             {"expression": f"{c}.size() == 1 && !has(object.spec.initContainers) && !has(object.spec.ephemeralContainers)",
              "message": "one container, no init or ephemeral containers"},
             {"expression": f"{c}[0].image == {image}", "message": "the runner image is fixed"},
@@ -1197,15 +1214,7 @@ class Render:
             {"apiVersion": "v1", "kind": "Namespace", "metadata": _meta(rns, **{SET_LABEL: self.s.name}, **PSA)},
             {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": _meta("deny-all", rns),
              "spec": {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]}},
-            {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": _meta("prudence", self.ns)},
-            {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role", "metadata": _meta("runner", rns),
-             "rules": [{"apiGroups": [""], "resources": ["pods"], "verbs": ["create", "list", "watch"]},
-                       {"apiGroups": [""], "resources": ["pods"], "resourceNames": [RUNNER_POD], "verbs": ["get", "delete"]},
-                       {"apiGroups": [""], "resources": ["pods/exec"], "resourceNames": [RUNNER_POD],
-                        "verbs": ["create", "get"]}]},
-            {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding", "metadata": _meta("prudence-runner", rns),
-             "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "runner"},
-             "subjects": [{"kind": "ServiceAccount", "name": "prudence", "namespace": self.ns}]},
+            *[d for seat in self.runner_seats for d in self.runner_access(seat)],
             {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingAdmissionPolicy",
              "metadata": _meta(policy),
              "spec": {"failurePolicy": "Fail",
@@ -1216,10 +1225,25 @@ class Render:
              "metadata": _meta(policy),
              "spec": {"policyName": policy, "validationActions": ["Deny"],
                       "matchResources": {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": rns}}}}},
-            {"apiVersion": "v1", "kind": "ConfigMap", "metadata": _meta(f"{self.s.name}-runner-client", self.ns),
-             "data": {posixpath.basename(RUNNER_POD_CLIENT): client,
-                      "pod.json": json.dumps(self.pod_template(), indent=2) + "\n",
-                      "client.json": json.dumps({"namespace": rns, "kubectl": "kubectl"}) + "\n"}},
+            *[{"apiVersion": "v1", "kind": "ConfigMap", "metadata": _meta(self.runner_client(seat), self.ns),
+               "data": {posixpath.basename(RUNNER_POD_CLIENT): client,
+                        "pod.json": json.dumps(self.pod_template(seat), indent=2) + "\n",
+                        "client.json": json.dumps({"namespace": rns, "kubectl": "kubectl"}) + "\n"}}
+              for seat in self.runner_seats],
+        ]
+
+    def runner_access(self, seat: str) -> list[dict]:
+        """A Fate's own service account, which may read, enter and delete only its own runner pod."""
+        rns, pod, rbac = self.runner_namespace(), runner_pod(seat), "rbac.authorization.k8s.io"
+        return [
+            {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": _meta(seat, self.ns)},
+            {"apiVersion": f"{rbac}/v1", "kind": "Role", "metadata": _meta(pod, rns),
+             "rules": [{"apiGroups": [""], "resources": ["pods"], "verbs": ["create", "list", "watch"]},
+                       {"apiGroups": [""], "resources": ["pods"], "resourceNames": [pod], "verbs": ["get", "delete"]},
+                       {"apiGroups": [""], "resources": ["pods/exec"], "resourceNames": [pod], "verbs": ["create", "get"]}]},
+            {"apiVersion": f"{rbac}/v1", "kind": "RoleBinding", "metadata": _meta(pod, rns),
+             "roleRef": {"apiGroup": rbac, "kind": "Role", "name": pod},
+             "subjects": [{"kind": "ServiceAccount", "name": seat, "namespace": self.ns}]},
         ]
 
 

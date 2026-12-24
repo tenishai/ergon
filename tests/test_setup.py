@@ -215,7 +215,7 @@ def test_removing_deletes_what_was_made_and_never_the_helpers_own_rights(tmp_pat
     assert h.approve(pid, "a@b", delete_data=delete_data)["state"] == setup.DONE
     gone = deleted(runner)
     assert ("Deployment", "cabal") in gone and ("Deployment", "developer-1") in gone
-    assert ("Role", "runner") in gone and ("Deployment", "ergon-serve") in gone
+    assert ("Role", "runner-prudence") in gone and ("Deployment", "ergon-serve") in gone
     assert not any(k == "Namespace" for k, _ in gone)
     assert not any(n == "ergon-setup" for _, n in gone)  # bento's binding for the helper stays
     assert ("Secret", "ergon-serve") not in gone  # bento's

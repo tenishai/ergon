@@ -97,7 +97,8 @@ def set_file(a: Answers, state: StateDir) -> str:
     if a.watch:
         dispatch = checkout_dir(state, BUILTIN) / "scripts" / "fates-dispatch.sh"
         prepare = ["env", f"FATES_WORKSPACES={state.root / 'workspaces'}", str(dispatch), "--prepare-only",
-                   "--notes", "{notes}", "--prepass", "{prepass}", "{seat}", "{repo}", "{pr}", "{sha}"]
+                   "--notes", "{notes}", "--prepass", "{prepass}", "--prepass-dir", "{prepass_dir}",
+                   "{seat}", "{repo}", "{pr}", "{sha}"]
         lines += [
             "# cabal's review token: a file in the set's secrets dir. Its account is the one that",
             "# reads the watched repos and, with [fates] post = true, posts Prudence's reviews.",
@@ -127,7 +128,7 @@ def set_file(a: Answers, state: StateDir) -> str:
     return "\n".join(lines)
 
 
-# cabal hands Prudence the last passing pre-pass seat's reply, so Temperance runs second.
+# A cabal before 0.9.0 hands Prudence only the last passing pre-pass seat's reply, so Temperance runs second.
 SEATS_ORDER = ("constance", "temperance", "prudence")
 assert sorted(SEATS_ORDER) == sorted(SEATS)
 
@@ -239,7 +240,8 @@ def bento_set_file(b: BentoAnswers) -> str:
     script = f"{root}/fates/agents-{BUILTIN}/scripts"
     ws = f"FATES_WORKSPACES={root}/workspaces"
     prepare = ["env", ws, f"{script}/fates-dispatch.sh", "--prepare-only", "--notes", "{notes}",
-               "--prepass", "{prepass}", "{seat}", "{repo}", "{pr}", "{sha}"]
+               "--prepass", "{prepass}", "--prepass-dir", "{prepass_dir}",
+               "{seat}", "{repo}", "{pr}", "{sha}"]
     cleanup = ["env", ws, f"{script}/fates-cleanup.sh", "{workspace}"]
     lines = [
         "# Written by `ergon init --bento`: the three Fates in your bento's k3s, on your own Claude",
@@ -270,7 +272,7 @@ def bento_set_file(b: BentoAnswers) -> str:
     for repo in b.watch:
         lines += [f"[cabal.review.repos.{_q(repo)}]", "merge = false  # they review; a person merges", ""]
     lines += ["[fates]", f"post = {'true' if b.post else 'false'}",
-              'runner = "pod"  # Prudence runs the PR\'s tests in a fresh gVisor pod', ""]
+              'runner = "pod"  # each Fate runs a PR\'s code in a fresh gVisor pod of its own', ""]
     for i, seat in enumerate(SEATS_ORDER):
         lines += ["[[agent]]", f"name = {_q(seat)}", f"archetype = {_q(seat)}", 'engine = "claude-code"',
                   f"port = {9201 + i}", 'group = "fates"', ""]
@@ -305,8 +307,9 @@ def bento_next_steps(b: BentoAnswers, set_path: Path) -> str:
     who = f"{b.reviewer}'s" if b.post else "a reviewer account's"
     return "\n".join([
         f"ergon: wrote {set_path}", "", "Next (docs/guide/11-first-install.md has the detail):",
-        f"  1. Put {who} GitHub token in {token} (mode 600): pull requests and issues read/write,",
-        "     contents read, on each watched repo.",
+        f"  1. Put {who} GitHub token in {token} (mode 600): classic with repo scope,",
+        "     or, for an organization's repos the account is a member of, fine-grained with pull requests",
+        "     and issues read/write and contents read.",
         '  2. export ERGON_KUBECTL="docker exec -i bento kubectl"',
         f"  3. ergon render {set_path} --profile fates -o rendered",
         f"  4. ergon apply {set_path} rendered --profile fates",

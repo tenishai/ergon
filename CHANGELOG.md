@@ -5,8 +5,28 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ## Unreleased
 
+### Security
+
+- **Temperance and Constance no longer run a pull request's code as the user holding the keys**
+  (agents issue 266). Their checks can start Python on the code under review. In the image they now run
+  as the `runner` user, as Prudence's already did. On Kubernetes with `[fates] runner = "pod"`, each of
+  the three gets its own runner pod, `runner-<seat>`, with no network, no token and gVisor. A set with no
+  `runner`, such as one `ergon init` writes for `ergon up`, still runs them as your own user, on a scratch copy.
+- **A Fate's mistyped `<SEAT>_RUNNER` or `<SEAT>_COMMANDS` refuses every command** (agents pull request 329).
+  Before, the seat ran its checks as its own user, or could run any program.
+
+### Upgrading
+
+- **If someone else applies your set's cluster-scoped part** (`ergon apply --namespaced-only`), have them
+  render and apply it again. The old admission policy allows only `runner-prudence`, so Constance's and
+  Temperance's runner pods would be refused. A full `ergon apply` does this itself.
+- `ergon apply` deletes nothing, so with `runner = "pod"` the old Role `runner`, RoleBinding
+  `prudence-runner` and ConfigMap `<set>-runner-client` stay. Nothing uses them; you can delete them.
+
 ### Added
 
+- **Prudence gets every pre-pass report, not only the last one**, in the sets ergon writes
+  (`--prepass-dir` in `prepare_command`). It needs cabal 0.9.0; with an older cabal she gets the last one.
 - **`ergon setup serve`, bento's setup helper:** someone asks in Chat or Claude Code for ergon, and
   the model proposes a plan it can't approve. The person approves it on a page and enters the
   GitHub token there, never in chat. The plan installs or removes ergon, adds or removes
@@ -97,6 +117,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Changed
 
+- The Fates' tool servers start with ergon's own Python unless `[fates] python` names another. A bare
+  `python3` often lacks the `mcp` package, which left a seat with no command tool.
 - ergon pins daedalus 0.19.1 (was 0.18.0) and kobo 0.3.137 (was 0.3.86) (issue 89). No set or bundle
   change is needed. An agent on a LiteLLM model can now open tools on demand (`tools.defer_over` in its
   bundle), which is off unless you set it.

@@ -24,7 +24,7 @@ The set file needs a `[deploy]` table:
 |---|---|---|
 | `image` | required | The ergon image the cabal, Fate and Job pods run, `ghcr.io/tenishai/ergon:<version>` |
 | `wright_image` | | The `-dev` image (toolchains and pi; Claude Code is in every image), required when a wright seat renders |
-| `namespace` | the set name | Where it all goes; Prudence's runner pods go in `<namespace>-runners` |
+| `namespace` | the set name | Where it all goes; the Fates' runner pods go in `<namespace>-runners` |
 | `storage` | `5Gi` | The set's one volume |
 | `proxy_image`, `proxy_allow` | Smokescreen v1.0.1, the three GitHub hosts | The image every egress proxy runs, and the GitHub proxy's allowlist; see [09 Egress](09-egress.md) |
 | `api_server` | read from the cluster | The API server as pods reach it, `<ip>:<port>`, for `[fates] runner = "pod"`. Left out, render and apply read it from the cluster's `kubernetes` EndpointSlice |
@@ -50,7 +50,7 @@ What render writes:
 | `15-render-job.yaml` | Job | Runs `ergon fates --bind-all`, writing the Fates' bundles onto the volume |
 | `20-seat-<name>.yaml` | Deployment, Service, NetworkPolicy (and ConfigMap for a wright) | One pod per seat, reachable only from cabal |
 | `25-register-job.yaml` | Job | Registers each seat in cabal (`cbl persona graduate`), skipping one already registered at its address |
-| `30-runner.yaml` | Namespace, NetworkPolicy, ServiceAccount, Role, RoleBinding, ConfigMap, ValidatingAdmissionPolicy and its binding | Prudence's runner pods, with `[fates] runner = "pod"`; the ConfigMap is her runner client |
+| `30-runner.yaml` | Namespace, NetworkPolicy, ServiceAccount, Role, RoleBinding, ConfigMap, ValidatingAdmissionPolicy and its binding | The Fates' runner pods, with `[fates] runner = "pod"`; each Fate has its own ServiceAccount, Role, binding and ConfigMap (its runner client) |
 | `40-serve.yaml` | ServiceAccount, Role, RoleBinding, Service, Deployment | `ergon serve` on port 8090 (the Work page or its JSON at `/work`, only the JSON at `/work/api`, and MCP at `/mcp` and `/work/mcp`), when the set file has a `[serve]` table. Its token is the Secret `<set>-serve`, from `[serve] token_secret`, and with a sign-in (`[serve] oidc_issuer`) its client secret and session key are `<set>-serve-oidc` and `<set>-serve-session`; its Role may only get and list pods in the namespace; it reaches cabal, the API server, DNS (open to every pod), GitHub through `egress-proxy`, and with a sign-in, the provider's namespace on its port |
 
 The files name the Secrets they need but never hold a value, so they are safe to print or commit.
@@ -91,8 +91,8 @@ back. With `--no-wait` it can't wait for the Job, and it says the seats may need
 
 A Fate or a wright with `engine = "claude-code"` runs Claude Code on the operator's Claude
 subscription instead of a gateway key. The Fates have been tested this way in a bento's k3s: after
-one sign-in per seat, a full round passed, with Prudence's runner pod on gVisor. A wright hasn't run
-this way in a cluster yet.
+one sign-in per seat, a full round passed, with Prudence's runner pod on gVisor (before Temperance
+and Constance had theirs). A wright hasn't run this way in a cluster yet.
 
 - **One login per seat.** Each Claude Code seat has its own config directory, `claude/` in its
   own home, as `CLAUDE_CONFIG_DIR`. Seats don't share one: a seat reads untrusted pull requests and
@@ -148,10 +148,10 @@ on 2026-12-22.
 | Seat isolation | A Fate seat mounts only its own parts of the volume (the rendered Fates and review workspaces read-only, and its home, which holds its Claude login on Claude Code), never cabal's home or another seat's; a wright only its home. No two seats share a writable mount |
 | Ingress | A seat accepts connections only from cabal |
 | Pod Security | The set's namespace, and the runners namespace when `[fates] runner = "pod"`, enforce the `restricted` Pod Security Standard: non-root, no privilege escalation, all capabilities dropped, a seccomp profile |
-| Prudence's runner | A fresh pod per review in `<namespace>-runners`, which allows no network at all. It runs under gVisor (`runtimeClassName: gvisor`), and the client checks it reports a gVisor kernel before the checkout goes in. An admission policy holds every pod there to the rendered template: its image, one container, no token, no env, read-only root, emptyDir only, and at most 2 hours |
+| The Fates' runners | A fresh pod per Fate and review in `<namespace>-runners`, named `runner-<seat>`, so no pull request's code runs in a pod that holds a model key or the GitHub token. A set pinned to agents v0.1.4 or older is the exception: only Prudence uses her pod, and Constance's and Temperance's checks run in their own pods, though they get the same rights. The namespace allows no network at all. The pod runs under gVisor (`runtimeClassName: gvisor`), and the client checks it reports a gVisor kernel before the checkout goes in. An admission policy holds every pod there to the rendered template: its image, one container, no token, no env, read-only root, emptyDir only, and at most 2 hours |
 
 The cluster needs a `gvisor` RuntimeClass for the runner pods. bento has had it since bento PR 29;
-on a cluster without it the runner pod is refused at creation and Prudence's review fails.
+on a cluster without it the runner pod is refused at creation, and the Fates can run no commands.
 
 ## Wright seats
 
@@ -174,7 +174,7 @@ pushed a branch. A Claude Code wright is checked by render tests only so far, no
 ## The image
 
 `ghcr.io/tenishai/ergon:<version>` carries ergon, cabal, daedalus, the built-in Fates, Claude Code,
-kubectl (for Prudence's runner client) and `runner-exec` at `/opt/ergon-fates/runner-exec`.
+kubectl (for the Fates' runner clients) and `runner-exec` at `/opt/ergon-fates/runner-exec`.
 `<version>-dev` adds toolchain packs and pi for wright seats. The `image.yml` workflow publishes
 `:vX.Y.Z` when a `v*` tag is pushed, and `:main` plus the short sha when run by hand on main; a run on
 any other branch builds and scans but doesn't publish.

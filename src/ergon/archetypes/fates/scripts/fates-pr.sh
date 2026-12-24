@@ -8,8 +8,9 @@
 # (GIT_CONFIG_*). Only for the fetch: fates_fetch then resets the helper twice. In the
 # environment (fates_git_no_creds): any git the calling shell starts, the venv setup
 # included, has none. In the clone's config: git a seat starts inside the clone has none,
-# since daedalus exec.run drops GIT_CONFIG_*. A seat's git aimed at another repository
-# still reads HOME's gitconfig.
+# since runner-exec's probe env (PATH, HOME, TMPDIR, LANG and any proxy variables) drops
+# GIT_CONFIG_*. HOME there is the workspace's own home, so a seat's git reads no gitconfig
+# of the host's.
 fates_git_creds() {
   if [[ -n "${GH_TOKEN:-}" ]] && command -v gh >/dev/null; then
     local n=${GIT_CONFIG_COUNT:-0}
@@ -54,7 +55,7 @@ fates_fetch() {
   git -C "$work/src" diff "$FATES_MB" "$FATES_SHA" > "$work/diff.patch"
   fates_git_no_creds
   # The same reset in the clone's own config, read after the host's: a seat's git runs
-  # under daedalus exec.run, which keeps HOME but not GIT_CONFIG_* (PR 228 review).
+  # with a probe's env, which drops GIT_CONFIG_* (PR 228 review).
   git -C "$work/src" config credential.helper ''
 }
 
@@ -176,11 +177,27 @@ fates_recall_text() {
   printf '%s %s' "$title" "$paths"
 }
 
+# fates_runner_json [CMD]: the runner-exec prefix as a JSON list, for Temperance's or
+# Constance's <SEAT>_RUNNER, when it answers as another uid; empty otherwise, and that seat's
+# probes run as this user on a scratch copy (issue 266). CMD, split on spaces, replaces the
+# default sudo prefix. Prudence's launcher keeps its own inline probe, which also copies the
+# checkout (prudence/review-daedalus.sh).
+fates_runner_json() {
+  local -a runner=(sudo -n -u runner "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/runner-exec")
+  local probe a json="["
+  if [[ -n "${1:-}" ]]; then read -r -a runner <<<"$1"; fi
+  probe=$(env -u GH_TOKEN -u GITHUB_TOKEN "${runner[@]}" probe 2>/dev/null) || return 0
+  [[ "$probe" == "runner-exec: uid "* && "$probe" != "runner-exec: uid $(id -u) "* ]] || return 0
+  for a in "${runner[@]}"; do a=${a//\\/\\\\}; json+="\"${a//\"/\\\"}\","; done
+  printf '%s]' "${json%,}"
+}
+
 # fates_daedalus_python: the interpreter daedalus itself runs under, parsed from its
-# shebang (an env shebang like "#!/usr/bin/env python3" resolves to "python3"). Used both
-# for review_mcp.py's tool server (it needs a python with mcp installed — by default the
-# one daedalus runs under) and for fates_tier's lookup, so both run daedalus.tiers under
-# the same interpreter. FATES_PYTHON overrides it, for tests to supply a fake.
+# shebang (an env shebang like "#!/usr/bin/env python3" resolves to "python3"). Used for
+# the seats' tool servers, Prudence's review_mcp.py and Temperance's and Constance's
+# runner_mcp.py (each needs a python with mcp installed, by default the one daedalus runs
+# under), and for fates_tier's lookup, so it runs daedalus.tiers under the same interpreter.
+# FATES_PYTHON overrides it, for tests to supply a fake.
 fates_daedalus_python() {
   if [[ -n "${FATES_PYTHON:-}" ]]; then
     printf '%s\n' "$FATES_PYTHON"

@@ -8,17 +8,18 @@ that repo.
 
 | Seat | Kind | Checks | Can run |
 |---|---|---|---|
-| **Constance** | prepass | Every claim the PR makes agrees everywhere it appears (docs, comments, code) | A fixed read-only list: git, grep, cat, python3 and the like |
-| **Temperance** | prepass | What the diff claims is true: the assertions it adds, the behaviour it describes | The same read-only list |
-| **Prudence** | github_review | The code itself. She gets the last prepass seat's report in her brief and posts a tiered review on the PR | With `[fates] runner` set, anything, including the project's tests, through a runner identity with no credentials; with none, no commands |
+| **Constance** | prepass | Every claim the PR makes agrees everywhere it appears (docs, comments, code) | A fixed read-only list: git, grep, cat, python3 and the like, through the runner when `[fates] runner` is set, else as the seat's own user |
+| **Temperance** | prepass | What the diff claims is true: the assertions it adds, the behaviour it describes | The same list, the same way |
+| **Prudence** | github_review | The code itself. She gets the prepass seats' reports in her brief and posts a tiered review on the PR | With `[fates] runner` set, anything, including the project's tests, through a runner identity with no credentials; with none, no commands |
 
 ## A round, step by step
 
 The seats run one at a time, in the order `[cabal.review] seats_default` lists them (or a repo's
 own `seats`). cabal's default is Temperance, then Prudence. The example set file in
 [11 First install](11-first-install.md), `ergon init` and the Fates image put Constance first, so
-Temperance is the last prepass seat and her report is the one Prudence gets. That is the order
-drawn here:
+Temperance is the last prepass seat. With `--prepass-dir "{prepass_dir}"` in `prepare_command`, as
+those three write it, and cabal 0.9.0 or later, Prudence gets both reports. Without either she gets only
+the last one; the image leaves it out when `FATES_AGENTS` names v0.1.4 or older. That is the order drawn here:
 
 ```mermaid
 flowchart TD
@@ -109,9 +110,12 @@ Temperance's. A Fate can't write knowledge itself; lessons go in through the ope
 
 A PR under review is untrusted input, and all three Fates run commands on it. Under `ergon up`
 they all run as the operator's Unix user, so anything that user can read (the GitHub token, the
-Claude Code login) is in reach of a prompt injection in a diff. Give the token only the repos and
-permissions above, with an expiry. On Kubernetes, Prudence's runner pod has no network and no
-credentials, and each seat sees only its own part of the volume (see [08](08-ergon-on-kubernetes.md)).
+Claude Code login) is in reach of a prompt injection in a diff, unless `[fates] runner` names a user
+that holds none of it. Give the token only the repos and permissions above, with an expiry. The Fates
+image has such a user. On Kubernetes, with `runner = "pod"`, each Fate's runner pod has no network and no
+credentials, and each seat sees only its own part of the volume (see
+[08](08-ergon-on-kubernetes.md)). With no network, Prudence can't install a project's packages: she
+runs the tests that need none, and says in her review what she only traced by hand.
 
 ## The Fates image
 

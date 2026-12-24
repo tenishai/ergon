@@ -27,12 +27,12 @@ max_running = 1                    # one review at a time
 label = "ready-for-review"         # add this label to a PR to start a review
 watch_poll_seconds = 60
 github_token_env = "GH_TOKEN"
-seats_default = ["constance", "temperance", "prudence"]  # Prudence gets the last prepass seat's report: Temperance's
+seats_default = ["constance", "temperance", "prudence"]  # the review order
 seat_kinds = { constance = "prepass", temperance = "prepass", prudence = "github_review" }
 # The GitHub login Prudence posts as: whose review on the PR counts as hers. It must be the
 # account that owns the gh-token above. Default "prudence-tenishai".
 review_logins = { prudence = "<reviewer account login>" }
-prepare_command = ["env", "FATES_WORKSPACES=/data/fates/workspaces", "/data/fates/fates/agents-builtin/scripts/fates-dispatch.sh", "--prepare-only", "--notes", "{notes}", "--prepass", "{prepass}", "{seat}", "{repo}", "{pr}", "{sha}"]
+prepare_command = ["env", "FATES_WORKSPACES=/data/fates/workspaces", "/data/fates/fates/agents-builtin/scripts/fates-dispatch.sh", "--prepare-only", "--notes", "{notes}", "--prepass", "{prepass}", "--prepass-dir", "{prepass_dir}", "{seat}", "{repo}", "{pr}", "{sha}"]
 cleanup_command = ["env", "FATES_WORKSPACES=/data/fates/workspaces", "/data/fates/fates/agents-builtin/scripts/fates-cleanup.sh", "{workspace}"]
 
 # One table per repo the Fates watch. merge = false: they review, a person merges.
@@ -41,7 +41,7 @@ merge = false
 
 [fates]
 post = true                        # Prudence posts her review on the PR
-runner = "pod"                     # Prudence runs the PR's tests in a fresh gVisor pod
+runner = "pod"                     # each Fate runs the PR's code in its own fresh gVisor pod
 
 [[agent]]
 name = "constance"

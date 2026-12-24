@@ -42,13 +42,13 @@ so it can't be used to reach the cluster's or the house network's internal servi
 | cabal | | its seats' ports | with `[cabal] meter = true`, each metered seat's | yes: GitHub for the review engine, and the two Claude hosts when it meters a Claude Code seat | |
 | render Job | | | | yes: GitHub, when `[fates] agents` names a release tag to clone (the built-in Fates need none) | |
 | register Job | its port | | | | |
-| Constance, Temperance (gateway) | its port | | yes, unless metered | no | |
+| Constance, Temperance (gateway) | its port | | yes, unless metered | no | the API server, with `runner = "pod"` |
 | Prudence (gateway) | its port | | yes, unless metered | yes: GitHub, to read the PR and post her review | the API server, with `runner = "pod"` |
-| Constance, Temperance (Claude Code) | its port | | none | yes: only `api.anthropic.com`, `platform.claude.com` | |
+| Constance, Temperance (Claude Code) | its port | | none | yes: only `api.anthropic.com`, `platform.claude.com` | the API server, with `runner = "pod"` |
 | Prudence (Claude Code) | its port | | none | yes: GitHub, and the two Claude hosts | the API server, with `runner = "pod"` |
 | A wright (pi) | its port | | yes, unless metered | yes: GitHub, plus `ssh.github.com` with a push key | |
 | A wright (Claude Code) | its port | | none | yes: GitHub, plus `ssh.github.com` with a push key, and the two Claude hosts | |
-| Prudence's runner pod | nothing | | | nothing | its namespace denies all traffic |
+| A Fate's runner pod | nothing | | | nothing | its namespace denies all traffic |
 
 A gateway written by IP or hostname is reached by IP: `ergon render` resolves the gateway's `api_base` host and writes one
 `/32` rule per address with its port, and a gateway that moves to a new address needs a render and
@@ -118,7 +118,7 @@ What we've seen refused so far, and why it is fine to leave refused:
   its token permits. The token's own scope is what limits it.
 - **DNS is open.** Every pod can query kube-dns, which forwards upstream, so a pod can still leak
   data in DNS lookups.
-- **The API server needs its endpoint IP.** With `runner = "pod"`, Prudence's rule to the API
+- **The API server needs its endpoint IP.** With `runner = "pod"`, each Fate's rule to the API
   server is an IP block from `[deploy] api_server`. On k3s that must be the endpoint address and
   port (the node's IP and 6443), not the `kubernetes` Service's cluster IP. In bento that is the
   container's Docker IP, which changes if the container is recreated.

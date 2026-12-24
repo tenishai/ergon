@@ -228,6 +228,14 @@ def test_a_runner_with_a_release_that_cant_take_it_is_refused(tmp_path, release,
     assert "no ${PRUDENCE_RUNNER:-...} to set" in capsys.readouterr().err
 
 
+def test_a_release_whose_temperance_cant_take_the_runner_still_renders_and_says_so(tmp_path, release, home, caplog):
+    # agents v0.1.4 and earlier (the fixture): Prudence takes the runner, the other two can't.
+    p = set_file(tmp_path, release, extra='post = true\nrunner = ["sudo"]')
+    with caplog.at_level("WARNING"):
+        assert main(["fates", str(p)]) == 0
+    assert "temperance can't use [fates] runner" in caplog.text and "prudence can't" not in caplog.text
+
+
 def test_status_shows_the_pinned_release(tmp_path, release, home, capsys, monkeypatch):
     p = set_file(tmp_path, release)
     assert main(["fates", str(p)]) == 0

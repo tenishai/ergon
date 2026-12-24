@@ -5,5 +5,4 @@ This product includes software developed by tenish and the ergon contributors
 (https://github.com/tenishai/ergon).
 
 ergon is licensed under the MIT License. See LICENSE. That includes the files
-copied from tenishai/agents (src/ergon/archetypes/, image/runner-exec and
-image/runner.sudoers): their copyright holder licenses them under MIT here.
+copied from tenishai/agents (src/ergon/archetypes/ and image/runner.sudoers): their copyright holder licenses them under MIT here.

@@ -26,22 +26,35 @@ model:
 transports:
   - kind: cli
 tools:
+  provider: mcp
+  servers:
+    # Probes run through runner-exec (issue 266): as the runner user, which holds no token or
+    # model key, when the launcher sets TEMPERANCE_RUNNER; otherwise as this user on a scratch copy.
+    - name: runner
+      command: ["${TEMPERANCE_PYTHON:-python3}", "${TEMPERANCE_HOME:-.}/../scripts/runner_mcp.py", "TEMPERANCE"]
+      env:
+        TEMPERANCE_RUNNER: "${TEMPERANCE_RUNNER:-}"
+        TEMPERANCE_LOCAL_RUNNER: "${TEMPERANCE_LOCAL_RUNNER:-1}"
+        TEMPERANCE_WORKSPACES: "${TEMPERANCE_WORKSPACES:-}"
+        # Read-only probes. She runs no suite and installs nothing, so no test runner,
+        # package manager or shell is on this list.
+        TEMPERANCE_COMMANDS: '["git", "grep", "sed", "awk", "find", "ls", "cat", "head", "tail", "wc", "sort", "uniq", "diff", "sqlite3", "python3"]'
+        TEMPERANCE_SETUP: none
+        # She may share the runner user with Prudence, whose reviews reap would kill.
+        TEMPERANCE_REAP: "0"
+        TEMPERANCE_EXEC_TIMEOUT: "${TEMPERANCE_EXEC_TIMEOUT:-60}"
   # Each task names its workspace, a folder under this parent holding src/ (the checkout);
   # prepass-daedalus.sh passes it with --metadata, cabal with the task (agents#171).
   workspace:
     parent: "${TEMPERANCE_WORKSPACES:-.}"
+  # Which checkout runner.run copies: the task's own.
+  bind:
+    runner.run: {workspace: daedalus_workspace}
   builtin:
     files:
       roots: ["{workspace}/src"]
       max_bytes: "${TEMPERANCE_READ_BYTES:-40000}"
-    exec:
-      # Read-only probes. She runs no suite and installs nothing (persona.md), so no test
-      # runner, package manager or shell is on this list. Not a boundary: python3 and git
-      # can still write, but only into a throwaway clone.
-      roots: ["{workspace}/src"]
-      commands: [git, grep, sed, awk, find, ls, cat, head, tail, wc, sort, uniq, diff, sqlite3, python3]
-      timeout: "${TEMPERANCE_EXEC_TIMEOUT:-60}"
-  allow: ["files.read", "files.list", "files.search", "exec.run"]
+  allow: ["files.read", "files.list", "files.search", "runner.run"]
   max_steps: "${TEMPERANCE_MAX_STEPS:-60}"
   on_exhausted: "${TEMPERANCE_ON_EXHAUSTED:-wrap_up}"
   context_tokens: "${TEMPERANCE_CONTEXT_TOKENS:-1000000000}"
@@ -53,7 +66,7 @@ memory:
 approvals:
   ceiling:
     write: false
-    exec: true
+    exec: false
 engine:
   claude_code:
     builtin_tools: []   # her tools are the ones above; Claude Code's own stay off

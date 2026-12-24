@@ -116,7 +116,8 @@ set is exact and written down, so moving one is a reviewed change.
   `prudence/review-daedalus.sh`, `scripts/fates-pr.sh`) and techne's hook launcher are bash
   or POSIX shell. Inside a Linux container they run unchanged; natively on Windows they
   would need rewriting.
-- **Isolation for Prudence's test runs.** She runs the pull request's tests (`exec.run`).
+- **Isolation for the Fates' commands.** Prudence runs the pull request's tests, and Temperance and
+  Constance can start its Python files.
   On a native install that is the PR author's code running as the user. For the user's own
   repos that is acceptable; for a stranger's PR, the container is the safe mode. The native
   laptop tier should say so and default to review without test execution on repos the user

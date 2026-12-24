@@ -1,7 +1,7 @@
 """`ergon render`: a set as Kubernetes manifests (ergon render design, step 3).
 
 The set is the step-2 shape that passed on the scratch bento: three Fates on the gateway,
-Prudence posting, and her runner in a pod.
+Prudence posting, and their runners in pods.
 """
 import json
 import os
@@ -16,12 +16,13 @@ import yaml
 from ergon import EX_CONFIG, fates
 from ergon.cli import main
 from ergon.config import ConfigError, load
-from ergon.k8s import NOT_INTERNET, RUNNER_POD, Render, write
+from ergon.k8s import NOT_INTERNET, Render, runner_pod, write
 from ergon.state import StateDir
 
 from test_fates import home, release  # noqa: F401  (fixtures)
 
 IMAGE = "ghcr.io/tenishai/ergon:0.2.0"
+RUNNER_POD = runner_pod("prudence")
 KEY_MARK = "sk-MARKER-model-key-never-rendered"
 
 
@@ -106,7 +107,7 @@ def test_no_secret_value_is_ever_rendered(tmp_path, release, home):
     assert "kind: Secret\n" not in text  # named, never written
 
 
-def test_only_prudence_mounts_the_github_token_and_only_prudence_has_a_service_account(tmp_path, release, home):
+def test_only_prudence_mounts_the_github_token_and_only_the_fates_have_service_accounts(tmp_path, release, home):
     _, files = rendered(tmp_path, release)
     specs = pod_specs(files)
     for name, spec in specs.items():
@@ -115,8 +116,8 @@ def test_only_prudence_mounts_the_github_token_and_only_prudence_has_a_service_a
         env_github = any(e.get("valueFrom", {}).get("secretKeyRef", {}).get("name") == "fates-github"
                          for c in spec["containers"] for e in c.get("env", []))
         assert env_github == (name in ("cabal", "fates-render")), name  # cabal's watch, the Job's clone
-        if name == "prudence":
-            assert spec["serviceAccountName"] == "prudence"
+        if name in fates.SEATS:
+            assert spec["serviceAccountName"] == name  # its own runner pod (test_each_fate_gets_a_runner_pod...)
         else:
             assert spec["automountServiceAccountToken"] is False
     (prudence,) = specs["prudence"]["containers"]
@@ -153,7 +154,7 @@ def test_cabal_listens_on_the_pod_network_with_the_sets_groups(tmp_path, release
 
 def test_the_runner_pod_template_and_the_admission_policy_agree(tmp_path, release, home):
     _, files = rendered(tmp_path, release)
-    (client,) = [d for d in by_kind(files, "ConfigMap") if d["metadata"]["name"] == "fates-runner-client"]
+    (client,) = [d for d in by_kind(files, "ConfigMap") if d["metadata"]["name"] == "fates-runner-client-prudence"]
     pod = json.loads(client["data"]["pod.json"])
     assert pod["metadata"]["name"] == RUNNER_POD
     assert pod["spec"]["automountServiceAccountToken"] is False
@@ -188,12 +189,36 @@ def test_the_runner_pod_template_and_the_admission_policy_agree(tmp_path, releas
     (binding,) = by_kind(files, "ValidatingAdmissionPolicyBinding")
     assert binding["spec"]["matchResources"]["namespaceSelector"]["matchLabels"] == {
         "kubernetes.io/metadata.name": "fates-runners"}
-    (role,) = by_kind(files, "Role")
-    exec_rule = next(r for r in role["rules"] if r["resources"] == ["pods/exec"])
-    assert exec_rule["resourceNames"] == [RUNNER_POD]
+    assert rules[0] == "object.metadata.name in ['runner-prudence', 'runner-temperance', 'runner-constance']"
 
 
-def test_runner_pod_points_prudences_bundle_at_the_mounted_client(tmp_path, release, home):
+def test_each_fate_gets_a_runner_pod_only_it_can_enter(tmp_path, release, home):
+    # agents issue 266: Temperance and Constance run a pull request's code too, so it must not run in
+    # their own pods, which hold a model key. One pod each: `init` replaces the seat's pod.
+    _, files = rendered(tmp_path, release)
+    roles = {d["metadata"]["name"]: d for d in by_kind(files, "Role")}
+    bindings = {d["metadata"]["name"]: d for d in by_kind(files, "RoleBinding")}
+    clients = {d["metadata"]["name"]: d for d in by_kind(files, "ConfigMap")}
+    egress = {d["metadata"]["name"]: d for d in by_kind(files, "NetworkPolicy")}
+    specs = pod_specs(files)
+    for seat in fates.SEATS:
+        pod = f"runner-{seat}"
+        named = [r for r in roles[pod]["rules"] if r["verbs"] != ["create", "list", "watch"]]
+        assert [r["resourceNames"] for r in named] == [[pod], [pod]]
+        assert bindings[pod]["subjects"] == [{"kind": "ServiceAccount", "name": seat, "namespace": "fates"}]
+        assert json.loads(clients[f"fates-runner-client-{seat}"]["data"]["pod.json"])["metadata"]["name"] == pod
+        assert specs[seat]["serviceAccountName"] == seat
+        (vol,) = [v for v in specs[seat]["volumes"] if v["name"] == "runner-client"]
+        assert vol["configMap"]["name"] == f"fates-runner-client-{seat}"
+        assert {"ipBlock": {"cidr": "172.17.0.7/32"}} in [t for r in egress[f"{seat}-egress"]["spec"]["egress"] for t in r["to"]]
+
+
+def test_a_set_without_prudence_still_gets_runner_pods(tmp_path, release, home):
+    _, files = rendered(tmp_path, release, seats=("temperance",))
+    assert [d["metadata"]["name"] for d in by_kind(files, "Role")] == ["runner-temperance"]
+
+
+def test_runner_pod_sets_the_mounted_client_as_the_runner(tmp_path, release, home):
     s = load(set_file(tmp_path, release))
     assert s.fates.runner_pod and s.fates.runner == (fates.RUNNER_POD_CLIENT,)
 
@@ -292,6 +317,19 @@ def test_the_runner_client_makes_a_fresh_pod_then_execs_runner_exec(tmp_path):
     assert lines[5] == f"-n fates-runners exec {RUNNER_POD} -- /opt/ergon-fates/runner-exec run --timeout 30 -- python3 -V"
 
 
+def test_the_runner_client_passes_a_seat_s_workspace_to_runner_exec(tmp_path):
+    # Temperance's and Constance's tool server puts `--ws ws-<seat>` before the command.
+    calls, _, run = runner_client(tmp_path)
+    assert run("--ws", "ws-temperance", "init", "--setup", "none").returncode == 0
+    assert run("--ws", "ws-temperance", "run", "--", "git", "log").returncode == 0
+    lines = calls.read_text().splitlines()
+    assert any(line == f"-n fates-runners create -f {tmp_path / 'client' / 'pod.json'}" for line in lines)
+    assert "stdin exec: tar" in lines
+    execs = [line.split("runner-exec ")[1] for line in lines if "runner-exec " in line]
+    assert execs == ["--ws ws-temperance init --setup none", "--ws ws-temperance run -- git log"]
+    assert run("--ws", "ws-temperance").returncode == 2
+
+
 def test_the_runner_client_refuses_a_pod_that_is_not_on_gvisor(tmp_path):
     # The admission policy holds the spec to runtimeClassName gvisor; a cluster whose "gvisor"
     # class runs something else would still pass it. The kernel the pod reports decides.
@@ -388,8 +426,8 @@ def test_egress_is_denied_by_default_and_opened_per_role(tmp_path, release, home
         "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
                 "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
         "ports": [{"port": 53, "protocol": "UDP"}, {"port": 53, "protocol": "TCP"}]}])
-    assert p["constance-egress"] == egress(sel("constance"), [cabal, gateway])  # no internet at all
-    assert p["temperance-egress"] == egress(sel("temperance"), [cabal, gateway])
+    assert p["constance-egress"] == egress(sel("constance"), [cabal, gateway, api])  # no internet at all
+    assert p["temperance-egress"] == egress(sel("temperance"), [cabal, gateway, api])
     assert p["prudence-egress"] == egress(sel("prudence"), [cabal, gateway, proxy, api])
     assert p["fates-render-egress"] == egress(sel("fates-render"), [proxy])
     assert p["fates-register-egress"] == egress(sel("fates-register"), [cabal])  # cabal only: no internet

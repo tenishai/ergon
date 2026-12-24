@@ -7,8 +7,8 @@ numbers before relying on it.
 
 | Where | What | Shape |
 |---|---|---|
-| team server, container `bento` | A bento box. Its k3s also runs the Fates in namespace `fates` on Claude Code with the operator's Claude login (ergon PR 185), watching a scratch repo. A full round passed there on 2026-12-22, with Prudence's runner pod on gVisor | bento, plus standalone ergon on Kubernetes |
-| team server, container `bento-fates` | A scratch k3s on bento's recipe running the Fates on Claude Code with the operator's Claude login (ergon PR 185). No gVisor, so Prudence's runner pods can't start there | standalone ergon on Kubernetes |
+| team server, container `bento` | A bento box. Its k3s also runs the Fates in namespace `fates` on Claude Code with the operator's Claude login (ergon PR 185), watching a scratch repo. A full round passed there on 2026-12-22, with Prudence's runner pod on gVisor (before Temperance and Constance had theirs) | bento, plus standalone ergon on Kubernetes |
+| team server, container `bento-fates` | A scratch k3s on bento's recipe running the Fates on Claude Code with the operator's Claude login (ergon PR 185). No gVisor, so the Fates' runner pods can't start there | standalone ergon on Kubernetes |
 | team server, `gateway-litellm-1` | The LiteLLM model gateway (`:4000`), with a budgeted key per use (`fates`, `wrights`). The `fates` key is nearly spent, which is why reviews moved to Claude Code | |
 | a laptop | The wright set under `ergon up`: a primus, three wrights and the three Fates on Claude Code. It reviews ergon PRs until the deployed Fates take over | `ergon up` |
 
@@ -20,7 +20,7 @@ numbers before relying on it.
 - The Fates built into ergon (`src/ergon/archetypes/fates/`), used when `[fates]` names no
   agents tag; cabal's review engine with the merge gate.
 - `ergon render` and `ergon apply`: Fate and wright seats, deny-all egress through Smokescreen, a
-  register Job, Prudence's runner pods on gVisor. `[deploy] api_server` is read from the cluster
+  register Job, the Fates' runner pods on gVisor. `[deploy] api_server` is read from the cluster
   when left out. cabal and the Fate seats restart themselves when their config changes.
 - Fate seats on Claude Code with the operator's Claude login, one login per seat, and the move
   between a gateway and Claude Code. Wright seats on Claude Code render the same way (issue 45),
