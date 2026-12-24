@@ -7,7 +7,8 @@ developers are asked for) and returns a link to the plan's page.
 Only a person, on that page, approves it, and enters the GitHub token there, never in chat. The
 helper then carries the plan out with ergon's own render and apply, holding rights in ergon's two
 namespaces only (`ergon apply --namespaced-only`; bento made the namespaces and the admission
-policy from `ergon render --cluster-scoped`).
+policy from `ergon render --cluster-scoped`). Without ERGON_SETUP_API_SERVER it also reads the
+API server's EndpointSlices in namespace default.
 
 Five actions and no more: install ergon, remove it, add developers, remove developers, change
 the repos. A new plan replaces the open one, so an old plan can't be approved by mistake, and a
@@ -88,7 +89,7 @@ class Settings:
     set_name: str = DEFAULT_SET
     image: str = ""  # ergon's image, with a tag
     wright_image: str = ""  # default: image + "-dev"
-    api_server: str = ""  # "<ip>:<port>"; without it apply needs rights in namespace default
+    api_server: str = ""  # "<ip>:<port>"; without it each plan reads EndpointSlices in default
     max_workers: int = DEFAULT_MAX_WORKERS
     model_base: str = ""  # the box's own model, OpenAI-style, as pods reach it
     model_id: str = ""

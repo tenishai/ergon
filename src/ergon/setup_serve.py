@@ -79,7 +79,8 @@ def _schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
 
 
 TOOLS: list[dict[str, Any]] = [
-    {"name": "setup_status", "description": "What is installed on this box, what is missing, and the limits. Read only.",
+    {"name": "setup_status", "description": "Whether ergon is installed on this box: its repos, developers and engine, any "
+     "open plan, what's missing, and the limits. Read only.",
      "inputSchema": _schema({}, [])},
     {"name": "propose_plan", "description": "Write a plan for a change to ergon. Changes nothing in the cluster until a "
      "person approves it on the page it links to. A new plan replaces the open one.",

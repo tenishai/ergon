@@ -11,7 +11,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   the model proposes a plan it can't approve. The person approves it on a page and enters the
   GitHub token there, never in chat. The plan installs or removes ergon, adds or removes
   developers, or changes the repos, on the box's own model or on Claude Code. The helper holds
-  rights in ergon's two namespaces only, and can store secrets through sero. See
+  rights in ergon's two namespaces only (given the API server's address, which bento passes), and
+  can store secrets through sero. See
   `docs/setup-helper.md`.
 - `ergon render --cluster-scoped` prints only a set's namespaces and admission policy, for whoever
   holds cluster rights; `ergon apply --namespaced-only` puts in the rest, so a namespaced

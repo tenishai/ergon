@@ -3,7 +3,8 @@
 The setup helper lets someone set up ergon in a bento by asking for it in chat. The model can read
 what's installed and propose a plan; it can't change the cluster. A person approves the plan on a web page and
 types any token there, never in chat. Then the helper writes the set file and runs `ergon render`
-and `ergon apply`, using rights in ergon's two namespaces only.
+and `ergon apply`, using rights in ergon's two namespaces only (plus read on the API server's
+EndpointSlices when `ERGON_SETUP_API_SERVER` isn't set; bento sets it).
 
 bento runs the helper for you: in namespace `ergon-setup`, Service `ergon-setup`, port 8090
 inside the cluster. From the box's own machine it's reached through bento's front door, at
@@ -138,7 +139,10 @@ The image needs `kubectl` on `PATH`, PyYAML, joserfc and cryptography.
 
 The helper runs as ServiceAccount `ergon-setup:ergon-setup`. It holds no cluster-wide rights:
 bento applies the cluster-scoped part of the set (the two namespaces and the runner admission
-policy), which `ergon render <set file> --profile all --cluster-scoped` prints.
+policy), which `ergon render <set file> --profile all --cluster-scoped` prints. With
+`ERGON_SETUP_API_SERVER` set, as bento sets it, the rights below are all it needs. Without it, add
+get and list on `endpointslices` (API group `discovery.k8s.io`) in namespace `default`, which is
+where each plan reads the API server's address.
 
 In `<set>` it needs every verb on configmaps, services, serviceaccounts, secrets,
 persistentvolumeclaims, pods, deployments, jobs, networkpolicies, roles and rolebindings, plus get
