@@ -29,8 +29,9 @@ class FakeKubectl(k8s_apply.Kubectl):
     FailedCreate messages, and `pods` maps a Job to its pods (name, owner uid, waiting reason)."""
 
     def __init__(self, *, exists=True, secrets=(), diff_rest=0, jobs=None, tasks=(), drain_rc=0, get_fails=(),
-                 outcomes=None, cancel_rc=0, draining=False, events=None, pods=None):
+                 outcomes=None, cancel_rc=0, draining=False, events=None, pods=None, values=None):
         super().__init__(["kubectl"])
+        self.values = dict(values or {})  # what each Secret holds, for apply's in-memory compare
         self.get_fails = set(get_fails)  # objects whose `get` fails with something other than NotFound
         self.exists, self.secrets, self.diff_rest = exists, set(secrets), diff_rest
         self.jobs = jobs if jobs is not None else {"fates-render": (True, 0), "fates-register": (True, 0)}
@@ -50,6 +51,9 @@ class FakeKubectl(k8s_apply.Kubectl):
 
     def _answer(self, args, stdin):
         a = list(args)
+        if any(x.startswith("go-template={{if .data}}{{index .data") for x in a):
+            v = self.values.get(a[a.index("get") + 1].removeprefix("secret/"))
+            return 0, (base64.b64encode(v).decode() if v is not None else "")
         if "cbl" in a:
             cmd = a[a.index("cbl") + 1:]
             if cmd[:1] == ["tasks"]:
@@ -183,7 +187,8 @@ def test_a_directory_that_isnt_the_current_render_is_refused(setup):
 
 
 def test_nothing_changed_runs_no_job_and_asks_cabal_nothing(setup, capsys):
-    k = FakeKubectl(secrets={"fates-cabal"}, tasks=[{"target_agent": "temperance", "task_id": "t1"}])
+    k = FakeKubectl(secrets={"fates-cabal"}, tasks=[{"target_agent": "temperance", "task_id": "t1"}],
+                    values={"fates-github": GH_MARK.encode()})  # the cluster already holds the token
     assert go(setup, k) == 0
     assert not k.ran("cbl") and not k.ran("delete") and not k.ran("logs")
     assert "Job/fates-render" not in k.applied()

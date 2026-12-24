@@ -4,14 +4,14 @@ from __future__ import annotations
 import base64
 import http.server
 import json
-import sys
-from pathlib import Path
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -32,15 +32,71 @@ class Clock:
 
 
 class Runner:
-    """Records each command; every one succeeds."""
+    """Records each command; every one succeeds. It keeps what a Secret stored through it holds
+    (`values`), the generations ConfigMap (`gens`), and whether cabal runs (`running`)."""
 
-    def __init__(self) -> None:
+    def __init__(self, running: bool = False, values: dict | None = None) -> None:
         self.calls: list[tuple[list[str], bytes | None, dict | None]] = []
+        self.running, self.values, self.gens = running, dict(values or {}), {}
+        self.awaiting: dict[str, str] = {}  # the ConfigMap's "<secret>.awaiting" entries
+        self.versions: dict[str, int] = {}  # each Secret's resourceVersion
+        self.cm_version = 1
 
     def __call__(self, argv, stdin, env=None):
         self.calls.append((argv, stdin, env))
-        out = f"{argv[4]}\n".encode() if argv[:1] == ["kubectl"] and "get" in argv else b""
-        return subprocess.CompletedProcess(argv, 0, out, b"")
+        if argv[:1] == ["kubectl"] and "get" in argv:
+            obj = argv[argv.index("get") + 1]
+            if any(x.startswith("go-template={{if .data}}{{index .data") for x in argv):
+                v = self.values.get(obj.removeprefix("secret/"))
+                out = base64.b64encode(v) if v is not None else b""
+            elif obj.startswith("configmap/"):
+                data = {**{k: str(v) for k, v in self.gens.items()}, **self.awaiting}
+                out = json.dumps({"metadata": {"resourceVersion": str(self.cm_version)}, "data": data}).encode() \
+                    if data else b""
+            elif "jsonpath={.metadata.resourceVersion}" in argv:
+                out = str(self.versions.get(obj.removeprefix("secret/"), 1)).encode()
+            elif obj == "deploy/cabal":
+                out = b"deployment.apps/cabal\n" if self.running else b""
+            elif obj.startswith("secret/") and argv[-2:] == ["-o", "name"]:
+                out = f"{obj}\n".encode() if obj.removeprefix("secret/") in self.values else b""
+            else:
+                out = f"{argv[4]}\n".encode()
+            return subprocess.CompletedProcess(argv, 0, out, b"")
+        if argv[:2] == ["kubectl", "create"] or argv[:2] == ["kubectl", "replace"]:
+            doc = json.loads(stdin)
+            self.cm_version += 1
+            self.gens = {k: int(v) for k, v in doc["data"].items() if not k.endswith(".awaiting")}
+            self.awaiting = {k: v for k, v in doc["data"].items() if k.endswith(".awaiting")}
+        if argv[:3] == ["kubectl", "apply", "-f"] and stdin and stdin.startswith(b"{"):
+            doc = json.loads(stdin)
+            if doc["kind"] == "Secret":
+                name = doc["metadata"]["name"]
+                self.values[name] = base64.b64decode(next(iter(doc["data"].values())))
+                self.versions[name] = self.versions.get(name, 1) + 1
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+
+def eso(runner, http):
+    """Wrap a fake sero lane so a sync puts the path's value into the Secret, as External Secrets
+    would: the helper waits for a replaced token to arrive before anything restarts for it."""
+    stored: dict[str, dict] = {}
+    specs: dict[str, tuple] = {}  # each ExternalSecret's spec as last synced
+
+    def call(url, body, tok, method):
+        rc = http(url, body, tok, method)
+        route = url.rsplit("/", 1)[1]
+        if route == "secrets" and method != "DELETE" and "values" in body:
+            stored[body["path"]] = body["values"]
+        elif route == "sync" and method != "DELETE" and body.get("path") in stored:
+            # External Secrets rereads at once only for a new or changed ExternalSecret; the same
+            # spec again waits for its refreshInterval (an hour).
+            spec = (body["path"], body.get("refresh_interval"))
+            if specs.get(body["name"]) != spec or body["name"] not in runner.values:
+                runner.values[body["name"]] = next(iter(stored[body["path"]].values())).encode()
+                runner.versions[body["name"]] = runner.versions.get(body["name"], 1) + 1
+            specs[body["name"]] = spec
+        return rc
+    return call
 
 
 def settings(tmp_path, **kw):
@@ -201,12 +257,13 @@ class RenderingRunner(Runner):
     def __init__(self, fail: str = "", code: int = 1, existing: tuple[str, ...] = ()) -> None:
         super().__init__()
         self.fail, self.code, self.existing = fail, code, existing
+        self.err = b""  # what the failing step prints; default: a line with values it must not show
 
     def __call__(self, argv, stdin, env=None):
         from ergon import k8s
         if argv[:2] == [sys.executable, "-c"] and argv[3:4] == [self.fail]:
             self.calls.append((argv, stdin, env))
-            err = f"Error from server: secret {self.LEAK} in a kubectl line; token {TOKEN}".encode()
+            err = self.err or f"Error from server: secret {self.LEAK} in a kubectl line; token {TOKEN}".encode()
             return subprocess.CompletedProcess(argv, self.code, b"", err)
         if argv[-4:] == ["get", "secrets", "-o", "name"]:
             self.calls.append((argv, stdin, env))
@@ -266,6 +323,7 @@ def test_removing_deletes_what_was_made_and_never_the_helpers_own_rights(tmp_pat
     assert ("Secret", "ergon-serve") not in gone  # bento's
     secrets = {n for k, n in gone if k == "Secret"}
     assert (("PersistentVolumeClaim", "ergon-data") in gone) is delete_data
+    assert (("ConfigMap", "ergon-secret-generations") in gone) is delete_data  # the Secrets' generations
     # Only the Secrets it recorded making, by name, never by prefix.
     # With developers the set is metered, so apply made each seat's meter key too.
     meter = {f"ergon-meter-{n}" for n in ("constance", "temperance", "prudence", "developer-1")}
@@ -417,7 +475,7 @@ def test_with_sero_the_token_and_push_key_go_through_its_lane(tmp_path):
                               sero_namespace="ergon", sero_person="rich@example"),
                      setup.Store(tmp_path / "state", Clock()), runner=runner, background=False,
                      github=lambda token: {"login": "reviewer-bot"}, probe=lambda url: "ready",
-                     http=lambda url, body, tok, method: sent.append((url, body, tok)) or methods.append(method) or 200)
+                     http=eso(runner, lambda url, body, tok, method: sent.append((url, body, tok)) or methods.append(method) or 200))
     pid = h.propose("install_ergon", ["acme/shop"], 2)["plan_id"]
     assert h.approve(pid, "operator", engine="box", github_token=TOKEN)["state"] == setup.DONE
     routes = [(u.rsplit("/", 1)[1], b["path"], b.get("name")) for u, b, _ in sent]
@@ -529,10 +587,37 @@ def test_scrub_hides_token_and_key_shaped_text_and_known_values():
 def test_a_busy_cabal_changes_nothing_and_the_record_stays(tmp_path):
     h, runner = rendering_helper(tmp_path)
     h.approve(h.propose("install_ergon", ["acme/shop"])["plan_id"], "a@b", github_token=TOKEN, engine="claude")
-    runner.fail, runner.code = "apply", setup.EX_BUSY
+    runner.fail, runner.code, runner.err = "apply", setup.EX_BUSY, BUSY
     got = h.approve(h.propose("change_repos", ["acme/other"])["plan_id"], "a@b")
     assert got["state"] == setup.FAILED and "tasks running" in got["steps"][-1]
     assert h.status()["repos"] == ["acme/shop"]  # what the cluster still runs
+
+
+#: What `ergon apply` prints when it refuses a busy set, and when its drain times out.
+BUSY = (b"ergon: ergon has 1 task(s) running; applying would change the set under them:\n"
+        b"  prudence: task t1 (working)\nLet them finish with --drain, or apply now with --force (they fail).\n")
+DRAIN_TIMEOUT = b"ergon: 1 task(s) still running after 600s, or the drain failed (); not applying.\n"
+
+
+def test_apply_that_couldnt_ask_cabal_says_so_not_that_tasks_run(tmp_path):
+    h, runner = installed(tmp_path)
+    runner.fail, runner.code = "apply", setup.EX_BUSY
+    runner.err = b"ergon: can't ask cabal for its running tasks (pod not ready). Apply anyway with --force.\n"
+    got = h.approve(h.propose("change_repos", ["acme/other"])["plan_id"], "a@b")
+    last = got["steps"][-1]
+    assert got["state"] == setup.FAILED and "apply failed (exit 75)" in last and "tasks running" not in last
+    assert "can't ask cabal" in h.store.read()["plans"][got["plan_id"]]["steps"][-1]["detail"]
+
+
+def test_another_exit_75_from_apply_says_what_failed_not_that_reviews_ran(tmp_path):
+    h, runner = installed(tmp_path)
+    runner.fail, runner.code = "apply", setup.EX_BUSY
+    runner.err = b"ergon: can't read configmap ergon-secret-generations in ergon: connection refused\n"
+    got = h.approve(h.propose("change_repos", ["acme/other"])["plan_id"], "a@b", github_token=NEW_TOKEN)
+    last = got["steps"][-1]
+    assert got["state"] == setup.FAILED and "apply failed (exit 75)" in last and "reviews" not in last
+    # The real cause goes on the page (the step's detail), not to the model.
+    assert "connection refused" in h.store.read()["plans"][got["plan_id"]]["steps"][-1]["detail"]
 
 
 def test_sero_without_a_persons_email_stops_before_anything_is_sent(tmp_path):
@@ -553,9 +638,9 @@ def test_every_sero_call_including_an_unsync_names_the_approver(tmp_path):
     token_file.write_text("t")
     calls = []
     h = setup.Helper(settings(tmp_path, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
-                              sero_namespace="ergon"), setup.Store(tmp_path / "state", Clock()), runner=Runner(),
+                              sero_namespace="ergon"), setup.Store(tmp_path / "state", Clock()), runner=(runner := Runner()),
                      background=False, github=lambda token: {"login": "x"}, probe=lambda url: "ready",
-                     http=lambda url, body, tok, method: calls.append((method, body["acting_email"])) or 200)
+                     http=eso(runner, lambda url, body, tok, method: calls.append((method, body["acting_email"])) or 200))
     h.approve(h.propose("install_ergon", ["acme/shop"], 2)["plan_id"], "pat@example", engine="box", github_token=TOKEN)
     h.approve(h.propose("remove_developers", None, 1)["plan_id"], "sam@example")
     assert ("DELETE", "sam@example") in calls
@@ -626,10 +711,10 @@ def test_delete_data_with_sero_deletes_the_values_in_sero_too(tmp_path):
     token_file.write_text("t")
     calls = []
     h = setup.Helper(settings(tmp_path, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
-                              sero_namespace="ergon"), setup.Store(tmp_path / "state", Clock()), runner=Runner(),
+                              sero_namespace="ergon"), setup.Store(tmp_path / "state", Clock()), runner=(runner := Runner()),
                      background=False, github=lambda token: {"login": "x"}, probe=lambda url: "ready",
-                     http=lambda url, body, tok, method: calls.append((method, url.rsplit("/", 1)[1],
-                                                                       body.get("path"), body.get("name"))) or 200)
+                     http=eso(runner, lambda url, body, tok, method: calls.append((method, url.rsplit("/", 1)[1],
+                                                                       body.get("path"), body.get("name"))) or 200))
     h.approve(h.propose("install_ergon", ["acme/shop"], 1)["plan_id"], "pat@example", engine="box", github_token=TOKEN)
     calls.clear()
     h.approve(h.propose("remove_ergon")["plan_id"], "pat@example", delete_data=True)
@@ -646,10 +731,12 @@ def test_delete_data_with_sero_deletes_the_values_in_sero_too(tmp_path):
 def _sero_helper(tmp_path, sent):
     token_file = tmp_path / "sero-token"
     token_file.write_text("t")
+    runner = Runner()  # External Secrets puts each synced value in its Secret (eso)
     return setup.Helper(settings(tmp_path, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
-                                 sero_namespace="ergon"), setup.Store(tmp_path / "state", Clock()), runner=Runner(),
+                                 sero_namespace="ergon"), setup.Store(tmp_path / "state", Clock()), runner=runner,
                         background=False, github=lambda token: {"login": "x"}, probe=lambda url: "ready",
-                        http=lambda url, body, tok, method: sent.append((method, url.rsplit("/", 1)[1], body)) or 200)
+                        http=eso(runner, lambda url, body, tok, method:
+                                 sent.append((method, url.rsplit("/", 1)[1], body)) or 200))
 
 
 def _stored_keys(sent):
@@ -843,3 +930,185 @@ def test_a_finished_plan_keeps_the_sentence_it_was_approved_with(tmp_path):
     assert h.approve(gone, "a@b")["state"] == setup.DONE
     assert h.plan_status(gone)["this_plan"].startswith("Removes ergon and its 2 developers.")
     assert "making 3." in setup_serve.plan_page(h, add, None, False).decode()
+
+
+NEW_TOKEN = "ghp_" + "NEWtoken0123456789abcdefNEWTOKEN0123"
+
+
+def applies(runner):
+    """The argv of each `ergon apply` the helper ran."""
+    return [argv for argv, _, _ in runner.calls if argv[:2] == [sys.executable, "-c"] and argv[3:4] == ["apply"]]
+
+
+def installed(tmp_path):
+    h, runner = rendering_helper(tmp_path)
+    h.approve(h.propose("install_ergon", ["acme/shop"])["plan_id"], "a@b", github_token=TOKEN, engine="claude")
+    runner.running = True  # cabal runs from here
+    runner.calls.clear()
+    return h, runner
+
+
+def test_a_first_install_stores_the_token_and_raises_no_generation(tmp_path):
+    h, runner = rendering_helper(tmp_path)
+    got = h.approve(h.propose("install_ergon", ["acme/shop"])["plan_id"], "a@b", github_token=TOKEN, engine="claude")
+    assert got["state"] == setup.DONE and runner.values["ergon-github"] == TOKEN.encode()
+    assert runner.gens == {} and "--drain" not in applies(runner)[-1]
+
+
+def test_the_same_token_again_stores_nothing_and_restarts_nothing(tmp_path):
+    h, runner = installed(tmp_path)
+    got = h.approve(h.propose("change_repos", ["acme/other"])["plan_id"], "a@b", github_token=TOKEN)
+    assert got["state"] == setup.DONE
+    assert any("the same as the one stored" in s for s in got["steps"])
+    assert runner.gens == {} and "--drain" not in applies(runner)[-1]
+    assert not [c for c in runner.calls if c[0] == ["kubectl", "apply", "-f", "-"] and b'"Secret"' in (c[1] or b"")]
+
+
+def test_a_new_token_raises_its_generation_before_it_is_stored_and_apply_drains(tmp_path):
+    h, runner = installed(tmp_path)
+    got = h.approve(h.propose("change_repos", ["acme/other"])["plan_id"], "a@b", github_token=NEW_TOKEN)
+    assert got["state"] == setup.DONE and runner.values["ergon-github"] == NEW_TOKEN.encode()
+    assert runner.gens == {"ergon-github": 1}
+    puts = [json.loads(c[1])["kind"] for c in runner.calls
+            if c[0][:2] in (["kubectl", "apply"], ["kubectl", "create"], ["kubectl", "replace"])
+            and (c[1] or b"").startswith(b"{")]
+    assert puts.index("ConfigMap") < puts.index("Secret")  # the debt is recorded before the value goes in
+    assert applies(runner)[-1][-3:] == ["--drain", "--timeout", str(setup.DRAIN_S)]
+    assert any("restart for the new one once running reviews finish" in s for s in got["steps"])
+    assert "were restarted, so they use the new GitHub token" in got["steps"][-1]
+    assert not h._owed()
+
+
+def test_a_new_token_with_reviews_still_running_says_it_is_stored_and_the_restart_owed(tmp_path):
+    h, runner = installed(tmp_path)
+    runner.fail, runner.code, runner.err = "apply", setup.EX_BUSY, DRAIN_TIMEOUT
+    got = h.approve(h.propose("change_repos", ["acme/other"])["plan_id"], "a@b", github_token=NEW_TOKEN)
+    assert got["state"] == setup.FAILED
+    last = got["steps"][-1]
+    assert "still running after 10 minutes" in last and "still use the old GitHub token" in last
+    assert "the next plan that installs or changes ergon restarts them" in last
+    assert runner.gens == {"ergon-github": 1} and h._owed()  # owed: the next apply sees the reader's stamp lag
+    assert NEW_TOKEN not in json.dumps(got)
+    # The next plan, with no token, drains too, so the restart it owes waits for reviews, not refuses.
+    runner.fail = ""
+    got = h.approve(h.propose("change_repos", ["acme/shop"])["plan_id"], "a@b")
+    assert got["state"] == setup.DONE and applies(runner)[-1][-3:] == ["--drain", "--timeout", str(setup.DRAIN_S)]
+    assert not h._owed()
+
+
+def test_with_sero_a_new_token_waits_until_the_cluster_secret_holds_it(tmp_path, monkeypatch):
+    token_file = tmp_path / "sero-token"
+    token_file.write_text("t")
+    runner = Runner(running=True, values={"ergon-github": TOKEN.encode()})
+    synced = []
+
+    def lane(url, body, tok, method):  # External Secrets is slow: the value arrives on the third look
+        if url.endswith("/sync"):
+            synced.append(body["name"])
+        return 200
+    h = setup.Helper(settings(tmp_path, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
+                              sero_namespace="ergon", sero_person="p@example"),
+                     setup.Store(tmp_path / "state", Clock()), runner=runner, background=False,
+                     github=lambda token: {"login": "x"}, probe=lambda url: "ready", http=lane)
+    looks = []
+    real = setup.secret_value
+
+    def slow(k, ns, name, key):
+        looks.append(name)
+        if len(looks) >= 3:
+            runner.values[name] = NEW_TOKEN.encode()
+        return real(k, ns, name, key)
+    monkeypatch.setattr(setup, "secret_value", slow)
+    monkeypatch.setattr(setup.time, "sleep", lambda s: None)
+    h._wait_secret("ergon-github", key="token", expect=NEW_TOKEN.encode())
+    assert len(looks) == 3
+    runner.values["ergon-github"] = TOKEN.encode()
+    looks.clear()
+    monkeypatch.setattr(setup, "secret_value", real)
+    with pytest.raises(setup.SetupError, match="didn't hold it"):
+        h._wait_secret("ergon-github", timeout=0, key="token", expect=NEW_TOKEN.encode())
+
+
+def test_with_sero_a_token_that_arrives_late_is_restarted_for_only_once_it_has(tmp_path, monkeypatch):
+    import dataclasses
+    import itertools
+    h, runner = installed(tmp_path)
+    token_file = tmp_path / "sero-token"
+    token_file.write_text("t")
+    h.s = dataclasses.replace(h.s, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
+                              sero_namespace="ergon", sero_person="p@example")
+    h.http = lambda url, body, tok, method: 200  # sero takes it; External Secrets doesn't sync yet
+    clock = itertools.count(0, 50)
+    monkeypatch.setattr(setup.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(setup.time, "sleep", lambda s: None)
+    got = h.approve(h.propose("change_repos", ["acme/other"])["plan_id"], "p@example", github_token=NEW_TOKEN)
+    assert got["state"] == setup.FAILED and "didn't hold it" in got["steps"][-1]
+    # The generation went up before the store, with the Secret's version then and the old value's generation.
+    assert runner.gens == {"ergon-github": 1} and runner.awaiting == {"ergon-github.awaiting": "2:0"}  # the install wrote it once
+    assert h._owed() and h._awaited()
+    # A plan before it arrives drains, and says cabal and ergon serve still use the old token.
+    got = h.approve(h.propose("change_repos", ["acme/other"])["plan_id"], "p@example")
+    assert got["state"] == setup.DONE and applies(runner)[-1][-3:] == ["--drain", "--timeout", str(setup.DRAIN_S)]
+    assert "hasn't reached the cluster yet" in got["steps"][-1] and h._owed()
+    # Once External Secrets changes the Secret, the next plan restarts them and the debt is paid.
+    runner.values["ergon-github"], runner.versions["ergon-github"] = NEW_TOKEN.encode(), 3
+    got = h.approve(h.propose("change_repos", ["acme/shop"])["plan_id"], "p@example")
+    assert got["state"] == setup.DONE and "were restarted" in got["steps"][-1] and not h._owed()
+    assert NEW_TOKEN not in json.dumps(h.store.read())
+
+
+def test_a_token_that_differs_only_by_a_trailing_newline_is_the_same(tmp_path):
+    h, runner = installed(tmp_path)
+    runner.values["ergon-github"] = (TOKEN + "\n").encode()
+    got = h.approve(h.propose("change_repos", ["acme/other"])["plan_id"], "a@b", github_token=TOKEN)
+    assert got["state"] == setup.DONE and any("the same as the one stored" in s for s in got["steps"])
+    assert runner.gens == {}
+
+
+def _to_sero(h, tmp_path, runner, deliver=True):
+    """Switch an installed helper to sero, with External Secrets as the fake `eso` (or never syncing)."""
+    import dataclasses
+    token_file = tmp_path / "sero-token"
+    token_file.write_text("t")
+    h.s = dataclasses.replace(h.s, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
+                              sero_namespace="ergon", sero_person="p@example")
+    syncs: list[tuple[str, str]] = []
+
+    def lane(url, body, tok, method):
+        if url.endswith("/sync") and method != "DELETE":
+            syncs.append((body["name"], body["refresh_interval"]))
+        return 200
+    h.http = eso(runner, lane) if deliver else lane
+    return syncs
+
+
+def test_through_sero_a_replaced_token_is_synced_at_a_minute_then_back_at_an_hour(tmp_path, monkeypatch):
+    import itertools
+    h, runner = installed(tmp_path)
+    syncs = _to_sero(h, tmp_path, runner)
+    h._secret("ergon-github", "token", TOKEN, "p@example")  # its ExternalSecret exists, at an hour
+    syncs.clear()
+    clock = itertools.count(0, 50)  # a value that never comes fails fast, not after 120 s
+    monkeypatch.setattr(setup.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(setup.time, "sleep", lambda s: None)
+    got = h.approve(h.propose("change_repos", ["acme/other"])["plan_id"], "p@example", github_token=NEW_TOKEN)
+    assert got["state"] == setup.DONE and runner.values["ergon-github"] == NEW_TOKEN.encode()
+    # The same ExternalSecret again would wait for its hourly refresh; a changed interval doesn't.
+    assert [s for s in syncs if s[0] == "ergon-github"] == [("ergon-github", "1m"), ("ergon-github", "1h")]
+    assert "sero_fast" not in h.store.read() or h.store.read()["sero_fast"] == {}
+    assert "were restarted" in got["steps"][-1]
+
+
+def test_a_plan_stopped_with_an_external_secret_at_a_minute_puts_it_back_next_time(tmp_path, monkeypatch):
+    import itertools
+    h, runner = installed(tmp_path)
+    syncs = _to_sero(h, tmp_path, runner, deliver=False)
+    clock = itertools.count(0, 50)
+    monkeypatch.setattr(setup.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(setup.time, "sleep", lambda s: None)
+    got = h.approve(h.propose("change_repos", ["acme/other"])["plan_id"], "p@example", github_token=NEW_TOKEN)
+    assert got["state"] == setup.FAILED and syncs == [("ergon-github", "1m")]
+    assert h.store.read()["sero_fast"] == {"ergon-github": "apps/ergon/ergon-github"}
+    syncs.clear()
+    h.approve(h.propose("change_repos", ["acme/other"])["plan_id"], "p@example")
+    assert syncs[0] == ("ergon-github", "1h") and h.store.read()["sero_fast"] == {}

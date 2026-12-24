@@ -7,7 +7,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
@@ -52,8 +52,9 @@ class FakeCabal:
                 if path == "/admin/tasks/running":
                     return self._send(200, {"tasks": [t for t in fake.tasks.values() if t["state"] == "working"]})
                 if path == "/admin/conversations":
+                    want = parse_qs(urlsplit(self.path).query).get("state", [None])[0]
                     return self._send(200, {"conversations": [t for t in fake.tasks.values()
-                                                              if t["state"] == "input-required"]})
+                                                              if want is None or t["state"] == want]})
                 if path == "/reviews":
                     return self._send(200, {"runs": []})
                 return self._send(404, {"detail": "no"})
@@ -701,3 +702,29 @@ def test_start_works_schema_gives_request_ids_rule():
     tool = next(t for t in serve.TOOLS if t["name"] == "start_work")
     rid = tool["inputSchema"]["properties"]["request_id"]
     assert (rid["minLength"], rid["maxLength"]) == (8, 64) and serve.REQUEST_ID_RE.pattern == rid["pattern"]
+
+
+def test_a_task_waiting_for_a_free_developer_shows_in_progress_once(w):
+    # One developer, two jobs: cabal holds the second `scheduled` until the first ends.
+    start(w, brief="fix issue 3")
+    start(w, request_id="req-0002", brief="fix issue 4")
+    w.cabal.tasks["task-2"]["state"] = "scheduled"
+    assert _groups(w)["in_progress"] == [("task-1", "fix issue 3", "working"), ("task-2", "fix issue 4", "waiting")]
+    out, _ = call(w, "list_work")
+    (waiting,) = [i for i in out["sets"][0]["in_progress"] if i["key"] == "task-2"]
+    assert waiting["waiting_on"] == ["a free developer"]
+    w.cabal.tasks["task-2"]["state"] = "submitted"
+    assert [k for k, _, _ in _groups(w)["in_progress"]] == ["task-1", "task-2"]
+
+
+def test_a_waiting_task_older_than_the_lookback_still_shows(w, monkeypatch):
+    start(w, brief="fix issue 3")
+    w.cabal.tasks["task-1"]["state"] = "scheduled"
+    monkeypatch.setattr(serve, "CHAT_LOOKBACK", 0)  # the lookback asks about no task at all
+    assert _groups(w)["in_progress"] == [("task-1", "fix issue 3", "waiting")]
+
+
+def test_a_waiting_task_start_work_didnt_give_isnt_shown_as_waiting_for_a_developer(w):
+    # A [[schedule]]'s task waits for its start time, not for a developer.
+    w.cabal.tasks["sched-1"] = {"task_id": "sched-1", "state": "scheduled", "target_agent": "wright-a"}
+    assert _groups(w)["in_progress"] == []

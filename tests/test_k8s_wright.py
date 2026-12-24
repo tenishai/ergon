@@ -96,7 +96,9 @@ def test_a_wright_seat_runs_the_wright_image_on_its_rewritten_bundle(tmp_path, r
     assert env["HOME"] == home_dir and env["DAEDALUS_ENGINE"] == "pi"
     assert env["HTTPS_PROXY"].startswith("http://egress-proxy.")
     assert c["command"][-1].endswith(f"exec daedalus run {home_dir}/bundle")
-    assert [m["mountPath"] for m in c["volumeMounts"]] == [home_dir, "/bundle", "/ssh"]  # its own home only
+    assert [m["mountPath"] for m in c["volumeMounts"]] == [home_dir, "/bundle", "/ssh/key"]  # its own home only
+    # The push key by subPath: copied at start, so apply counts it as read then and rolls the wright.
+    assert c["volumeMounts"][-1]["subPath"] == "key"
     assert spec["automountServiceAccountToken"] is False
 
     data = bundle_data(files)

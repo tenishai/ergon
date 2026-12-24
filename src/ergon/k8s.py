@@ -18,7 +18,8 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
   are host paths, and a schedule may name a wright), and with a [serve] table, serve.toml, the
   set file `ergon serve` loads (every agent, no schedules; see fates_only);
 - per wright seat, a ConfigMap with its bundle as the pod runs it (Render.wright_bundle), which
-  the seat copies into its home on each start, and its push key's Secret when it has one;
+  the seat copies into its home on each start, and its push key's Secret when it has one
+  (mounted by subPath, since the seat copies it at start, so `ergon apply` restarts it for a new key);
 - a render Job that runs `ergon fates --bind-all` onto the PVC;
 - a register Job that registers each seat in cabal, skipping one already active at its address
   (k8s_register.py), with egress to cabal alone;
@@ -1038,7 +1039,9 @@ class Render:
                       f"cp {BUNDLE_MOUNT}/ssh_config {home}/.ssh/config",
                       f"cp {BUNDLE_MOUNT}/known_hosts {home}/.ssh/known_hosts",
                       f"install -m 600 /ssh/key {home}/.ssh/id"]
-            mounts.append({"name": "ssh", "mountPath": "/ssh", "readOnly": True})
+            # subPath: copied at start, so a replaced key restarts the wright (ergon apply
+            # counts a subPath mount as read at start).
+            mounts.append({"name": "ssh", "mountPath": "/ssh/key", "subPath": "key", "readOnly": True})
             volumes.append({"name": "ssh", "secret": {"secretName": ssh_secret(s, a), "defaultMode": 0o400,
                                                       "items": [{"key": "key", "path": "key"}]}})
         cmd = " && ".join([*steps, f"cd {home}", f"exec daedalus run {home}/bundle"])
