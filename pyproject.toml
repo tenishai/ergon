@@ -11,15 +11,15 @@ license = "MIT"
 requires-python = ">=3.12"
 # ergon's version set: exactly smoke/requirements.txt (tests/test_pins.py keeps the two
 # identical). CI resolves it from PyPI. daedalus's claude-code extra is for agents with
-# engine = "claude-code"; with kobo 0.3.86 it resolves to mcp 1.30 (issue 34). daedalus's pi extra
+# engine = "claude-code"; with kobo 0.3.137 it resolves to mcp 1.30 (issue 34). daedalus's pi extra
 # (mcp>=2.2, for the bridge that serves daedalus tools to pi) can't join it while kobo holds
 # mcp<2, so a pi agent here runs on pi's own tools only; with daedalus tools it fails, naming
 # the extra.
 dependencies = [
     "tenish-techne[vectors,security]==0.20.0",
     "tenish-cabal[memory]==0.7.1",
-    "tenish-daedalus[techne,a2a,claude-code]==0.18.0",
-    "tenish-kobo==0.3.86",
+    "tenish-daedalus[techne,a2a,claude-code]==0.19.1",
+    "tenish-kobo==0.3.137",
     # ergon serve checks sign-in tokens itself (signin.py); cabal needs it too, and
     # this pin is the version they resolve to today.
     "joserfc==1.8.0",

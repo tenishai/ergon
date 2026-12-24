@@ -6,7 +6,7 @@ This page runs a set under `ergon up`, the processes-on-one-machine shape. For K
 ## Install
 
 ergon (the distribution is `tenish-ergon`) pins the whole suite (cabal 0.7.1,
-techne 0.20.0, daedalus 0.18.0, kobo 0.3.86), and the suite comes from PyPI:
+techne 0.20.0, daedalus 0.19.1, kobo 0.3.137), and the suite comes from PyPI:
 
 ```sh
 uv tool install git+https://github.com/tenishai/ergon
