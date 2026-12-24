@@ -7,21 +7,13 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Security
 
-- **Temperance and Constance no longer run a pull request's code as the user holding the keys**
-  (agents issue 266). Their checks can start Python on the code under review. In the image they now run
-  as the `runner` user, as Prudence's already did. On Kubernetes with `[fates] runner = "pod"`, each of
-  the three gets its own runner pod, `runner-<seat>`, with no network, no token and gVisor. A set with no
-  `runner`, such as one `ergon init` writes for `ergon up`, still runs them as your own user, on a scratch copy.
-- **A Fate's mistyped `<SEAT>_RUNNER` or `<SEAT>_COMMANDS` refuses every command** (agents pull request 329).
+- **Temperance and Constance no longer run a pull request's code as the user holding the keys**. Their
+  checks can start Python on the code under review. In the image they now run as the `runner` user, as
+  Prudence's already did. On Kubernetes with `[fates] runner = "pod"`, each of the three gets its own
+  runner pod, `runner-<seat>`, with no network, no token and gVisor. A set with no `runner`, such as
+  one `ergon init` writes for `ergon up`, still runs them as your own user, on a scratch copy.
+- **A Fate's mistyped `<SEAT>_RUNNER` or `<SEAT>_COMMANDS` refuses every command**.
   Before, the seat ran its checks as its own user, or could run any program.
-
-### Upgrading
-
-- **If someone else applies your set's cluster-scoped part** (`ergon apply --namespaced-only`), have them
-  render and apply it again. The old admission policy allows only `runner-prudence`, so Constance's and
-  Temperance's runner pods would be refused. A full `ergon apply` does this itself.
-- `ergon apply` deletes nothing, so with `runner = "pod"` the old Role `runner`, RoleBinding
-  `prudence-runner` and ConfigMap `<set>-runner-client` stay. Nothing uses them; you can delete them.
 
 ### Added
 
@@ -59,60 +51,76 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   rule on its namespace and port instead of on the address it resolved to (a Service's cluster IP,
   which a network rule never matches on k3s), and that address leaves `NO_PROXY`; such an
   `api_base` needs an explicit port and a namespace other than the set's, or render refuses it.
+- **`ergon render` renders the token meter** (`[cabal] meter = true`). Each Claude Code seat and each
+  seat with a model sends its calls through cabal's meter, with a key `ergon apply` makes once per
+  seat (`<set>-meter-<seat>`). cabal hashes the keys at start, so no key or hash is in a rendered
+  file. A metered seat on a gateway has no network rule of its own to the gateway, so a budget on a
+  task, from `ergon run` or `start_work`, holds for it; a Claude Code seat keeps its way to the Claude
+  API for its login, so it could bypass the meter. cabal may reach the metered seats' gateways, and
+  when it meters a Claude Code seat it moves to `egress-proxy-github-claude` to reach the Claude API.
+  When apply makes a meter key for a set that already runs, it restarts cabal and that seat, which
+  read the key only at start. That restart counts as a change: with tasks running, apply is refused
+  (exit 75) and names what would restart, `--drain` waits for them, and `--force` goes ahead. Each
+  Deployment restarts at most once, and a drained cabal is drained again after it restarts.
+- **Render handles a model gateway written as a name.** A hostname is put in `NO_PROXY` on every pod
+  that has a proxy. A Service (`<svc>.<ns>.svc[.cluster.local]`) is reached by a rule on its namespace
+  and port, not on its cluster IP, which a network rule never matches on k3s. Such an `api_base` needs
+  an explicit port and a namespace other than the set's, or render refuses it.
 - **A rendered wright can run on Claude Code**, on the operator's Claude login, as a rendered Fate
-  can (issue 45). Give it `engine = "claude-code"`, no `model`, and an `engine.claude_code` table in
+  can. Give it `engine = "claude-code"`, no `model`, and an `engine.claude_code` table in
   its bundle. Its working dir moves into its home, its config dir is scrubbed to the login on each
   start, `ergon apply` says how to sign it in, and it reaches GitHub and the Claude hosts through
   `egress-proxy-github-claude`, which also allows `ssh.github.com` when it has a push key.
 - A wright's commits run the target repo's own commit checks (`scripts/check_*.sh`), as our own
   checkouts do: ergon points git's `core.hooksPath` at a loader it installs, through the agent's
-  environment under `ergon up` and `ergon run`, and through the seat's gitconfig when rendered. `ergon check` warns
-  about a local agent whose bundle doesn't pass the hooks path to its engine (issue 61).
+  environment under `ergon up` and `ergon run`, and through the seat's gitconfig when rendered. `ergon
+  check` warns about a local agent whose bundle doesn't pass the hooks path to its engine.
 
-- **The Work page** (issue 48): open `/work` on `ergon serve` in a browser to see what needs you, what
+- **The Work page**: open `/work` on `ergon serve` in a browser to see what needs you, what
   is in progress, what finished today and what each agent is doing. It is read-only and refreshes
   every 15 seconds. Programs still get JSON there, and always at `/work/api`.
-- **`ergon serve`** answers what a set is doing, for a person or a chat client (issues 48 and 49).
+- **`ergon serve`** answers what a set is doing, for a person or a chat client.
   `GET /work` returns the seats and the work, grouped as needs you, in progress and done today.
   `POST /mcp` is an MCP server with the same data as tools: `list_work`, `get_work` and
   `list_workers`. On loopback with no token and no sign-in, it refuses a request whose `Host` or
   browser `Origin` isn't loopback, and ignores an `Authorization` header. Anywhere else it needs
   `ERGON_SERVE_TOKEN` or a sign-in (below), and with either set, every request but `GET /healthz`
   and the sign-in pages says who is asking.
-- **`request_review` and `cancel`**, the first MCP tools that act (issue 50). A chat client can ask
+- **`request_review` and `cancel`**, the first MCP tools that act. A chat client can ask
   the Fates to review a pull request, or cancel a review or a task. The set file's new `[serve]`
   table limits them: which repos (`review_repos`, none by default), how many reviews may be open at
   once (`max_open_reviews`, default 2) and how many may start per day (`max_reviews_per_day`,
   default 10). The server enforces the limits, not the chat model.
-- **`start_work`, `answer` and `setup_status`** MCP tools (issue 51). `start_work` gives a worker
-  named in the new `[serve] work_targets` (a wright, or `group:<name>`) a task of its own, with a
-  token budget that cabal's meter enforces; it's refused while the set's meter is off. A budget is
-  at most `max_work_budget` (default 200,000 tokens), and at most `max_open_work` (default 2) of
-  its tasks are open at once. A retry with the same `request_id` returns the first task. A send whose
-  reply was lost says so (retry with the same `request_id`, not a new one) and holds a place until cabal shows its task, looked up by its context id; `cancel`
-  with `request:<request_id>` frees the place of one that never started. `list_workers` shows each set's `work_targets`. `answer`
-  replies to a task of one of the set's agents that stopped with a question. `setup_status` says
-  what a set has and lacks (cabal, GitHub tokens, the model, repos, workers, start_work) with the
-  next step for each gap; it never returns a secret, only where one goes and whether it's there.
+- **`start_work`, `answer` and `setup_status`** MCP tools. `start_work` gives a worker named in the
+  new `[serve] work_targets` (a wright, or `group:<name>`) a task of its own, with a token budget that
+  cabal's meter enforces; it's refused while the set's meter is off. A budget is at most
+  `max_work_budget` (default 200,000 tokens), and at most `max_open_work` (default 2) of its tasks are
+  open at once. A retry with the same `request_id` returns the first task. A send whose reply was lost
+  says so (retry with the same `request_id`, not a new one) and holds a place until cabal shows its
+  task, looked up by its context id; `cancel` with `request:<request_id>` frees the place of one that
+  never started. `list_workers` shows each set's `work_targets`. `answer` replies to a task of one of
+  the set's agents that stopped with a question. `setup_status` says what a set has and lacks (cabal,
+  GitHub tokens, the model, repos, workers, start_work) with the next step for each gap; it never
+  returns a secret, only where one goes and whether it's there.
 - **`ergon render` runs `ergon serve`** beside a set whose set file has a `[serve]` table:
   `40-serve.yaml`, with a Service on port 8090, a ServiceAccount that may only get and list the set's pods,
   egress to cabal, the API server and `egress-proxy`, and its token from `[serve] token_secret`.
   `ergon serve --bind-all` loads a set whose seats bind every interface, as rendered seats do.
 - **`ergon render` passes the sign-in** to a rendered `ergon serve`. The new `[serve]` keys are
-  `oidc_issuer`, `oidc_internal_url` (the provider as a Service in another namespace, written
-  with the provider pod's port; the pod may reach that namespace on that port only), `oidc_client_id` (default `ergon`), `oidc_secret` (a file holding the
-  client secret), `oidc_audiences` and `public_url`. `ergon apply` makes the Work page's session key
-  once and never replaces it. With a sign-in, `token_secret` is optional.
-- **Sign-in for `ergon serve`** through an OpenID Connect provider such as bento's Dex (issues 48
-  and 51). A chat client can send the person's own provider token, as Open WebUI does with
-  `system_oauth` (the token's `aud` must be in `ERGON_SERVE_OIDC_AUDIENCES`, by default the client
-  id), and a browser can sign in to the Work page and get a session cookie. A provider token is
-  checked against the provider's keys; the cookie is signed with ergon's own key. A review request
-  records who asked, and every write logs it. For now anyone the provider signs in may use every
-  tool. Set `ERGON_SERVE_OIDC_ISSUER` to turn it on, with `ERGON_SERVE_OIDC_CLIENT_SECRET`,
-  `ERGON_SERVE_PUBLIC_URL` and `ERGON_SERVE_SESSION_KEY`; in a rendered set, the `[serve]` keys above. The
-  shared `ERGON_SERVE_TOKEN` still works. The JSON and the MCP server also answer under `/work`
-  (`/work/api`, `/work/mcp`).
+  `oidc_issuer`, `oidc_internal_url` (the provider as a Service in another namespace, written with the
+  provider pod's port; the pod may reach that namespace on that port only), `oidc_client_id` (default
+  `ergon`), `oidc_secret` (a file holding the client secret), `oidc_audiences` and `public_url`.
+  `ergon apply` makes the Work page's session key once and never replaces it. With a sign-in,
+  `token_secret` is optional.
+- **Sign-in for `ergon serve`** through an OpenID Connect provider such as bento's Dex. A chat client
+  can send the person's own provider token, as Open WebUI does with `system_oauth` (the token's `aud`
+  must be in `ERGON_SERVE_OIDC_AUDIENCES`, by default the client id), and a browser can sign in to the
+  Work page and get a session cookie. A provider token is checked against the provider's keys; the
+  cookie is signed with ergon's own key. A review request records who asked, and every write logs it.
+  For now anyone the provider signs in may use every tool. Set `ERGON_SERVE_OIDC_ISSUER` to turn it
+  on, with `ERGON_SERVE_OIDC_CLIENT_SECRET`, `ERGON_SERVE_PUBLIC_URL` and `ERGON_SERVE_SESSION_KEY`;
+  in a rendered set, the `[serve]` keys above. The shared `ERGON_SERVE_TOKEN` still works. The JSON
+  and the MCP server also answer under `/work` (`/work/api`, `/work/mcp`).
 - The README describes the wrights and the primus beside the Fates, and the guide has a page on the
   wrights.
 
@@ -120,34 +128,31 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 - The Fates' tool servers start with ergon's own Python unless `[fates] python` names another. A bare
   `python3` often lacks the `mcp` package, which left a seat with no command tool.
-- ergon pins daedalus 0.19.1 (was 0.18.0) and kobo 0.3.137 (was 0.3.86) (issue 89). No set or bundle
+- ergon pins daedalus 0.19.1 (was 0.18.0) and kobo 0.3.137 (was 0.3.86). No set or bundle
   change is needed. An agent on a LiteLLM model can now open tools on demand (`tools.defer_over` in its
   bundle), which is off unless you set it.
-- The wright image's pi is 1.11.0, up from 1.10.0 (PR 56, with minimatch
-  11.0.13); a pi wright on it passed a live task.
+- The wright image's pi is 1.11.0, up from 1.10.0 (with minimatch 11.0.13); a pi wright on it passed a
+  live task.
 - A rendered Claude Code Fate's config dir is scrubbed of anything Claude Code would load: down to
   the login when the seat starts, and, in a set whose `[cabal.review]` has a `prepare_command`, its
   `CLAUDE.md`, settings, hooks, plugins and skills before each review. A review that took over a
-  seat could otherwise plant instructions or hooks there for that seat's later reviews (issue 47).
+  seat could otherwise plant instructions or hooks there for that seat's later reviews.
 
 - The rendered register Job's container mounts only cabal's home on the set's volume, the one
-  directory it reads and writes, instead of the whole volume (issue 42).
+  directory it reads and writes, instead of the whole volume.
 
 - `SECURITY.md` says which release gets fixes and what's in scope, now that ergon ships. The
   glossary lists the Fates in the order they run, and `init.py`'s docstring says the `--bento` set
   posts reviews.
 
-- A rendered set has one egress proxy per allowlist, so Constance and Temperance on Claude Code
-  reach only the two Claude hosts and no longer GitHub. `egress-proxy` keeps the GitHub list for cabal, the render
-  Job, `ergon serve`, Prudence on a gateway and the pi wrights; `egress-proxy-claude` serves Constance and
-  Temperance on Claude Code, and `egress-proxy-github-claude` Prudence and the wrights on Claude Code
-  (issues 45 and 46), and cabal when it meters a Claude Code seat (see the meter entry above).
-
-- `ergon serve`'s `cancel` without `set` skips a set whose cabal can't be read, as `get_work`
-  does, instead of stopping there (issue 63).
+- A rendered set has one egress proxy per allowlist, so Constance and Temperance on Claude Code reach
+  only the two Claude hosts and no longer GitHub. `egress-proxy` keeps the GitHub list for cabal, the
+  render Job, `ergon serve`, Prudence on a gateway and the pi wrights; `egress-proxy-claude` serves
+  Constance and Temperance on Claude Code, and `egress-proxy-github-claude` Prudence and the wrights
+  on Claude Code, and cabal when it meters a Claude Code seat (see the meter entry above).
 
 - The guide's pages are renumbered in reading order: 06 is now the wrights, and first install is
-  page 11 (`docs/guide/13-first-install.md` stays as a pointer to it).
+  page 11. Page 13 is now the known limits, in place of a status page about our own machines.
 
 ### Fixed
 
@@ -216,17 +221,16 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   belong to pods in the cluster, so it no longer fails a bento set on a port taken on your machine
   (issue 53). The first-install page runs it again.
 
+- `ergon check` leaves out the local port test for a set with a `[deploy]` table, whose ports
+  belong to pods in the cluster, so it no longer fails a bento set on a port taken on your machine.
 - `ergon apply` fails a Job at once, with the reason, when it has no pod and its pod can't be
   created (a `FailedCreate`, such as a PodSecurity refusal), or when its pod waits on an image or
   config that won't come (`ImagePullBackOff`, `InvalidImageName`, `CreateContainerConfigError` and
-  the like), instead of waiting out its 600 s (issue 43).
-
-- `ergon serve --listen [::1]:PORT` binds IPv6 loopback. The server was IPv4 only, so binding
-  `::1` failed at startup (issue 62).
+  the like), instead of waiting out its 600 s.
 
 ### Removed
 
-- **ergon starts no liminal** (issue 80). Nothing in a set called it: no archetype bundle used it,
+- **ergon starts no liminal**. Nothing in a set called it: no archetype bundle used it,
   and its archivist store stayed empty. `ergon up` and `ergon run` start one cabal and the agents,
   and agents no longer get `ERGON_LIMINAL_URL` or `ERGON_LIMINAL_TOKEN`. A set file's `[liminal]`
   table is ignored with a warning, and `ergon init` no longer writes one. The packaged `lab-6b`

@@ -7,12 +7,12 @@ resolves against the directory you run ergon from). ergon refuses unknown keys i
 `[models.*]` and `[[agent]]` a misspelt key is ignored. ergon passes `[cabal.review]` to cabal as
 given, and cabal ignores keys it doesn't know, so a misspelt review key fails silently: compare it
 against cabal's `identity.toml.example`. A `[liminal]` table from a set file written before ergon
-stopped starting liminal (issue 80) is ignored with a warning.
+stopped starting liminal is ignored with a warning.
 
 ## A worked example
 
-A set with two coders on Claude Code and the three Fates reviewing their PRs, modelled on the
-wright set that ran on a laptop:
+A set with two coders on Claude Code and the three Fates reviewing their PRs, all on one
+machine:
 
 ```toml
 [set]
@@ -120,7 +120,7 @@ A model source, which `[[agent]] model = "<source>/<id>"` points at.
 | Key | Default | Meaning |
 |---|---|---|
 | `agents` | `"builtin"` | `"builtin"` (or no key, or no `[fates]` table) runs ergon's own Fates; a `tenishai/agents` release tag such as `"v0.1.4"` runs that release instead |
-| `post` | false | Prudence posts her review as `prudence-tenishai`, with the token in `secrets/prudence-gh-token` |
+| `post` | false | Prudence posts her review to GitHub as the reviewer account, with the token in `secrets/prudence-gh-token` |
 | `models` | none | Seat to model id, for the rendered bundles |
 | `python` | ergon's own | The interpreter for the Fates' tool servers. It needs the `mcp` package |
 | `repo` | | Where the release comes from; only with a release tag, refused with the built-in Fates |
@@ -179,7 +179,7 @@ The limits on `ergon serve`'s write tools (`request_review`, `cancel`, `start_wo
 | `proxy_image` | ergon's pinned Smokescreen | The image every egress proxy runs |
 | `proxy_allow` | the three GitHub hosts | Hostnames the GitHub proxies let through (`egress-proxy`, and `egress-proxy-github-claude` for Prudence and the wrights on Claude Code, and for cabal when it meters a Claude Code seat); the Claude hosts are fixed ([09](09-egress.md)) |
 | `wright_image` | | The `-dev` image a rendered wright seat runs; required when one renders |
-| `api_server` | read from the cluster | The API server as pods reach it, `<ipv4>:<port>`, for `[fates] runner = "pod"`. Left out, `ergon render` and `ergon apply` read it from the cluster's `kubernetes` EndpointSlice through `ERGON_KUBECTL` |
+| `api_server` | read from the cluster | The API server as pods reach it, `<ipv4>:<port>`, for `[fates] runner = "pod"` and for `[serve]`. Left out, `ergon render` and `ergon apply` read it from the cluster's `kubernetes` EndpointSlice through `ERGON_KUBECTL` |
 
 ## Things that catch people
 
@@ -187,5 +187,5 @@ The limits on `ergon serve`'s write tools (`request_review`, `cancel`, `start_wo
 - **Changing `[fates]` means re-rendering.** `ergon up` re-renders each Fate in memory and refuses
   if it doesn't match what's on disk; run `ergon fates <set file>` again.
 - **A Fate's bundle must not set `engine.claude_code.config_dir`.** It would bypass the set's login
-  and files (ergon issue 29).
+  and files.
 - **`notify` names an agent of the set**, never a `command:`; a set file can't make cabal run a command.
