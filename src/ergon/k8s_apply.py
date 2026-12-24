@@ -40,7 +40,8 @@ import time
 from pathlib import Path
 
 from .config import Set
-from .k8s import Render, dump, secret_names, seats, serve_secret, ssh_secret
+from .k8s import (Render, dump, secret_names, seats, serve_oidc_secret, serve_secret, serve_session_secret,
+                  ssh_secret)
 from .state import StateDir
 from .work import describe
 
@@ -322,6 +323,11 @@ def secret_values(s: Set, r: Render) -> dict[str, tuple[str, bytes | None]]:
     for name in secret_names(s, r.chosen):
         if name == f"{s.name}-cabal":
             out[name] = ("master-key", None)  # made once in apply_secrets
+        elif name == serve_session_secret(s):
+            out[name] = ("key", None)  # made once in apply_secrets
+        elif name == serve_oidc_secret(s):
+            v = state.read_secret(s.serve.oidc_secret or "")
+            out[name] = ("client-secret", v.strip().encode() if v and v.strip() else None)
         elif name == f"{s.name}-github":
             v = state.read_secret(_github_file(s))
             out[name] = ("token", v.strip().encode() if v else None)
@@ -350,12 +356,14 @@ def put_secret(k: Kubectl, ns: str, name: str, key: str, value: bytes) -> None:
 def apply_secrets(k: Kubectl, s: Set, r: Render) -> None:
     for name, (key, value) in secret_values(s, r).items():
         found = exists(k, r.ns, f"secret/{name}")
-        if name == f"{s.name}-cabal":
+        if name in (f"{s.name}-cabal", serve_session_secret(s)):
+            cabal_key = name == f"{s.name}-cabal"
+            what = "cabal's master key" if cabal_key else "the Work page's session key"
             if found:
-                print(f"ergon: secret {name}: kept (cabal's master key is never replaced)")
+                print(f"ergon: secret {name}: kept ({what} is never replaced)")
             else:
                 put_secret(k, r.ns, name, key, base64.urlsafe_b64encode(os.urandom(32)))
-                print(f"ergon: secret {name}: made a new master key")
+                print(f"ergon: secret {name}: made a new {'master' if cabal_key else 'session'} key")
         elif value is not None:
             put_secret(k, r.ns, name, key, value)
             print(f"ergon: secret {name}: set from its source")
@@ -377,6 +385,8 @@ def _source(s: Set, name: str) -> str:
         return f"{StateDir(s.name).secrets / _github_file(s)}"
     if name == serve_secret(s):
         return f"{StateDir(s.name).secrets / (s.serve.token_secret or '')} ([serve] token_secret)"
+    if name == serve_oidc_secret(s):
+        return f"{StateDir(s.name).secrets / (s.serve.oidc_secret or '')} ([serve] oidc_secret)"
     for a in s.agents:
         if a.ssh_key and name == ssh_secret(s, a):
             return f"{StateDir(s.name).secrets / a.ssh_key} ([[agent]] {a.name} ssh_key)"

@@ -247,9 +247,21 @@ class ServeConfig:
     # the set (design step 4), with token_secret, a file in the set's secrets dir, as its token.
     declared: bool = False
     token_secret: str | None = None
+    # Sign-in through an OpenID Connect provider, for a rendered set (locally, the
+    # ERGON_SERVE_OIDC_* variables do it). oidc_issuer is the provider as a browser reaches it,
+    # oidc_internal_url the same provider as a Service in the cluster, oidc_secret a file in the
+    # set's secrets dir with the client's secret, and public_url the Work page as a browser reaches it.
+    oidc_issuer: str | None = None
+    oidc_internal_url: str | None = None
+    oidc_client_id: str = "ergon"
+    oidc_secret: str | None = None
+    oidc_audiences: tuple[str, ...] = ()
+    public_url: str | None = None
 
 
-_SERVE_KEYS = ("review_repos", "max_open_reviews", "max_reviews_per_day", "token_secret")
+_SERVE_KEYS = ("review_repos", "max_open_reviews", "max_reviews_per_day", "token_secret", "oidc_issuer",
+               "oidc_internal_url", "oidc_client_id", "oidc_secret", "oidc_audiences", "public_url")
+_HTTP_URL = re.compile(r"^https?://[^\s/?#]+(/[^\s?#]*)?$")
 _OWNER_REPO = re.compile(r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")
 
 
@@ -274,8 +286,32 @@ def _serve_table(raw: dict) -> ServeConfig:
     token = table.get("token_secret")
     if token is not None and (not isinstance(token, str) or not _SECRET_NAME.match(token)):
         raise ConfigError(f"[serve] token_secret must name a file in the set's secrets dir, got {token!r}")
+    urls = {}
+    for key in ("oidc_issuer", "oidc_internal_url", "public_url"):
+        v = table.get(key)
+        if v is not None and (not isinstance(v, str) or not _HTTP_URL.match(v)):
+            raise ConfigError(f"[serve] {key} must be an http or https URL with no query, got {v!r}")
+        urls[key] = v.rstrip("/") if v else None
+    client_id = table.get("oidc_client_id", "ergon")
+    if not isinstance(client_id, str) or not _SECRET_NAME.match(client_id):
+        raise ConfigError(f"[serve] oidc_client_id must be a plain name, got {client_id!r}")
+    oidc_secret = table.get("oidc_secret")
+    if oidc_secret is not None and (not isinstance(oidc_secret, str) or not _SECRET_NAME.match(oidc_secret)):
+        raise ConfigError(f"[serve] oidc_secret must name a file in the set's secrets dir, got {oidc_secret!r}")
+    audiences = table.get("oidc_audiences", [])
+    if not isinstance(audiences, list) or not all(isinstance(a, str) and _SECRET_NAME.match(a) for a in audiences):
+        raise ConfigError(f"[serve] oidc_audiences must be a list of names, got {audiences!r}")
+    oidc_keys = {"oidc_internal_url", "oidc_client_id", "oidc_secret", "oidc_audiences", "public_url"} & set(table)
+    if urls["oidc_issuer"] is None and oidc_keys:
+        raise ConfigError(f"[serve] {min(oidc_keys)} needs oidc_issuer")
+    if urls["oidc_issuer"] is not None:
+        missing = [k for k, v in (("oidc_secret", oidc_secret), ("public_url", urls["public_url"])) if not v]
+        if missing:
+            raise ConfigError(f"[serve] oidc_issuer also needs {' and '.join(missing)}")
     return ServeConfig(tuple(sorted(set(repos))), caps["max_open_reviews"], caps["max_reviews_per_day"],
-                       declared=True, token_secret=token)
+                       declared=True, token_secret=token, oidc_issuer=urls["oidc_issuer"],
+                       oidc_internal_url=urls["oidc_internal_url"], oidc_client_id=client_id, oidc_secret=oidc_secret,
+                       oidc_audiences=tuple(dict.fromkeys(audiences)), public_url=urls["public_url"])
 
 
 @dataclass(frozen=True)

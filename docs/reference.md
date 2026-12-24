@@ -192,4 +192,18 @@ A provider token is checked against the provider's published keys (RS256 only), 
 
 Every door also answers under `/work`, for an ingress that routes only that prefix: `GET /work/api` is the JSON that `GET /work` gives a program, and `/work/mcp` is `/mcp`.
 
-In a rendered set, `ergon render` runs `ergon serve` for you when the set file has a `[serve]` table (it doesn't pass the sign-in settings yet, so the pod uses the token): a Deployment `ergon-serve` and a Service on port 8090 in the set's namespace (`40-serve.yaml`). `[serve] token_secret` names a file in the set's secrets dir; `ergon apply` puts it in the Secret `<set>-serve`, which the pod reads as `ERGON_SERVE_TOKEN`, and a `[serve]` table without `token_secret` is refused. The pod lists the set's pods through its own ServiceAccount, whose Role may only get and list pods, and reaches only cabal, the API server, DNS, and GitHub through `egress-proxy`. It mounts the set's volume read-only, except `<set>/serve`, where `request_review` records the runs it starts; an init step makes that directory. It runs with `--bind-all`, which lets it load a set whose a2a transports bind every interface, as rendered seats do; `ergon up` and `ergon run` still refuse such a bundle. The render needs `[deploy] api_server`, or reads it from the cluster as for `runner = "pod"`.
+In a rendered set, `ergon render` runs `ergon serve` for you when the set file has a `[serve]` table: a Deployment `ergon-serve` and a Service on port 8090 in the set's namespace (`40-serve.yaml`). `[serve] token_secret` names a file in the set's secrets dir; `ergon apply` puts it in the Secret `<set>-serve`, which the pod reads as `ERGON_SERVE_TOKEN`, and a `[serve]` table with neither `token_secret` nor a sign-in is refused. The pod lists the set's pods through its own ServiceAccount, whose Role may only get and list pods, and reaches only cabal, the API server, DNS, and GitHub through `egress-proxy`. It mounts the set's volume read-only, except `<set>/serve`, where `request_review` records the runs it starts; an init step makes that directory. It runs with `--bind-all`, which lets it load a set whose a2a transports bind every interface, as rendered seats do; `ergon up` and `ergon run` still refuse such a bundle. The render needs `[deploy] api_server`, or reads it from the cluster as for `runner = "pod"`.
+
+A rendered set takes its sign-in from the `[serve]` table, not from the environment:
+
+```toml
+[serve]
+oidc_issuer = "https://<box>:8443/dex"                          # the provider as a browser reaches it
+oidc_internal_url = "http://dex.kobo.svc.cluster.local:5556/dex" # the same provider as a Service
+oidc_client_id = "ergon"                                         # the default
+oidc_secret = "serve-oidc"                                       # a file in the set's secrets dir: the client secret
+oidc_audiences = ["ergon", "open-webui"]                         # default: the client id
+public_url = "https://<box>:8443/work"                           # the Work page as a browser reaches it
+```
+
+`oidc_issuer` needs `oidc_secret` and `public_url`, and the other keys need `oidc_issuer`. A rendered set needs `oidc_internal_url` too, naming a Service (`http://<service>.<namespace>.svc[.cluster.local][:port]/...`): the pod's only other way out is `egress-proxy`, which refuses private addresses, so the render lets it reach that namespace on that port only, and discovery, keys and the code exchange go there. Since it never calls the issuer's own address, it needs no CA bundle for a box's own certificate. `ergon apply` puts the client secret in the Secret `<set>-serve-oidc` (key `client-secret`) from the file, or keeps the one in the cluster when the file isn't on this host, as for every Secret. It makes `<set>-serve-session` (key `key`), the cookies' signing key, once, and never replaces it. With a sign-in, `token_secret` is optional; with both, a request may use either.
