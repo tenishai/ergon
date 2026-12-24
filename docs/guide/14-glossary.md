@@ -24,7 +24,7 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | **the Fates** | The three review agents: Constance, Temperance and Prudence. A labelled PR gets a review round from them. [05](05-fates.md) |
 | **kobo** | The web app where people make, deploy and talk to agents. bento's front page; it configures agentgateway for each agent. |
 | **liminal** | An MCP gateway: one connection per agent, many tool handlers behind it. ergon doesn't start one. |
-| **meter** | cabal counting each task's model tokens by passing the agent's model calls through itself (`[cabal] meter = true`). Not rendered on Kubernetes yet. |
+| **meter** | cabal counting each task's model tokens by passing the agent's model calls through itself (`[cabal] meter = true`), under `ergon up` and in a rendered set. |
 | **operator** | The person running a set. ergon logs them into cabal and uses that login for admin calls. |
 | **primus** | The seat that leads an `ergon run` job: hands out work, waits, and decides when it's done. It can't write code. [07](07-ergon-run.md) |
 | **profile** | Which seats a render or the image runs: `fates`, `wrights` or `all` (`--profile`, `ERGON_PROFILE`). |
@@ -56,7 +56,7 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | **init step** | A seat's short first container that makes its directories on the volume before the seat starts. A Claude Code seat's also removes everything in its Claude login dir but the login (ergon issue 47). |
 | **k3s** | A small, single-binary Kubernetes. bento and our scratch clusters run it inside a Docker container. |
 | **kube-dns** | The cluster's DNS. Every pod may reach it, even under deny-all egress. |
-| **LiteLLM gateway** | An OpenAI-compatible proxy in front of model providers, with a budgeted key per use. Our house one serves the `fates` and `wrights` keys. A gateway seat calls it by IP. |
+| **LiteLLM gateway** | An OpenAI-compatible proxy in front of model providers, with a budgeted key per use. Our house one serves the `fates` and `wrights` keys. A gateway seat calls it directly, or through cabal's meter with `[cabal] meter = true`; a rendered seat's network rule names it by IP, or by namespace for a Service in the cluster. |
 | **MCP** | Model Context Protocol: how an agent reaches tools. A daedalus bundle lists its MCP servers; tool servers it starts see only part of the environment ([09](09-egress.md#gotchas)). |
 | **NetworkPolicy** | Kubernetes rules on which pods a pod may connect to or accept from, by label, namespace or IP. ergon denies all egress, then opens each role's paths. |
 | **pi** | A coding agent that daedalus can run as an engine. Rendered wrights can use it, on a gateway. |

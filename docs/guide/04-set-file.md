@@ -174,7 +174,7 @@ The limits on `ergon serve`'s write tools (`request_review`, `cancel`, `start_wo
 | `namespace` | the set name | The Kubernetes namespace |
 | `storage` | `"5Gi"` | The set's one volume |
 | `proxy_image` | ergon's pinned Smokescreen | The image every egress proxy runs |
-| `proxy_allow` | the three GitHub hosts | Hostnames the GitHub proxies let through (`egress-proxy`, and `egress-proxy-github-claude` for Prudence and the wrights on Claude Code); the Claude hosts are fixed ([09](09-egress.md)) |
+| `proxy_allow` | the three GitHub hosts | Hostnames the GitHub proxies let through (`egress-proxy`, and `egress-proxy-github-claude` for Prudence and the wrights on Claude Code, and for cabal when it meters a Claude Code seat); the Claude hosts are fixed ([09](09-egress.md)) |
 | `wright_image` | | The `-dev` image a rendered wright seat runs; required when one renders |
 | `api_server` | read from the cluster | The API server as pods reach it, `<ipv4>:<port>`, for `[fates] runner = "pod"`. Left out, `ergon render` and `ergon apply` read it from the cluster's `kubernetes` EndpointSlice through `ERGON_KUBECTL` |
 
