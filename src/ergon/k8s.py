@@ -35,8 +35,8 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
   a Claude Code Fate other than Prudence; `egress-proxy-github-claude` both, plus
   ssh.github.com when a Claude Code wright has a push key, for Prudence and the wrights on
   Claude Code, and for cabal when it meters a Claude Code seat (ergon issue 45). Each proxy,
-  each wright and `ergon serve` carry a hash of what they read from a ConfigMap, so a change rolls them (Smokescreen reads its
-  ACL only at start). DNS to kube-dns stays open to every pod, and kube-dns forwards upstream,
+  each wright and `ergon serve` carry a hash of what they read at start (from a ConfigMap, and
+  for serve the image too), so a change rolls them (Smokescreen reads its ACL only at start). DNS to kube-dns stays open to every pod, and kube-dns forwards upstream,
   so a pod can still leak data in DNS queries;
 - with `[cabal] meter = true`: each Claude Code seat and each seat with a model reaches its model
   through cabal's meter, with its own key from `<set>-meter-<seat>` (made once by `ergon apply`);

@@ -152,7 +152,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   secrets among it), the set file and the rendered files.
 - Work given from Chat left `list_work` and the Work page as soon as it ended. A `start_work` task
   that ended today, whenever it started, now shows under `done_today`, and each task shows the
-  first line of its brief as its title. `get_work` on a task not yet started returned its brief as the reply; it returns
+  first line of its brief, cut at 80 characters, as its title (a task given before this release
+  has none). `get_work` on a task not yet started returned its brief as the reply; it returns
   none.
 - A finished setup plan was described against what's installed now ("Adds 1 developer, making 4"
   when there were 3). It keeps the sentence it was approved with.

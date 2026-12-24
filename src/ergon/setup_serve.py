@@ -1,6 +1,6 @@
 """`ergon setup serve`: the setup helper's page and MCP tools, everything under /work/setup.
 
-Doors (bento routes /work/setup to this server, and /work too until ergon serve exists):
+Doors (bento routes /work/setup to this server, and /work too at a lower priority than ergon serve):
 
     GET  /work                       redirects to /work/setup
     GET  /work/setup                 what is installed, and the open plan

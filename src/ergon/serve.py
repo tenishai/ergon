@@ -9,7 +9,7 @@ Nothing is cached but GitHub's answers: every request reads the sources afresh.
   tasks, tasks waiting on a question, groups, and the state of each recent task `start_work`
   gave that is no longer running or waiting, for `done_today` (those that ended today);
 - the set's `serve/work.jsonl`, which `start_work` writes: which tasks it gave, when, and each
-  one's title (its brief's first line);
+  one's title (its brief's first line, cut at TITLE_MAX);
 - the seats: pods in the set's namespace when this ergon runs in the cluster beside a rendered set
   (a ServiceAccount that can list pods), else the processes `ergon up` recorded;
 - GitHub: a PR's title, state and checks, cached for `GITHUB_CACHE_S` (GITHUB_TOKEN or GH_TOKEN
@@ -108,7 +108,7 @@ REVIEWS_LIMIT = 100
 REPLY_MAX = 4000
 TITLE_MAX = 80  # a task's title: its brief's first line, cut
 TASK_ENDED = ("completed", "failed", "canceled", "rejected")
-CHAT_LOOKBACK = 50  # the newest start_work tasks of the last WINDOW whose end done_today may show
+CHAT_LOOKBACK = 50  # the newest start_work tasks given since WINDOW before the start of today, asked about for done_today
 MCP_BODY_MAX = 1_000_000
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26")
 SA_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
@@ -409,30 +409,38 @@ def _group_of(item: dict[str, Any], today: datetime) -> str | None:
 def _chat_tasks(h: Housed, cabal: Any, open_ids: set[Any], today: datetime,
                 errors: list[dict[str, str]]) -> tuple[dict[str, str], list[dict[str, Any]]]:
     """The tasks start_work gave in this set: each one's title (from its brief), and the items for
-    those that have ended, their state read from cabal. It asks about the newest CHAT_LOOKBACK
-    given in the last WINDOW, so a task that started before today and ended today shows too;
-    _group_of keeps only those that ended today."""
+    those that have ended, their state read from cabal. A task has several rows in the log (sent,
+    found, ended); it counts once, given at its first row's time, and its title is the one row
+    that has one. It asks about the newest CHAT_LOOKBACK tasks given since WINDOW before the
+    start of today, so a task that started before today and ended today shows too; _group_of
+    keeps only those that ended today."""
     try:
         rows = _rows(h.work_log)
     except OSError:
         return {}, []
-    titles = {r["task_id"]: str(r.get("title") or "") for r in rows if r.get("task_id")}
+    given: dict[str, datetime | None] = {}
+    titles: dict[str, str] = {}
+    for r in rows:
+        if r.get("task_id"):
+            tid = str(r["task_id"])
+            given.setdefault(tid, _when(r.get("at")))
+            if r.get("title"):
+                titles.setdefault(tid, str(r["title"]))
     if cabal is None:
         return titles, []
     ended = []
-    recent = [r for r in rows if r.get("task_id") and r["task_id"] not in open_ids
-              and (at := _when(r.get("at"))) is not None and at >= today - WINDOW]
-    for r in recent[-CHAT_LOOKBACK:]:
-        tid = r["task_id"]
+    recent = [tid for tid, at in given.items() if tid not in open_ids and at is not None and at >= today - WINDOW]
+    for tid in recent[-CHAT_LOOKBACK:]:
         try:
             conv = cabal.get(f"/admin/conversations/{urllib.parse.quote(str(tid), safe='')}").get("conversation") or {}
         except CabalError as e:
             errors.append({"source": "cabal", "detail": str(e)})
             break
         if conv.get("state") in TASK_ENDED:
-            ended.append({"key": tid, "kind": "task", "title": titles[tid], "state": conv["state"],
+            since = conv.get("updated_at") or (given[tid].isoformat() if given[tid] else None)
+            ended.append({"key": tid, "kind": "task", "title": titles.get(tid, ""), "state": conv["state"],
                           "who": conv.get("target_agent"), "waiting_on": [],
-                          "since": conv.get("updated_at") or r.get("at"), "github": None, "review": None})
+                          "since": since, "github": None, "review": None})
     return titles, ended
 
 
@@ -1208,7 +1216,7 @@ def _schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
 _SET = {"type": "string", "description": "one set's name; all sets when left out"}
 TOOLS: list[dict[str, Any]] = [
     {"name": "list_work", "description": "Work in flight, grouped as needs_you, in_progress and done_today "
-     "(reviews, and the tasks start_work gave, that ended today). "
+     "(PRs, reviews and the tasks start_work gave, that ended today). "
      "A PR item's key is owner/repo#N; a task's key is its id.",
      "inputSchema": _schema({"set": _SET}, [])},
     {"name": "get_work", "description": "One work item by key: state, who has it, the PR and its checks, "

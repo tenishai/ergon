@@ -656,12 +656,23 @@ def test_a_task_from_start_work_shows_with_its_title_while_working_and_after_it_
     assert _groups(w) == {"needs_you": [], "in_progress": [], "done_today": [("task-1", "fix issue 3", end)]}
 
 
-def test_a_task_that_ended_before_today_is_left_out(w):
-    start(w)
-    w.cabal.tasks["task-1"].update(state="completed", updated_at="2000-01-01T00:00:00+00:00")
-    rows = [json.loads(x) for x in w.h.work_log.read_text().splitlines()]
-    w.h.work_log.write_text("".join(json.dumps({**r, "at": "2000-01-01T00:00:00+00:00"}) + "\n" for r in rows))
+def test_a_task_given_this_week_that_ended_before_today_is_left_out(w):
+    from datetime import UTC, datetime, timedelta
+    start(w)  # given now, so cabal is asked about it; it ended yesterday
+    w.cabal.tasks["task-1"].update(state="completed", updated_at=(datetime.now(UTC) - timedelta(days=1)).isoformat())
     assert _groups(w)["done_today"] == []
+    assert "task-1" in w.cabal.conv_gets
+
+
+def test_a_task_seen_ended_by_a_later_start_work_keeps_its_title_and_shows_once(w):
+    from datetime import UTC, datetime
+    start(w, request_id="req-0001", brief="first task")
+    w.cabal.tasks["task-1"].update(state="completed", updated_at=datetime.now(UTC).isoformat())
+    start(w, request_id="req-0002", brief="second task")  # it records task-1's end, a row with no title
+    assert any(json.loads(x).get("ended") for x in w.h.work_log.read_text().splitlines())
+    g = _groups(w)
+    assert g["done_today"] == [("task-1", "first task", "completed")]
+    assert g["in_progress"] == [("task-2", "second task", "working")]
 
 
 def test_a_task_started_before_today_that_ended_today_is_done_today(w):

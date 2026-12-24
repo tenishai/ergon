@@ -45,8 +45,9 @@ There is no approve tool, so a model can't approve a plan.
 **The page at `/work/setup`** shows what's installed, and at `/work/setup/plans/<id>` one plan: what
 it will do, the questions it left open (repos, how many developers, the engine), the GitHub token
 field, the push key to add to the repos as a deploy key, and after an install on Claude Code the
-command that signs each seat in. `/work` redirects to `/work/setup` until bento routes it to
-`ergon serve`. `/work/setup/healthz` answers 200.
+command that signs each seat in. bento routes `/work` to `ergon serve` and, at a lower priority,
+to the helper (its `overlays/ergon/routes.py`), whose `/work` redirects to `/work/setup`.
+`/work/setup/healthz` answers 200.
 
 ## Who may do what
 
@@ -114,8 +115,8 @@ unchanged. A Secret that already existed before apply is never recorded, so it's
 
 The one-time code stops working after five wrong tries, and the helper logs a new one.
 
-**With sero** (`ERGON_SETUP_SERO_URL` set), the token, the push key and, with a sign-in, the client secret go through sero's service
-lane rather than straight to a Secret: `POST /api/service/secrets` at `apps/<set>/<name>`, then
+**With sero** (`ERGON_SETUP_SERO_URL` set), the token, the push key and, with a sign-in, the
+client secret go through sero's service lane rather than straight to a Secret: `POST /api/service/secrets` at `apps/<set>/<name>`, then
 `POST /api/service/sync` for app `<set>`, and the helper waits for External Secrets to make the
 Secret. The push key is stored once, synced into each developer's Secret, and its private half is
 deleted from the helper's disk. The helper reads the sero token file again for each call, because
