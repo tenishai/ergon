@@ -218,7 +218,7 @@ def test_a_set_without_prudence_still_gets_runner_pods(tmp_path, release, home):
     assert [d["metadata"]["name"] for d in by_kind(files, "Role")] == ["runner-temperance"]
 
 
-def test_runner_pod_points_prudences_bundle_at_the_mounted_client(tmp_path, release, home):
+def test_runner_pod_sets_the_mounted_client_as_the_runner(tmp_path, release, home):
     s = load(set_file(tmp_path, release))
     assert s.fates.runner_pod and s.fates.runner == (fates.RUNNER_POD_CLIENT,)
 

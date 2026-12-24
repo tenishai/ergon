@@ -18,8 +18,8 @@ The seats run one at a time, in the order `[cabal.review] seats_default` lists t
 own `seats`). cabal's default is Temperance, then Prudence. The example set file in
 [11 First install](11-first-install.md), `ergon init` and the Fates image put Constance first, so
 Temperance is the last prepass seat. With `--prepass-dir "{prepass_dir}"` in `prepare_command`, as
-those three write it, Prudence gets both reports; without it, or on a cabal before 0.9.0, she gets only
-the last one. That is the order drawn here:
+those three write it, Prudence gets both reports. Without it, or on a cabal before 0.9.0, she gets only
+the last one; the image leaves it out when `FATES_AGENTS` names v0.1.4 or older. That is the order drawn here:
 
 ```mermaid
 flowchart TD

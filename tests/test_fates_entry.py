@@ -104,7 +104,7 @@ def test_set_file_loads_in_ergon(home):
     assert s.cabal_review["repos"]["tenishai/kobo"] == {"merge": False}
 
 
-def test_set_file_hands_prudence_the_image_runner_only_when_given_one(home):
+def test_set_file_hands_the_fates_the_image_runner_only_when_given_one(home):
     # agents issue 208: the image's sudo rule makes the entrypoint pass the prefix on.
     without = tomllib.loads(fe.set_file(fe.settings(ENV), home / "fates"))
     assert "runner" not in without["fates"]
@@ -113,6 +113,13 @@ def test_set_file_hands_prudence_the_image_runner_only_when_given_one(home):
     path = home / "fates.toml"
     path.write_text(text)
     assert config.load(path).fates.runner == fe.RUNNER
+
+
+def test_older_agents_releases_are_not_given_the_prepass_dir_flag(home):
+    # Their fates-dispatch.sh refuses a flag it doesn't know, which would end every review.
+    for agents, given in (("builtin", True), ("v0.1.4", False), ("v0.1.5", True), ("v0.10.0", True)):
+        s = tomllib.loads(fe.set_file(fe.settings({**ENV, "FATES_AGENTS": agents}), home / "fates"))
+        assert ("--prepass-dir" in s["cabal"]["review"]["prepare_command"]) is given, agents
 
 
 def test_image_runner_follows_runner_exec(tmp_path, monkeypatch):

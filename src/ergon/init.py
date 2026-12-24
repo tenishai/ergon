@@ -98,7 +98,7 @@ def set_file(a: Answers, state: StateDir) -> str:
         dispatch = checkout_dir(state, BUILTIN) / "scripts" / "fates-dispatch.sh"
         prepare = ["env", f"FATES_WORKSPACES={state.root / 'workspaces'}", str(dispatch), "--prepare-only",
                    "--notes", "{notes}", "--prepass", "{prepass}", "--prepass-dir", "{prepass_dir}",
-               "{seat}", "{repo}", "{pr}", "{sha}"]
+                   "{seat}", "{repo}", "{pr}", "{sha}"]
         lines += [
             "# cabal's review token: a file in the set's secrets dir. Its account is the one that",
             "# reads the watched repos and, with [fates] post = true, posts Prudence's reviews.",
@@ -272,7 +272,7 @@ def bento_set_file(b: BentoAnswers) -> str:
     for repo in b.watch:
         lines += [f"[cabal.review.repos.{_q(repo)}]", "merge = false  # they review; a person merges", ""]
     lines += ["[fates]", f"post = {'true' if b.post else 'false'}",
-              'runner = "pod"  # Prudence runs the PR\'s tests in a fresh gVisor pod', ""]
+              'runner = "pod"  # each Fate runs a PR\'s code in a fresh gVisor pod of its own', ""]
     for i, seat in enumerate(SEATS_ORDER):
         lines += ["[[agent]]", f"name = {_q(seat)}", f"archetype = {_q(seat)}", 'engine = "claude-code"',
                   f"port = {9201 + i}", 'group = "fates"', ""]

@@ -40,8 +40,8 @@ git clone https://github.com/tenishai/bento && cd bento
 docker compose up -d
 ```
 
-Wait until `docker ps` shows `bento` as `healthy` (about 4 minutes the first time). Prudence's test
-runs need the gVisor sandbox, which bento has from commit `4cd1e40` (bento PR 29) on. Check yours
+Wait until `docker ps` shows `bento` as `healthy` (about 4 minutes the first time). The Fates'
+runner pods need the gVisor sandbox, which bento has from commit `4cd1e40` (bento PR 29) on. Check yours
 has it:
 
 ```sh
@@ -106,7 +106,7 @@ ergon apply ergon.toml rendered --profile fates
 ```
 
 `render` writes the Kubernetes manifests into `rendered/`; they name the Secrets they need but hold
-no values. It also reads the k3s API's address from bento through `ERGON_KUBECTL`, for Prudence's
+no values. It also reads the k3s API's address from bento through `ERGON_KUBECTL`, for the Fates'
 runner pods; if you recreate the bento container, render and apply again. `apply` puts them into bento's k3s, creates the Secrets, runs the Job that unpacks the
 Fates, registers the seats with cabal, and then checks each seat's Claude login. The first time,
 it prints three lines like:

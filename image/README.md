@@ -5,7 +5,7 @@ container. Label a pull request and it reviews it:
 
 1. **Constance** checks that each claim agrees everywhere it appears.
 2. **Temperance** checks that what the diff claims is true.
-3. **Prudence** reviews the code, with Temperance's report in her brief, and posts her
+3. **Prudence** reviews the code, with both reports in her brief, and posts her
    review on the pull request.
 
 Each Fate keeps its own memory between reviews. Nothing merges: you merge once Prudence has
@@ -86,13 +86,17 @@ With the container running, the same commands are `docker exec fates fates <comm
 
 ## One trust domain
 
-Everything in the container runs as one user, so the Fates can read what that user can:
-the token in `secrets/`, the Claude Code login, and the container's environment, including
-`GH_TOKEN` as passed to `docker run`. A pull request they review is untrusted input, and
-all three Fates run commands on it: Constance and Temperance a fixed read-only list (git,
-grep, cat, python3 and the like), Prudence any, including the project's tests. Any of those
-can read a file their user can. So treat the token as reachable by a prompt injection in a
-reviewed diff: give it only the repositories and permissions above, and an expiry. Separate identities per agent are ergon issue 26.
+cabal, ergon and the three Fates run as one user, which can read the token in `secrets/`, the
+Claude Code login, and the container's environment, including `GH_TOKEN` as passed to
+`docker run`. A pull request they review is untrusted input, and all three Fates run commands
+on it: Constance and Temperance a fixed list (git, grep, cat, python3 and the like), Prudence
+any, including the project's tests. Those commands run as a second user, `runner`, on a copy
+of the checkout, and `runner` can read none of that. With `FATES_AGENTS` set to v0.1.4 or
+older, only Prudence's do.
+
+The Fates themselves still share the first user, so don't lean on this alone: give the token
+only the repositories and permissions above, and an expiry. Separate identities per agent are
+ergon issue 26.
 
 ## Where things are kept
 

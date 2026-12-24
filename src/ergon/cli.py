@@ -245,7 +245,7 @@ def cmd_render(args) -> int:
     s = load(resolve_set_file(args.set_file))
     profile = args.profile or os.environ.get("ERGON_PROFILE") or "all"
     try:
-        # Unset api_server with a Prudence runner pod or [serve]: read it from the cluster, as apply will,
+        # Unset api_server with a Fate's runner pod or [serve]: read it from the cluster, as apply will,
         # so the two render the same files (ergon issue 186).
         s = k8s_apply.with_api_server(s, profile, k8s_apply.Kubectl())
     except k8s_apply.ApplyError as e:

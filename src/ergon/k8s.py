@@ -25,8 +25,8 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
   own Secrets and accepts connections only from cabal (an ingress NetworkPolicy);
 - egress (05-egress.yaml): denied for every pod but DNS, then opened per role. Seats reach
   cabal and their model gateway (with the meter, cabal reaches the gateway instead); Prudence
-  also her proxy and the API server; a wright and a Claude Code seat also their proxy; cabal
-  the seats and its proxy (and, with the meter, the metered seats' gateways); the render Job
+  also her proxy; a Fate with a runner pod also the API server; a wright and a Claude Code seat
+  also their proxy; cabal the seats and its proxy (and, with the meter, the metered seats' gateways); the render Job
   its proxy. A proxy (Smokescreen) is the only way to the internet, one per allowlist (ergon
   issue 46): `egress-proxy` allows only [deploy] proxy_allow, plus ssh.github.com when a pi
   wright has a push key, for cabal (unless it meters a Claude Code seat), the render Job,
@@ -41,13 +41,13 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
   through cabal's meter, with its own key from `<set>-meter-<seat>` (made once by `ergon apply`);
   cabal's start adds each seat's key hash to its identity.toml, and cabal may reach those seats'
   gateways and, for Claude Code, the Claude API through `egress-proxy-github-claude`;
-- with `[fates] runner = "pod"`: Prudence's ServiceAccount, the `<namespace>-runners` namespace
-  (deny-all networking), RBAC that lets her create pods there but get, delete and exec only
-  `runner-prudence` (RBAC can't limit create by name), an admission policy holding every pod
-  there to pod.json's name, image, single container (no init or ephemeral containers) and
+- with `[fates] runner = "pod"`: a ServiceAccount per Fate, the `<namespace>-runners` namespace
+  (deny-all networking), RBAC that lets each Fate create pods there but get, delete and exec only
+  its own, `runner-<seat>` (RBAC can't limit create by name), an admission policy holding every pod
+  there to one of those three names and to pod.json's image, single container (no init or ephemeral containers) and
   security settings (uid and gid, no token, not privileged and no privilege escalation, seccomp,
   AppArmor, capabilities, read-only root, emptyDir only, no env, no host namespaces or ports,
-  its deadline and limits as ceilings), and the client (k8s_runner.py). `admission_rules` is the
+  its deadline and limits as ceilings), and each Fate's client (k8s_runner.py). `admission_rules` is the
   full list; the command, labels and scheduling fields aren't held.
 """
 from __future__ import annotations
