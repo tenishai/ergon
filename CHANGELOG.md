@@ -130,6 +130,12 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Fixed
 
+- **A rendered set with `[serve] work_targets` crash-looped `ergon serve`** ("isn't one of this
+  set's agents or groups") and failed the render Job: both read the render Job's copy of the set
+  file, which drops the wrights. `ergon serve` now reads its own copy, `serve.toml` in the set's
+  ConfigMap: every agent, no schedules, no push-key file names or model key paths, and a wright
+  given by a host `bundle` path written as `archetype = "wright"`. The render Job's copy leaves
+  `work_targets` out.
 - `ergon check` leaves out the local port test for a set with a `[deploy]` table, whose ports
   belong to pods in the cluster, so it no longer fails a bento set on a port taken on your machine
   (issue 53). The first-install page runs it again.
