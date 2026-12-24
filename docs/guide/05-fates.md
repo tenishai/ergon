@@ -1,8 +1,8 @@
 # 05 Reviews: the Fates
 
-The Fates are three review agents that ship with ergon (`src/ergon/archetypes/fates/`). In a set with cabal's review engine on,
-labelling a pull request starts a review round. Nothing merges unless you turn merging on for
-that repo.
+The Fates are three review agents that ship with ergon (`src/ergon/archetypes/fates/`). In a set with
+cabal's review engine on, labelling a pull request starts a review round. Nothing merges unless you
+turn merging on for that repo.
 
 ## Who does what
 
@@ -45,7 +45,7 @@ What the engine checks at each step (cabal `core/review_engine.py`):
 - **Prudence's outcome is her posted review**, matched to the run's sha, not her reply. APPROVED
   passes; CHANGES_REQUESTED ends the run as `changes`. With `[fates] post = false` her seat kind is
   `reply_review` instead, and cabal reads her verdict from her reply: LGTM passes, anything else is
-  `changes` (ergon issue 68).
+  `changes`.
 - **A failed seat** (dispatch error, no verdict, timeout) is retried once, then fails the run. A
   failed run is queued again at the next round when the label goes back on.
 - **The merge gate** (only with `merge = true` for that repo) waits for green CI at the approved
@@ -88,10 +88,11 @@ ergon derives the matching `cleanup_command` from `prepare_command` so each revi
 removed when its step ends; it warns if it can't. `ergon render` doesn't derive one, so a rendered set
 gives `cleanup_command` itself, as the example in [11 First install](11-first-install.md) does.
 
-The GitHub token belongs to the reviewer account, `prudence-tenishai`: a classic token with `repo`
-scope, or a fine-grained one with pull requests and issues read/write and contents read, for an
-organization's repos the account is a member of. Every runner
-posts as that account, so its review is what counts as the approval.
+The GitHub token belongs to the reviewer account, the one you name with `ergon init --reviewer`
+(`prudence-tenishai`, our own, if you leave it out): a classic token with `repo` scope, or a
+fine-grained one with pull requests and issues read/write and contents read, for an organization's
+repos the account is a member of. Every runner posts as that account, so its review is what counts as
+the approval.
 
 ## Following a review
 
