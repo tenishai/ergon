@@ -674,10 +674,11 @@ def test_a_task_started_before_today_that_ended_today_is_done_today(w):
     assert _groups(w)["done_today"] == [("task-1", "fix issue 3", "completed")]
 
 
-def test_get_work_on_a_task_not_yet_started_gives_no_reply_not_its_brief(w):
+@pytest.mark.parametrize("role", ["user", "ROLE_USER"])  # cabal stores "user"; A2A v1 says ROLE_USER
+def test_get_work_on_a_task_not_yet_started_gives_no_reply_not_its_brief(w, role):
     start(w, brief="the secret plan")
-    w.cabal.tasks["task-1"].update(state="scheduled", result={"status": {"state": "TASK_STATE_SUBMITTED", "message": {
-        "role": "ROLE_USER", "parts": [{"text": "the secret plan"}]}}})
+    w.cabal.tasks["task-1"].update(state="scheduled", result={"status": {"state": "submitted", "message": {
+        "role": role, "parts": [{"text": "the secret plan"}]}}})
     out, err = call(w, "get_work", key="task-1")
     assert not err and out["reply"] == ""
     w.cabal.tasks["task-1"].update(state="completed", result={"status": {"state": "TASK_STATE_COMPLETED", "message": {

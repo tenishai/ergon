@@ -156,8 +156,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   none.
 - A finished setup plan was described against what's installed now ("Adds 1 developer, making 4"
   when there were 3). It keeps the sentence it was approved with.
-- `ergon serve` and the setup helper stop on SIGTERM. As a pod's PID 1 they ignored it, so each
-  restart waited out the 30 s grace period.
+- `ergon serve` and the setup helper stop on SIGTERM. As a pod's PID 1 with no handler for it, the
+  kernel dropped the signal, so each restart waited out the 30 s grace period.
 - `start_work`'s schema gives `request_id`'s length and characters, so a model gets it right the
   first time.
 - `ergon check` leaves out the local port test for a set with a `[deploy]` table, whose ports

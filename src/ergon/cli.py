@@ -299,8 +299,9 @@ def cmd_serve(args) -> int:
 
 
 def _stop_on_term() -> None:
-    """SIGTERM stops the server as Ctrl-C does. As a pod's PID 1, Python ignores SIGTERM unless it
-    sets a handler, so each restart waited out the grace period, the page down meanwhile."""
+    """SIGTERM stops the server as Ctrl-C does. The kernel drops a signal sent to PID 1 that has no
+    handler set, and Python sets none for SIGTERM, so as a pod's PID 1 each restart waited out the
+    grace period, the page down meanwhile."""
     def stop(signum, frame):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)
