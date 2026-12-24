@@ -42,6 +42,7 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
+from .k8s import cluster_scoped
 
 log = logging.getLogger(__name__)
 
@@ -453,15 +454,47 @@ class Helper:
             self._step(plan_id, what, "done")
 
     def _remove(self, plan_id: str, delete_data: bool) -> None:
-        kinds = "deployments,jobs,services,configmaps,networkpolicies,roles,rolebindings,serviceaccounts"
+        """Delete what the last render made, by name: never the namespaces (bento's), the helper's
+        own Role and binding, or bento's serve Secret. The volume and the Secrets apply made go
+        only with delete_data."""
+        docs = self._rendered_docs()
         if delete_data:
-            kinds += ",persistentvolumeclaims,secrets"
-        for ns in (self.s.set_name, self.s.runners):
-            r = self.run(["kubectl", "-n", ns, "delete", kinds, "--all", "--wait=false"], None)
+            set_name = self.s.set_name
+            docs += [{"apiVersion": "v1", "kind": "Secret", "metadata": {"name": n, "namespace": set_name}}
+                     for n in self._apply_secrets()]
+        else:
+            docs = [d for d in docs if d["kind"] != "PersistentVolumeClaim"]
+        if docs:
+            body = "\n---\n".join(json.dumps(d) for d in docs).encode()
+            r = self.run(["kubectl", "delete", "--ignore-not-found", "--wait=false", "-f", "-"], body)
             if r.returncode != 0:
-                raise SetupError(f"removing ergon from {ns} failed: "
+                raise SetupError("removing ergon failed: "
                                  f"{(r.stderr or b'').decode(errors='replace').strip()[-200:]}")
         self._step(plan_id, "remove", "done" + (", data deleted" if delete_data else ", data kept"))
+
+    def _rendered_docs(self) -> list[dict[str, Any]]:
+        import yaml  # PyYAML comes with the suite
+
+        out = []
+        for f in sorted((self.s.state / "rendered").glob("*.yaml")):
+            for d in yaml.safe_load_all(f.read_text()):
+                if not d or cluster_scoped(d):
+                    continue
+                meta = d.get("metadata") or {}
+                if meta.get("namespace") not in (self.s.set_name, self.s.runners):
+                    continue
+                out.append({"apiVersion": d["apiVersion"], "kind": d["kind"],
+                            "metadata": {"name": meta["name"], "namespace": meta["namespace"]}})
+        return out
+
+    def _apply_secrets(self) -> list[str]:
+        """The Secrets ergon apply (or this helper) made in the set's namespace; never <set>-serve."""
+        r = self.run(["kubectl", "-n", self.s.set_name, "get", "secrets", "-o", "name"], None)
+        if r.returncode != 0:
+            raise SetupError("listing the set's Secrets failed")
+        keep = {f"{self.s.set_name}-serve"}
+        names = [line.split("/", 1)[-1] for line in (r.stdout or b"").decode().split()]
+        return [n for n in names if n.startswith(f"{self.s.set_name}-") and n not in keep]
 
     def _secret(self, name: str, key: str, value: str, acting: str) -> None:
         """One Secret in the set's namespace: through sero when the box has it, else directly."""

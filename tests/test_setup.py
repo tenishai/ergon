@@ -145,15 +145,47 @@ def test_the_set_file_loads_and_renders(tmp_path, engine):
     assert "40-serve.yaml" in r.files()
 
 
-def test_removing_keeps_the_data_unless_asked(helper):
-    pid = helper.propose("install_ergon", ["acme/shop"])["plan_id"]
-    helper.approve(pid, "a@b", github_token=TOKEN, engine="claude")
-    helper.runner_calls.clear()
-    pid = helper.propose("remove_ergon")["plan_id"]
-    helper.approve(pid, "a@b")
-    deletes = [c[0] for c in helper.runner_calls if "delete" in c[0]]
-    assert len(deletes) == 2 and not any("persistentvolumeclaims" in " ".join(d) for d in deletes)
-    assert helper.status()["ergon_installed"] is False
+def _render_into_state(h):
+    """What `ergon render` would have written for the installed set (the fake runner runs nothing)."""
+    from ergon.k8s import dump
+    path = h.set_file()
+    out = h.s.state / "rendered"
+    out.mkdir(parents=True, exist_ok=True)
+    for name, docs in Render(load(path), "all").files().items():
+        (out / name).write_text(dump(path, docs, "all"))
+
+
+class SecretsRunner(Runner):
+    def __call__(self, argv, stdin, env=None):
+        if argv[-4:] == ["get", "secrets", "-o", "name"]:
+            self.calls.append((argv, stdin, env))
+            names = ["ergon-github", "ergon-cabal", "ergon-serve", "ergon-ssh-developer-1", "other-app"]
+            return subprocess.CompletedProcess(argv, 0, "\n".join(f"secret/{n}" for n in names).encode(), b"")
+        return super().__call__(argv, stdin, env)
+
+
+@pytest.mark.parametrize("delete_data", [False, True])
+def test_removing_deletes_what_the_render_made_and_never_the_helpers_own_rights(tmp_path, delete_data):
+    runner = SecretsRunner()
+    h = setup.Helper(settings(tmp_path), setup.Store(tmp_path / "state", Clock()), runner=runner,
+                     github=lambda token: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
+    h.approve(h.propose("install_ergon", ["acme/shop"], 1)["plan_id"], "a@b", github_token=TOKEN, engine="claude")
+    _render_into_state(h)
+    runner.calls.clear()
+    pid = h.propose("remove_ergon")["plan_id"]
+    assert h.approve(pid, "a@b", delete_data=delete_data)["state"] == setup.DONE
+    deletes = [c for c in runner.calls if "delete" in c[0]]
+    assert len(deletes) == 1 and "-f" in deletes[0][0]
+    gone = [json.loads(d) for d in deletes[0][1].decode().split("\n---\n")]
+    kinds = {(d["kind"], d["metadata"]["name"]) for d in gone}
+    assert ("Deployment", "cabal") in kinds and ("Deployment", "developer-1") in kinds
+    assert ("Role", "runner") in kinds and ("Deployment", "ergon-serve") in kinds
+    assert not any(k == "Namespace" for k, _ in kinds)
+    assert not any(n == "ergon-setup" for _, n in kinds)  # bento's binding for the helper stays
+    assert ("Secret", "ergon-serve") not in kinds and ("Secret", "other-app") not in kinds
+    assert (("PersistentVolumeClaim", "ergon-data") in kinds) is delete_data
+    assert (("Secret", "ergon-github") in kinds and ("Secret", "ergon-ssh-developer-1") in kinds) is delete_data
+    assert h.status()["ergon_installed"] is False
 
 
 # -- the server ------------------------------------------------------------------------------
