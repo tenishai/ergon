@@ -94,7 +94,9 @@ covers the rest.
 
 - **A review:** label a pull request `ready-for-review`. A new repo doesn't have that label: have the
   person create it once (Issues, Labels, or `gh label create ready-for-review`). In a bento, Prudence posts the verdict on
-  GitHub. On their machine she posts it only if the set was made with posting on.
+  GitHub, as the account whose token was given. On a pull request that account opened itself, the
+  verdict is a comment, because GitHub lets nobody approve their own; a second account's token gives
+  real approvals. On their machine she posts it only if the set was made with posting on.
 - **Seeing the work:** in a bento, Chat's ergon tools (`ergon serve`) show the work in flight and
   what needs the person. On their machine, `ergon status`.
 - **Code written, in a bento:** ask a developer through Chat's ergon tools: `list_workers`, then

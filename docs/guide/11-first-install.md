@@ -25,8 +25,9 @@ GitHub account for it, add it to your repos, and make its token.
 Make a **classic token with `repo` scope**. A fine-grained token works only when the repos belong to
 an organization the reviewer account is a member of (then give it **pull requests** and **issues**
 read and write, and **contents** read): GitHub gives no fine-grained token to an account that is only
-a collaborator. Give it an expiry. A review can't approve a PR
-that the same account opened, so don't use the account you open PRs with.
+a collaborator. Give it an expiry. GitHub lets
+nobody approve their own PR: with the token of the account you open PRs with, the verdict on those is
+a comment, not an approval. Use a second account if you want approvals.
 
 **2. Which repos do the Fates watch?** List them as `owner/name`. They review a PR in one of these
 repos when someone adds the review label. They never merge.

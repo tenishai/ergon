@@ -258,6 +258,9 @@ def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: b
                    "(fine-grained works only for an organization's repos the account is a member of)"
                    + ("" if req else ", if it changed") + "</label>"
                    f"<input type=password id=token name=github_token autocomplete=off{req}>"
+                   "<p class=note>The token's account posts the reviews. GitHub lets nobody approve their own pull "
+                   "request, so on ones that account opened, the verdict is a comment. For real approvals, use a "
+                   "second account's token.</p>"
                    "<p class=note>Entered here only, never in chat. It goes to the set's Secret" + (" through sero" if helper.s.sero_url else "") + ", and is never written to disk.</p>")
     if p["action"] == "remove_ergon":
         fields += ("<p><input type=checkbox id=del name=delete_data value=1> <label for=del>Also delete ergon's data: "
