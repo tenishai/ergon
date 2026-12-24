@@ -119,7 +119,7 @@ runs the tests that need none, and says in her review what she only traced by ha
 
 ## The Fates image
 
-`ghcr.io/tenishai/ergon:<version>` (formerly `ergon-fates`) carries cabal and the built-in Fates.
+`ghcr.io/tenishai/ergon:<version>` carries cabal and the built-in Fates.
 It runs either as one container with the Fates as processes (`image/README.md`), or as the image
 the pods of a rendered set run ([08](08-ergon-on-kubernetes.md)). New deployments should use the
 rendered shape.

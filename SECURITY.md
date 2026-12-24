@@ -43,6 +43,6 @@ In scope: anything in this repository, the `ergon` command and its images. That
 includes a default or a documented setup that would lead someone to deploy the
 suite insecurely, such as one that exposes credentials or services.
 
-Report a vulnerability in one of the suite's components (techne, liminal,
-cabal, daedalus and the rest) to that component's repository, following its
+Report a vulnerability in one of the suite's components (techne, cabal,
+daedalus and the rest) to that component's repository, following its
 own SECURITY.md.

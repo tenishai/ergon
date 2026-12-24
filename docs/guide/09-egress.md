@@ -48,6 +48,7 @@ so it can't be used to reach the cluster's or the house network's internal servi
 | Prudence (Claude Code) | its port | | none | yes: GitHub, and the two Claude hosts | the API server, with `runner = "pod"` |
 | A wright (pi) | its port | | yes, unless metered | yes: GitHub, plus `ssh.github.com` with a push key | |
 | A wright (Claude Code) | its port | | none | yes: GitHub, plus `ssh.github.com` with a push key, and the two Claude hosts | |
+| `ergon serve` | its port | | | yes: GitHub, for PR state | the API server, and the sign-in provider when it has one |
 | A Fate's runner pod | nothing | | | nothing | its namespace denies all traffic |
 
 A gateway written by IP or hostname is reached by IP: `ergon render` resolves the gateway's `api_base` host and writes one

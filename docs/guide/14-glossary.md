@@ -11,7 +11,7 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | **apply** (`ergon apply`) | Puts a rendered set into a cluster, creates its Secrets and waits for its Jobs. [08](08-ergon-on-kubernetes.md#apply) |
 | **archetype** | An agent definition ergon ships: the Fates, the primus and a wright. A set file names one with `archetype =`. |
 | **bab** | One allow / approve / deny decision per tool call, on OpenFGA. In bento. |
-| **bento** | The whole suite in one container: k3s inside Docker, with kobo, cabal, liminal, agentgateway, sero and bab installed. [10](10-bento.md) |
+| **bento** | The whole suite in one container: k3s inside Docker, with kobo, Chat, cabal, agentgateway, sero and bab installed. [10](10-bento.md) |
 | **bundle** | One daedalus agent as a directory: `agent.yaml`, `persona.md`, `agent-card.json`, optional tools and skills. |
 | **cabal** | The broker every task goes through: checks the caller's token, records the task, dispatches it over A2A, schedules work, runs the PR review engine and meters model spend. One per set. |
 | **cbl** | cabal's command line. `ergon cbl --set <set> ...` runs it against a set's cabal with the operator's login. |
@@ -23,7 +23,7 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | **ergon** | Runs a set: one cabal and its agents, as local processes (`ergon up`, `ergon run`) or on Kubernetes (`ergon render`, `ergon apply`). |
 | **the Fates** | The three review agents: Constance, Temperance and Prudence. A labelled PR gets a review round from them. [05](05-fates.md) |
 | **kobo** | The web app where people make, deploy and talk to agents. bento's front page; it configures agentgateway for each agent. |
-| **liminal** | An MCP gateway: one connection per agent, many tool handlers behind it. ergon doesn't start one. |
+| **liminal** | An MCP gateway: one connection per agent, many tool handlers behind it. Neither ergon nor bento runs one. |
 | **meter** | cabal counting each task's model tokens by passing the agent's model calls through itself (`[cabal] meter = true`), under `ergon up` and in a rendered set. |
 | **operator** | The person running a set. ergon logs them into cabal and uses that login for admin calls. |
 | **primus** | The seat that leads an `ergon run` job: hands out work, waits, and decides when it's done. It can't write code. [07](07-ergon-run.md) |
@@ -54,7 +54,7 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | **config hash** | An annotation ergon puts on a Deployment with a hash of what the pod reads at start (from its ConfigMap, and for the Fate seats and `ergon serve` the image too), so a changed config restarts the pod. Used for cabal, the Fate seats, the egress proxies, wrights and `ergon serve`. |
 | **gVisor**, **RuntimeClass** | gVisor runs a pod against a user-space kernel, so code in it can't reach the host's kernel directly. A RuntimeClass named `gvisor` selects it; runner pods require it. |
 | **init step** | A seat's short first container that makes its directories on the volume before the seat starts. A Claude Code seat's also removes everything in its Claude login dir but the login (ergon issue 47). |
-| **k3s** | A small, single-binary Kubernetes. bento and our scratch clusters run it inside a Docker container. |
+| **k3s** | A small, single-binary Kubernetes. bento runs it inside a Docker container. |
 | **kube-dns** | The cluster's DNS. Every pod may reach it, even under deny-all egress. |
 | **LiteLLM gateway** | An OpenAI-compatible proxy in front of model providers, with a budgeted key per use. Our house one serves the `fates` and `wrights` keys. A gateway seat calls it directly, or through cabal's meter with `[cabal] meter = true`; a rendered seat's network rule names it by IP, or by namespace for a Service in the cluster. |
 | **MCP** | Model Context Protocol: how an agent reaches tools. A daedalus bundle lists its MCP servers; tool servers it starts see only part of the environment ([09](09-egress.md#gotchas)). |
