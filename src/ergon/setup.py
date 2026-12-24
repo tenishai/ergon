@@ -25,7 +25,9 @@ What the helper keeps, in its state directory (ERGON_SETUP_STATE, on a volume):
 
 The GitHub token goes straight from the page to the set's Secret (`<set>-github`, key `token`)
 and is never written to disk here. bento may instead have External Secrets make that Secret
-from sero; apply keeps a Secret that exists when the helper has no value for it.
+from sero; apply keeps a Secret that exists when the helper has no value for it. With a box
+sign-in, the client secret read from ERGON_SETUP_OIDC_SECRET_FILE goes to `<set>-serve-oidc`
+the same way, directly or through sero.
 """
 from __future__ import annotations
 
@@ -679,8 +681,9 @@ class Helper:
 
     def _remove(self, plan_id: str, delete_data: bool) -> None:
         """Delete what the helper recorded making, by name: never the namespaces (bento's), the
-        helper's own Role and binding, or bento's serve Secret. The volume and the Secrets go only
-        with delete_data."""
+        helper's own Role and binding, or bento's serve Secret. The volume, the Secrets, and the
+        helper's own copies (the set's state dir with its secrets, the set file, the rendered
+        files) go only with delete_data."""
         with self.store.lock:
             made = _made(self.store.read())
         objects = made["objects"] or self._rendered_docs()
@@ -924,7 +927,9 @@ def serve_oidc_secret_name(s: Settings) -> str:
 
 def set_text(s: Settings, inst: dict[str, Any], github_login: str | None) -> str:
     """The set file for what should be installed: the three Fates reviewing the repos, and the
-    developers, all on the box's model or all on Claude Code."""
+    developers, all on the box's model or all on Claude Code. With developers also
+    `[cabal] meter = true` and `[serve] work_targets`; with a box sign-in, the `[serve]`
+    sign-in keys."""
     from .init import BUILTIN
 
     box = inst["engine"] == "box"
@@ -963,7 +968,8 @@ def set_text(s: Settings, inst: dict[str, Any], github_login: str | None) -> str
         lines += [f"[cabal.review.repos.{_q(repo)}]", "merge = false", ""]
     lines += ["[fates]", f"post = {'true' if post else 'false'}", 'runner = "pod"', ""]
     # ergon serve beside the set: the Work page and the tools Chat uses to start and follow work.
-    # Its bearer token is the Secret <set>-serve, which bento makes; apply keeps it.
+    # Its bearer token is the Secret <set>-serve, which bento makes; apply keeps it. With a
+    # sign-in, the client secret is <set>-serve-oidc, which the helper stores.
     lines += ["[serve]", f"token_secret = {_q(SERVE_TOKEN)}",
               "review_repos = [" + ", ".join(_q(r) for r in inst["repos"]) + "]"]
     if inst["developers"]:

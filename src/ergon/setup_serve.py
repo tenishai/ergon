@@ -249,7 +249,8 @@ def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: b
                    "<p class=note>Entered here only, never in chat. It goes to the set's Secret" + (" through sero" if helper.s.sero_url else "") + ", and is never written to disk.</p>")
     if p["action"] == "remove_ergon":
         fields += ("<p><input type=checkbox id=del name=delete_data value=1> <label for=del>Also delete ergon's data: "
-                   "its volume and the Secrets it made, including the GitHub token and the push key"
+                   "its volume and the Secrets it made, including the GitHub token and the push key, "
+                   "and the helper's own copies, so the next install makes a new push key"
                    + (", and their values in sero" if helper.s.sero_url else "") + "</label></p>")
     if need_code:
         fields += ("<label for=code>One-time code, from the helper's log</label>"

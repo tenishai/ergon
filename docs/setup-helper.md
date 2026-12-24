@@ -23,7 +23,7 @@ sequenceDiagram
     H-->>C: plan link + one-sentence summary
     C-->>P: the link
     P->>H: approve on the page (token, choices, sign-in or one-time code)
-    H->>S: token and push key (when sero is configured)
+    H->>S: token, push key and sign-in client secret (when sero is configured)
     S->>K: External Secrets makes the Secrets
     H->>K: ergon render, ergon apply --namespaced-only
     P->>C: "done?"
@@ -94,8 +94,9 @@ and push-key Secrets with it (never the volume).
 the helper's own Role and binding, or bento's `<set>-serve` Secret. It deletes the volume and the
 recorded Secrets only when the person ticks "delete data" on the page; with sero it also deletes
 the values it stored there (`DELETE /api/service/secrets` on each path, every version). It also
-deletes the helper's own copies: the set's secrets dir (the push key's halves among them), the set
-file and the rendered files, so the next install makes a new push key. A plan that
+deletes the helper's own copies: the set's whole state dir under the helper (its secrets dir, the
+push key's halves among them, and the rest), the set file and the rendered files, so the next
+install makes a new push key. A plan that
 failed part way can still be removed: removal is allowed whenever anything was written or applied,
 and after a failed apply the record says what the set file now holds.
 
@@ -113,7 +114,7 @@ unchanged. A Secret that already existed before apply is never recorded, so it's
 
 The one-time code stops working after five wrong tries, and the helper logs a new one.
 
-**With sero** (`ERGON_SETUP_SERO_URL` set), the token and the push key go through sero's service
+**With sero** (`ERGON_SETUP_SERO_URL` set), the token, the push key and, with a sign-in, the client secret go through sero's service
 lane rather than straight to a Secret: `POST /api/service/secrets` at `apps/<set>/<name>`, then
 `POST /api/service/sync` for app `<set>`, and the helper waits for External Secrets to make the
 Secret. The push key is stored once, synced into each developer's Secret, and its private half is

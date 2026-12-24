@@ -82,8 +82,8 @@ ERGON_KUBECTL="docker exec -i <k3s container> kubectl" \
 - With Claude Code seats, it ends by checking the login (below).
 
 **cabal and the seats restart themselves when their config changes** (ergon PR 190). Each carries a
-hash of what it reads at start: cabal's `identity.toml`, and for a Fate seat, the set file and the
-image the render Job runs. Apply waits for the render Job before it puts the seats in. Under
+hash of what it reads at start: cabal's `identity.toml`; for a Fate seat, the set file and the
+image the render Job runs; and for `ergon serve`, `serve.toml` and the image. Apply waits for the render Job before it puts the seats in. Under
 `--drain` it drains cabal again after cabal restarts, and ends the drain only once the seats are
 back. With `--no-wait` it can't wait for the Job, and it says the seats may need a restart.
 

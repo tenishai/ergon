@@ -6,8 +6,8 @@ browser at `/work` gets the page (workpage.py); anything that doesn't ask for HT
 Nothing is cached but GitHub's answers: every request reads the sources afresh.
 
 - cabal (the set's own, with the operator login in the set's cabal home): review runs, running
-  tasks, tasks waiting on a question, groups, and the state of each task `start_work` gave today
-  that is no longer running or waiting, for `done_today`;
+  tasks, tasks waiting on a question, groups, and the state of each recent task `start_work`
+  gave that is no longer running or waiting, for `done_today` (those that ended today);
 - the set's `serve/work.jsonl`, which `start_work` writes: which tasks it gave, when, and each
   one's title (its brief's first line);
 - the seats: pods in the set's namespace when this ergon runs in the cluster beside a rendered set
@@ -108,6 +108,7 @@ REVIEWS_LIMIT = 100
 REPLY_MAX = 4000
 TITLE_MAX = 80  # a task's title: its brief's first line, cut
 TASK_ENDED = ("completed", "failed", "canceled", "rejected")
+CHAT_LOOKBACK = 50  # the newest start_work tasks of the last WINDOW whose end done_today may show
 MCP_BODY_MAX = 1_000_000
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26")
 SA_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
@@ -407,8 +408,10 @@ def _group_of(item: dict[str, Any], today: datetime) -> str | None:
 
 def _chat_tasks(h: Housed, cabal: Any, open_ids: set[Any], today: datetime,
                 errors: list[dict[str, str]]) -> tuple[dict[str, str], list[dict[str, Any]]]:
-    """The tasks start_work gave in this set: each one's title (from its brief), and the items
-    for those started today that have ended, their state read from cabal."""
+    """The tasks start_work gave in this set: each one's title (from its brief), and the items for
+    those that have ended, their state read from cabal. It asks about the newest CHAT_LOOKBACK
+    given in the last WINDOW, so a task that started before today and ended today shows too;
+    _group_of keeps only those that ended today."""
     try:
         rows = _rows(h.work_log)
     except OSError:
@@ -417,10 +420,10 @@ def _chat_tasks(h: Housed, cabal: Any, open_ids: set[Any], today: datetime,
     if cabal is None:
         return titles, []
     ended = []
-    for r in rows:
-        tid, at = r.get("task_id"), _when(r.get("at"))
-        if not tid or tid in open_ids or at is None or at < today:
-            continue
+    recent = [r for r in rows if r.get("task_id") and r["task_id"] not in open_ids
+              and (at := _when(r.get("at"))) is not None and at >= today - WINDOW]
+    for r in recent[-CHAT_LOOKBACK:]:
+        tid = r["task_id"]
         try:
             conv = cabal.get(f"/admin/conversations/{urllib.parse.quote(str(tid), safe='')}").get("conversation") or {}
         except CabalError as e:

@@ -34,8 +34,8 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
   serve, Prudence on a gateway and the pi wrights; `egress-proxy-claude` only CLAUDE_HOSTS, for
   a Claude Code Fate other than Prudence; `egress-proxy-github-claude` both, plus
   ssh.github.com when a Claude Code wright has a push key, for Prudence and the wrights on
-  Claude Code, and for cabal when it meters a Claude Code seat (ergon issue 45). Each proxy and
-  each wright carry a hash of their ConfigMap, so a change rolls them (Smokescreen reads its
+  Claude Code, and for cabal when it meters a Claude Code seat (ergon issue 45). Each proxy,
+  each wright and `ergon serve` carry a hash of what they read from a ConfigMap, so a change rolls them (Smokescreen reads its
   ACL only at start). DNS to kube-dns stays open to every pod, and kube-dns forwards upstream,
   so a pod can still leak data in DNS queries;
 - with `[cabal] meter = true`: each Claude Code seat and each seat with a model reaches its model
@@ -373,8 +373,9 @@ def config_hash(data: dict[str, str]) -> str:
 
 
 def fates_only(text: str, serve: bool = False, primus: frozenset[str] = frozenset()) -> str:
-    """The set file as the render Job reads it: without the wrights' [[agent]] tables and
-    without [[schedule]] tables. With `serve`, as `ergon serve` reads it: every agent kept,
+    """The set file as the render Job reads it: without the wrights' [[agent]] tables, without
+    [[schedule]] tables, and without [serve] work_targets (it names wrights this copy drops).
+    With `serve`, as `ergon serve` reads it: every agent kept,
     since its work_targets, list_workers and task checks name the wrights, and a wright given
     by a host `bundle` path written as `archetype = "wright"`, or as `archetype = "primus"` when
     it is named in `primus` (its bundle is ergon's primus archetype), its bundle not being in the
@@ -385,8 +386,8 @@ def fates_only(text: str, serve: bool = False, primus: frozenset[str] = frozense
     The Job runs `ergon fates`, which loads the whole set, and a wright's bundle is a path on
     the host that renders, not in the pod. A schedule may name a wright (and its message_file
     is a host path too), and `ergon render` books no schedules. The file is parsed and written
-    out again, so every way TOML allows of writing a table is handled the same; the copy
-    keeps every value and drops the comments and layout."""
+    out again, so every way TOML allows of writing a table is handled the same; apart from what
+    is named here, the copy keeps every value and drops only the comments and layout."""
     raw = tomllib.loads(text)
     raw.pop("schedule", None)
     if "agent" in raw and serve:
@@ -1123,7 +1124,7 @@ class Render:
                                  {"name": "data", "mountPath": str(log_dir), "subPath": str(log_dir.relative_to(DATA))},
                                  {"name": "config", "mountPath": "/config", "readOnly": True}],
             }, [{"name": "config", "configMap": {"name": self.config}}], service_account=SERVE, init=[init],
-               # It reads the set file once, at start: a changed one, or a new image, rolls it.
+               # It reads serve.toml once, at start: a changed one, or a new image, rolls it.
                annotations={CONFIG_HASH: config_hash({"serve.toml": self.config_data()["serve.toml"], "image": self.image})}),
         ]
 

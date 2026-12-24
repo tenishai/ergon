@@ -664,6 +664,16 @@ def test_a_task_that_ended_before_today_is_left_out(w):
     assert _groups(w)["done_today"] == []
 
 
+def test_a_task_started_before_today_that_ended_today_is_done_today(w):
+    from datetime import UTC, datetime, timedelta
+    start(w)
+    yesterday = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    rows = [json.loads(x) for x in w.h.work_log.read_text().splitlines()]
+    w.h.work_log.write_text("".join(json.dumps({**r, "at": yesterday}) + "\n" for r in rows))
+    w.cabal.tasks["task-1"].update(state="completed", updated_at=datetime.now(UTC).isoformat())
+    assert _groups(w)["done_today"] == [("task-1", "fix issue 3", "completed")]
+
+
 def test_get_work_on_a_task_not_yet_started_gives_no_reply_not_its_brief(w):
     start(w, brief="the secret plan")
     w.cabal.tasks["task-1"].update(state="scheduled", result={"status": {"state": "TASK_STATE_SUBMITTED", "message": {
