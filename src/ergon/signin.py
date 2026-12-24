@@ -121,6 +121,12 @@ class SignIn:
     public_url: str  # the Work page as a browser reaches it, e.g. https://box:8443/work
     audiences: tuple[str, ...]
     internal_url: str | None = None
+    # Where on public_url's host the provider sends the browser back, the cookies' name part and
+    # the audience of ergon's own session: `ergon setup serve` (/work/setup) differs from the
+    # Work page in all three, so the two never take each other's sign-in or cookie.
+    callback_path: str = CALLBACK_PATH
+    cookie_part: str = "ergon"
+    session_aud: str = SESSION_AUD
     fetch: Fetch = _fetch_json
     clock: Callable[[], float] = time.time
     _meta: dict[str, Any] | None = field(default=None, repr=False)
@@ -215,7 +221,7 @@ class SignIn:
         try:
             claims = dict(jwt.decode(value, self._session, algorithms=["HS256"]).claims)
             jwt.JWTClaimsRegistry(now=int(self.clock()), exp={"essential": True},
-                                  aud={"essential": True, "value": SESSION_AUD},
+                                  aud={"essential": True, "value": self.session_aud},
                                   typ={"essential": True, "value": typ}).validate(claims)
         except (JoseError, ValueError):
             return None
@@ -227,7 +233,7 @@ class SignIn:
 
     def _cookie_name(self, what: str) -> str:
         # __Host- pins the cookie to this host and path /, and needs Secure, so only over https.
-        return f"__Host-ergon-{what}" if self.secure else f"ergon-{what}"
+        return f"__Host-{self.cookie_part}-{what}" if self.secure else f"{self.cookie_part}-{what}"
 
     def _set_cookie(self, what: str, value: str, max_age: int) -> str:
         return (f"{self._cookie_name(what)}={value}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Lax"
@@ -259,13 +265,14 @@ class SignIn:
             "response_type": "code", "client_id": self.client_id, "redirect_uri": self.redirect_uri,
             "scope": "openid email profile", "state": state, "nonce": nonce,
             "code_challenge": challenge, "code_challenge_method": "S256"})
-        memo = self._sign({"aud": SESSION_AUD, "typ": SIGNIN_TYP, "state": state, "nonce": nonce,
+        memo = self._sign({"aud": self.session_aud, "typ": SIGNIN_TYP, "state": state, "nonce": nonce,
                            "verifier": verifier, "next": next_path}, SIGNIN_S)
         return f"{self.discovery()['authorization_endpoint']}?{query}", self._set_cookie("signin", memo, SIGNIN_S)
 
     @property
     def redirect_uri(self) -> str:
-        return self.public_url.removesuffix("/work") + CALLBACK_PATH
+        parts = urllib.parse.urlsplit(self.public_url)
+        return f"{parts.scheme}://{parts.netloc}{self.callback_path}"
 
     def callback(self, query: Mapping[str, list[str]], cookie_header: str | None) -> tuple[str, str, list[str]]:
         """(the email, where to send the browser next, the Set-Cookie headers) after the provider
@@ -301,7 +308,7 @@ class SignIn:
         email = self._claims(claims, (self.client_id,))
         if not secrets.compare_digest(str(claims.get("nonce", "")).encode(), str(memo["nonce"]).encode()):
             raise SignInError("the ID token's nonce doesn't match this sign-in")
-        session = self._sign({"aud": SESSION_AUD, "typ": SESSION_TYP, "sub": email}, SESSION_S)
+        session = self._sign({"aud": self.session_aud, "typ": SESSION_TYP, "sub": email}, SESSION_S)
         log.info("signed in %s to the Work page", email)
         return email, safe_next(memo.get("next")), [self._set_cookie("session", session, SESSION_S),
                                           self._set_cookie("signin", "", 0)]

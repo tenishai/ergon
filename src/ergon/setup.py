@@ -1,0 +1,582 @@
+"""bento's setup helper: install and change ergon by asking (`ergon setup serve`; design
+~/working/claude/docs/ergon-from-chat-design-2026-12-23.md in the house notes, docs/setup-helper.md here).
+
+Someone asks in Chat (or Claude Code) for ergon, or for a couple of developers. The model calls
+`propose_plan`, which changes nothing: it writes a plan and returns a link to the plan's page.
+Only a person, on that page, approves it, and enters the GitHub token there, never in chat. The
+helper then carries the plan out with ergon's own render and apply, holding rights in ergon's two
+namespaces only (`ergon apply --namespaced-only`; bento made the namespaces and the admission
+policy from `ergon render --cluster-scoped`).
+
+Five actions and no more: install ergon, remove it, add developers, remove developers, change
+the repos. A new plan replaces the open one, so an old plan can't be approved by mistake, and a
+plan expires after an hour.
+
+What the helper keeps, in its state directory (ERGON_SETUP_STATE, on a volume):
+
+- `setup.json`: what is installed (repos, developers, engine) and the plans, with who asked,
+  who approved and each step's outcome. No secret value is ever in it.
+- the set file it renders from, `<set>.toml`, written fresh before each change;
+- ergon's own state dir for the set (render's input), holding the developers' push key: its
+  private half goes to a Secret through `ergon apply`, its public half is shown on the page.
+
+The GitHub token goes straight from the page to the set's Secret (`<set>-github`, key `token`)
+and is never written to disk here. bento may instead have External Secrets make that Secret
+from sero; apply keeps a Secret that exists when the helper has no value for it.
+"""
+from __future__ import annotations
+
+import base64
+import dataclasses
+import json
+import logging
+import os
+import re
+import secrets
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+ACTIONS = ("install_ergon", "remove_ergon", "add_developers", "remove_developers", "change_repos")
+#: What a worker runs on. "box": the box's own model, through pi (developers) and litellm (the
+#: Fates). "claude": Claude Code on the person's own login, signed in once per worker.
+ENGINES = ("box", "claude")
+PLAN_TTL_S = 3600
+DEFAULT_MAX_WORKERS = 4
+DEFAULT_SET = "ergon"
+STATE_FILE = "setup.json"
+GITHUB_API = "https://api.github.com"
+REVIEW_LABEL = "ready-for-review"
+DEPLOY_KEY = "deploy-key"
+SERVE_TOKEN = "serve-token"  # [serve] token_secret; the Secret itself is bento's  # the developers' push key, a file in the set's secrets dir
+FATES = ("constance", "temperance", "prudence")
+_REPO = re.compile(r"^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$")
+_PLAN_ID = re.compile(r"^p[a-z0-9]{8}$")
+
+WAITING, REPLACED, EXPIRED, APPROVED, RUNNING, DONE, FAILED = (
+    "waiting for approval", "replaced by a newer plan", "expired", "approved", "running", "done", "failed")
+OPEN = (WAITING,)
+
+
+class SetupError(Exception):
+    """A refusal to say to the person (or the model) as it is."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Settings:
+    """What bento tells the helper about the box, from the environment."""
+    state: Path
+    public_url: str  # the setup page as a browser reaches it, ending in /work/setup
+    set_name: str = DEFAULT_SET
+    image: str = ""  # ergon's image, with a tag
+    wright_image: str = ""  # default: image + "-dev"
+    api_server: str = ""  # "<ip>:<port>"; without it apply needs rights in namespace default
+    max_workers: int = DEFAULT_MAX_WORKERS
+    model_base: str = ""  # the box's own model, OpenAI-style, as pods reach it
+    model_id: str = ""
+    model_key_file: str = ""  # a file holding its key
+    storage: str = "5Gi"
+
+    @property
+    def runners(self) -> str:
+        return f"{self.set_name}-runners"
+
+    @property
+    def has_box_model(self) -> bool:
+        return bool(self.model_base and self.model_id and self.model_key_file)
+
+
+ENV = {"state": "ERGON_SETUP_STATE", "public_url": "ERGON_SETUP_PUBLIC_URL", "set_name": "ERGON_SETUP_SET",
+       "image": "ERGON_SETUP_IMAGE", "wright_image": "ERGON_SETUP_WRIGHT_IMAGE",
+       "api_server": "ERGON_SETUP_API_SERVER", "max_workers": "ERGON_SETUP_MAX_WORKERS",
+       "model_base": "ERGON_SETUP_MODEL_BASE", "model_id": "ERGON_SETUP_MODEL_ID",
+       "model_key_file": "ERGON_SETUP_MODEL_KEY_FILE", "storage": "ERGON_SETUP_STORAGE"}
+
+
+def settings_from(env: Mapping[str, str] | None = None) -> Settings:
+    e = os.environ if env is None else env
+    get = {k: (e.get(v) or "").strip() for k, v in ENV.items()}
+    public = get["public_url"] or "http://127.0.0.1:8090/work/setup"
+    if not public.rstrip("/").endswith("/work/setup"):
+        raise ValueError(f"{ENV['public_url']} must end in /work/setup")
+    name = get["set_name"] or DEFAULT_SET
+    if not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?", name):
+        raise ValueError(f"{ENV['set_name']} must be lowercase letters, digits and '-'")
+    if get["api_server"] and not re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}:\d{1,5}", get["api_server"]):
+        raise ValueError(f"{ENV['api_server']} must be \"<ipv4>:<port>\"")
+    try:
+        most = int(get["max_workers"] or DEFAULT_MAX_WORKERS)
+    except ValueError:
+        raise ValueError(f"{ENV['max_workers']} must be a number") from None
+    image = get["image"]
+    return Settings(state=Path(get["state"] or "/data/setup"), public_url=public.rstrip("/"), set_name=name,
+                    image=image, wright_image=get["wright_image"] or (f"{image}-dev" if image else ""),
+                    api_server=get["api_server"], max_workers=max(0, most), model_base=get["model_base"],
+                    model_id=get["model_id"], model_key_file=get["model_key_file"],
+                    storage=get["storage"] or "5Gi")
+
+
+# -- the record ----------------------------------------------------------------------------
+
+def _blank() -> dict[str, Any]:
+    return {"installed": None, "plans": {}}
+
+
+class Store:
+    """setup.json, read and written whole under one lock. Never holds a secret value."""
+
+    def __init__(self, root: Path, clock: Callable[[], float] = time.time) -> None:
+        self.root, self.clock = root, clock
+        self.path = root / STATE_FILE
+        self.lock = threading.RLock()
+
+    def read(self) -> dict[str, Any]:
+        with self.lock:
+            try:
+                data = json.loads(self.path.read_text())
+            except FileNotFoundError:
+                return _blank()
+            now = self.clock()
+            for p in data.get("plans", {}).values():
+                if p["state"] in OPEN and now > p["expires"]:
+                    p["state"] = EXPIRED
+            return data
+
+    def write(self, data: dict[str, Any]) -> None:
+        with self.lock:
+            self.root.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+            tmp.replace(self.path)
+
+
+# -- what each plan does, in a sentence ----------------------------------------------------
+
+def _repos_text(repos: list[str]) -> str:
+    return ", ".join(repos) if repos else "a repo you pick on the page"
+
+
+def _engine_text(engine: str | None) -> str:
+    return {"box": "the box's own model", "claude": "Claude Code on your own login"}.get(engine or "", "a model you pick on the page")
+
+
+def describe(plan: dict[str, Any], installed: dict[str, Any] | None) -> str:
+    """The plan in one sentence: what will change."""
+    a, n, repos = plan["action"], plan.get("developers") or 0, plan.get("repos") or []
+    have = (installed or {}).get("developers", 0)
+    if a == "install_ergon":
+        who = f"{n} developer{'s' if n != 1 else ''}" if n else "no developers yet (ask for some later)"
+        return (f"Installs ergon to review pull requests on {_repos_text(repos)}, with {who}, "
+                f"running on {_engine_text(plan.get('engine'))}.")
+    if a == "remove_ergon":
+        keep = "Its data is deleted too." if plan.get("delete_data") else "Its data is kept."
+        return f"Removes ergon and its {have} developer{'s' if have != 1 else ''}. {keep}"
+    if a == "add_developers":
+        return (f"Adds {n} developer{'s' if n != 1 else ''} on {_repos_text(repos or (installed or {}).get('repos', []))}, "
+                f"making {have + n}.")
+    if a == "remove_developers":
+        return f"Removes {n} developer{'s' if n != 1 else ''}, leaving {max(0, have - n)}."
+    return f"ergon will work on {_repos_text(repos)}."
+
+
+# -- the tools -----------------------------------------------------------------------------
+
+class Helper:
+    """The three tools Chat calls, and approving and carrying out a plan."""
+
+    def __init__(self, settings: Settings, store: Store | None = None,
+                 runner: Callable[..., subprocess.CompletedProcess] | None = None,
+                 github: Callable[[str], dict[str, Any]] | None = None, background: bool = True) -> None:
+        self.s = settings
+        self.store = store or Store(settings.state)
+        self.run = runner or _run
+        self.github_user = github or _github_user
+        self.background = background
+        self.busy = threading.Lock()  # one change at a time
+
+    def link(self, plan_id: str) -> str:
+        return f"{self.s.public_url}/plans/{plan_id}"
+
+    # setup_status
+    def status(self) -> dict[str, Any]:
+        data = self.store.read()
+        inst = data.get("installed")
+        open_plan = next((pid for pid, p in data["plans"].items() if p["state"] in OPEN), None)
+        out: dict[str, Any] = {
+            "ergon_installed": bool(inst),
+            "repos": (inst or {}).get("repos", []),
+            "developers": (inst or {}).get("developers", 0),
+            "engine": (inst or {}).get("engine"),
+            "most_developers": self.s.max_workers,
+            "engines": {"box": self.s.has_box_model, "claude": True},
+            "open_plan": open_plan,
+        }
+        if open_plan:
+            out["next"] = f"Plan {open_plan} is waiting for approval at {self.link(open_plan)}."
+        elif inst:
+            out["next"] = "ergon is installed. For developers or other repos, call propose_plan."
+        else:
+            out["next"] = "ergon is not installed. propose_plan with action install_ergon is the next step."
+        if not self.s.image:
+            out["next"] = "This box has no ergon image set (ERGON_SETUP_IMAGE), so nothing can be installed yet."
+        return out
+
+    # propose_plan
+    def propose(self, action: Any, repos: Any = None, developers: Any = None, engine: Any = None,
+                by: str = "operator") -> dict[str, Any]:
+        if action not in ACTIONS:
+            raise SetupError(f"action must be one of {', '.join(ACTIONS)}")
+        repos = self._repos(repos)
+        n = self._count(developers)
+        if engine is not None and engine not in ENGINES:
+            raise SetupError(f"engine must be one of {', '.join(ENGINES)}, or left out to pick on the page")
+        if engine == "box" and not self.s.has_box_model:
+            raise SetupError("this box has no model of its own set up; leave engine out, or use claude")
+        with self.store.lock:
+            data = self.store.read()
+            inst = data.get("installed")
+            if action == "install_ergon" and inst:
+                raise SetupError("ergon is already installed")
+            if action != "install_ergon" and not inst:
+                raise SetupError("ergon is not installed; use action install_ergon, with developers if wanted")
+            if action in ("add_developers", "remove_developers") and n < 1:
+                raise SetupError("developers is needed: how many to add or remove")
+            have = (inst or {}).get("developers", 0)
+            if action in ("install_ergon", "add_developers") and have + n > self.s.max_workers:
+                raise SetupError(f"this box allows {self.s.max_workers} developers and has {have}, "
+                                 f"so at most {self.s.max_workers - have} more")
+            if action == "remove_developers" and n > have:
+                raise SetupError(f"there are only {have} developers")
+            if action == "change_repos" and not repos:
+                raise SetupError("repos is needed: the repos ergon should work on, as owner/name")
+            for p in data["plans"].values():
+                if p["state"] in OPEN:
+                    p["state"] = REPLACED
+            pid = "p" + "".join(secrets.choice("abcdefghijkmnpqrstuvwxyz23456789") for _ in range(8))
+            now = self.store.clock()
+            plan = {"id": pid, "action": action, "repos": repos, "developers": n,
+                    "engine": engine if action == "install_ergon" else (inst or {}).get("engine"),
+                    "state": WAITING, "created": now, "expires": now + PLAN_TTL_S, "by": by, "steps": []}
+            if action in ("install_ergon", "add_developers") and (n or action == "add_developers"):
+                plan["push_key"] = self._push_key()
+            data["plans"][pid] = plan
+            self.store.write(data)
+        log.info("plan %s (%s) proposed by %s", pid, action, by)
+        return {"plan_id": pid, "state": WAITING, "this_plan": describe(plan, inst),
+                "approve_at": self.link(pid), "expires": "in 1 hour",
+                "note": "Nothing has changed yet. The person approves on that page, and enters any token "
+                        "there, never in chat."}
+
+    # plan_status
+    def plan_status(self, plan_id: Any) -> dict[str, Any]:
+        data = self.store.read()
+        p = data["plans"].get(plan_id) if isinstance(plan_id, str) and _PLAN_ID.match(plan_id) else None
+        if p is None:
+            raise SetupError(f"no such plan; the plans are: {', '.join(data['plans']) or 'none'}")
+        out = {"plan_id": p["id"], "state": p["state"], "this_plan": describe(p, data.get("installed")),
+               "approve_at": self.link(p["id"])}
+        if p["steps"]:
+            out["steps"] = [f"{s['step']}: {s['result']}" for s in p["steps"]]
+        if p["state"] == DONE and p.get("sign_in"):
+            out["next"] = "Each Claude Code worker needs signing in once; the plan's page says how."
+        return out
+
+    # -- approving, on the page only -------------------------------------------------------
+    def approve(self, plan_id: str, by: str, *, repos: Any = None, developers: Any = None,
+                engine: Any = None, github_token: str = "", delete_data: bool = False) -> dict[str, Any]:
+        """A signed-in person approved the plan on its page, filling in what it left open."""
+        with self.store.lock:
+            data = self.store.read()
+            p = data["plans"].get(plan_id)
+            if p is None or p["state"] not in OPEN:
+                raise SetupError(f"plan {plan_id} can't be approved: it is {p['state'] if p else 'unknown'}")
+            inst = data.get("installed")
+            if p["action"] in ("install_ergon", "add_developers", "change_repos") and not p["repos"]:
+                p["repos"] = self._repos(repos) or []
+                if not p["repos"] and not (p["action"] == "add_developers" and inst and inst["repos"]):
+                    raise SetupError("pick at least one repo, as owner/name")
+            if p["action"] == "install_ergon":
+                if developers not in (None, ""):
+                    n = self._count(developers)
+                    if n > self.s.max_workers:
+                        raise SetupError(f"this box allows {self.s.max_workers} developers")
+                    if n and "push_key" not in p:
+                        p["push_key"] = self._push_key()
+                    p["developers"] = n
+                if not p.get("engine"):
+                    if engine not in ENGINES:
+                        raise SetupError("pick what the workers run on")
+                    p["engine"] = engine
+                if p["engine"] == "box" and not self.s.has_box_model:
+                    raise SetupError("this box has no model of its own set up; pick Claude Code")
+                if not self.s.image:
+                    raise SetupError("this box has no ergon image set, so nothing can be installed")
+            if p["action"] == "remove_ergon":
+                p["delete_data"] = bool(delete_data)
+            token = (github_token or "").strip()
+            if p["action"] == "install_ergon" and not token:
+                raise SetupError("the GitHub token is needed: the Fates read pull requests and post their reviews with it")
+            login = None
+            if token:
+                if any(c.isspace() for c in token) or len(token) > 400:
+                    raise SetupError("that doesn't look like a GitHub token")
+                login = self.github_user(token).get("login")  # SetupError when GitHub refuses it
+            p.update(state=APPROVED, approved_by=by, approved=self.store.clock())
+            if login:
+                p["github_login"] = login
+            self.store.write(data)
+        log.info("plan %s approved by %s", plan_id, by)
+        job = threading.Thread(target=self.carry_out, args=(plan_id, token), daemon=True,
+                               name=f"plan-{plan_id}")
+        if self.background:
+            job.start()
+        else:
+            job.run()
+        return self.plan_status(plan_id)
+
+    # -- carrying a plan out ---------------------------------------------------------------
+    def _step(self, plan_id: str, step: str, result: str) -> None:
+        with self.store.lock:
+            data = self.store.read()
+            data["plans"][plan_id]["steps"].append({"step": step, "result": result, "at": self.store.clock()})
+            self.store.write(data)
+        log.info("plan %s: %s: %s", plan_id, step, result)
+
+    def _finish(self, plan_id: str, state: str, installed: Any = ...) -> None:
+        with self.store.lock:
+            data = self.store.read()
+            data["plans"][plan_id]["state"] = state
+            if installed is not ...:
+                data["installed"] = installed
+            self.store.write(data)
+
+    def carry_out(self, plan_id: str, token: str = "") -> None:
+        with self.busy:
+            data = self.store.read()
+            p = data["plans"][plan_id]
+            inst = data.get("installed")
+            self._finish(plan_id, RUNNING)
+            try:
+                after = self._target(p, inst)
+                if p["action"] == "remove_ergon":
+                    self._remove(plan_id, bool(p.get("delete_data")))
+                    self._finish(plan_id, DONE, None)
+                    return
+                if token:
+                    self._put_secret(f"{self.s.set_name}-github", "token", token.encode())
+                    self._step(plan_id, "GitHub token", "stored in the set's Secret")
+                self._apply(plan_id, after, p.get("github_login") or (inst or {}).get("github_login"))
+                after["github_login"] = p.get("github_login") or (inst or {}).get("github_login")
+                if after["engine"] == "claude":
+                    with self.store.lock:
+                        d = self.store.read()
+                        d["plans"][plan_id]["sign_in"] = self.seat_names(after)
+                        self.store.write(d)
+                self._finish(plan_id, DONE, after)
+            except Exception as e:  # noqa: BLE001 -- the page reports it; the helper stays up
+                log.exception("plan %s failed", plan_id)
+                why = str(e) if isinstance(e, SetupError) else f"{e.__class__.__name__}"
+                self._step(plan_id, "stopped", why)
+                self._finish(plan_id, FAILED)
+
+    def _target(self, p: dict[str, Any], inst: dict[str, Any] | None) -> dict[str, Any]:
+        """What is installed once the plan is done."""
+        a = p["action"]
+        if a == "install_ergon":
+            return {"repos": p["repos"], "developers": p["developers"], "engine": p["engine"]}
+        after = dict(inst or {})
+        if a == "add_developers":
+            after["developers"] += p["developers"]
+            after["repos"] = sorted(set(after["repos"]) | set(p["repos"]))
+        elif a == "remove_developers":
+            after["developers"] -= p["developers"]
+        elif a == "change_repos":
+            after["repos"] = p["repos"]
+        return after
+
+    def seat_names(self, inst: dict[str, Any]) -> list[str]:
+        return [*FATES, *(f"developer-{i + 1}" for i in range(inst.get("developers", 0)))]
+
+    def set_file(self) -> Path:
+        return self.s.state / f"{self.s.set_name}.toml"
+
+    def _apply(self, plan_id: str, inst: dict[str, Any], login: str | None) -> None:
+        path = self.set_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(set_text(self.s, inst, login))
+        self._step(plan_id, "set file", f"written ({inst['developers']} developers, {len(inst['repos'])} repos)")
+        out = self.s.state / "rendered"
+        for argv, what in ((["render", str(path), "--profile", "all", "-o", str(out)], "render"),
+                           (["apply", str(path), str(out), "--profile", "all", "--namespaced-only", "--no-wait"],
+                            "apply")):
+            r = self.run(_ergon(argv), None, {"ERGON_HOME": str(ergon_home(self.s))})
+            if r.returncode != 0:
+                tail = (r.stderr or r.stdout or b"").decode(errors="replace").strip().splitlines()[-3:]
+                raise SetupError(f"ergon {what} failed: {' / '.join(tail) or f'exit {r.returncode}'}")
+            self._step(plan_id, what, "done")
+
+    def _remove(self, plan_id: str, delete_data: bool) -> None:
+        kinds = "deployments,jobs,services,configmaps,networkpolicies,roles,rolebindings,serviceaccounts"
+        if delete_data:
+            kinds += ",persistentvolumeclaims,secrets"
+        for ns in (self.s.set_name, self.s.runners):
+            r = self.run(["kubectl", "-n", ns, "delete", kinds, "--all", "--wait=false"], None)
+            if r.returncode != 0:
+                raise SetupError(f"removing ergon from {ns} failed: "
+                                 f"{(r.stderr or b'').decode(errors='replace').strip()[-200:]}")
+        self._step(plan_id, "remove", "done" + (", data deleted" if delete_data else ", data kept"))
+
+    def _put_secret(self, name: str, key: str, value: bytes) -> None:
+        doc = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": name, "namespace": self.s.set_name},
+               "type": "Opaque", "data": {key: base64.b64encode(value).decode()}}
+        r = self.run(["kubectl", "apply", "-f", "-"], json.dumps(doc).encode())
+        if r.returncode != 0:
+            raise SetupError(f"storing {name} failed")
+
+    # -- small parts -----------------------------------------------------------------------
+    def _repos(self, repos: Any) -> list[str]:
+        if repos in (None, "", []):
+            return []
+        if isinstance(repos, str):
+            repos = [r for r in re.split(r"[\s,]+", repos) if r]
+        if not isinstance(repos, list) or not all(isinstance(r, str) for r in repos):
+            raise SetupError("repos is a list of owner/name")
+        bad = [r for r in repos if not _REPO.match(r)]
+        if bad:
+            raise SetupError(f"repos must look like owner/name; {len(bad)} don't")
+        return sorted(dict.fromkeys(repos))
+
+    @staticmethod
+    def _count(developers: Any) -> int:
+        if developers in (None, ""):
+            return 0
+        try:
+            n = int(developers)
+        except (TypeError, ValueError):
+            raise SetupError("developers is a whole number") from None
+        if n < 0:
+            raise SetupError("developers can't be negative")
+        return n
+
+    def _push_key(self) -> str:
+        """The developers' push key, made once: the private half in the set's secrets dir (which
+        `ergon apply` puts in a Secret per developer), the public half returned for the page."""
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        secrets_dir = set_secrets(self.s)
+        private, public = secrets_dir / DEPLOY_KEY, secrets_dir / f"{DEPLOY_KEY}.pub"
+        if not (private.is_file() and public.is_file()):
+            secrets_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            key = Ed25519PrivateKey.generate()
+            pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH,
+                                    serialization.NoEncryption())
+            pub = key.public_key().public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH)
+            fd = os.open(private, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(pem)
+            public.write_text(pub.decode() + f" ergon-{self.s.set_name}\n")
+        return public.read_text().strip()
+
+
+def set_secrets(s: Settings) -> Path:
+    """The set's secrets dir as `ergon render` and `apply` read it (StateDir), under the helper's
+    own state: the helper runs them with ERGON_HOME pointing there."""
+    from .state import StateDir
+
+    return StateDir(s.set_name, root=ergon_home(s)).secrets
+
+
+def ergon_home(s: Settings) -> Path:
+    """ERGON_HOME for the render and apply the helper runs."""
+    return s.state / "ergon"
+
+
+def _ergon(argv: list[str]) -> list[str]:
+    return [sys.executable, "-c", "import sys; from ergon.cli import main; sys.exit(main(sys.argv[1:]))", *argv]
+
+
+def _run(argv: list[str], stdin: bytes | None, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(argv, input=stdin, capture_output=True, timeout=1800,
+                          env={**os.environ, **env} if env else None)
+
+
+def _github_user(token: str) -> dict[str, Any]:
+    req = urllib.request.Request(f"{GITHUB_API}/user", headers={
+        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "User-Agent": "ergon-setup"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310 -- a fixed https URL
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            raise SetupError("GitHub refused that token; check it and enter it again") from None
+        raise SetupError(f"GitHub answered {e.code} when checking the token") from None
+    except (urllib.error.URLError, OSError, ValueError):
+        raise SetupError("couldn't reach GitHub to check the token") from None
+
+
+# -- the set file --------------------------------------------------------------------------
+
+def _q(value: str) -> str:
+    return json.dumps(value)
+
+
+def set_text(s: Settings, inst: dict[str, Any], github_login: str | None) -> str:
+    """The set file for what should be installed: the three Fates reviewing the repos, and the
+    developers, all on the box's model or all on Claude Code."""
+    from .init import BUILTIN
+
+    box = inst["engine"] == "box"
+    root = f"/data/{s.set_name}"
+    script = f"{root}/fates/agents-{BUILTIN}/scripts"
+    ws = f"FATES_WORKSPACES={root}/workspaces"
+    prepare = ["env", ws, f"{script}/fates-dispatch.sh", "--prepare-only", "--notes", "{notes}",
+               "--prepass", "{prepass}", "{seat}", "{repo}", "{pr}", "{sha}"]
+    cleanup = ["env", ws, f"{script}/fates-cleanup.sh", "{workspace}"]
+    post = bool(github_login)
+    lines = ["# Written by `ergon setup serve` (bento's setup helper); it rewrites this file on every change.",
+             "[set]", f"name = {_q(s.set_name)}", "",
+             "[deploy]", f"image = {_q(s.image)}", f"storage = {_q(s.storage)}"]
+    if inst["developers"]:
+        lines.append(f"wright_image = {_q(s.wright_image or s.image + '-dev')}")
+    if s.api_server:
+        lines.append(f"api_server = {_q(s.api_server)}")
+    lines.append("")
+    if box:
+        lines += ["[models.box]", f"api_base = {_q(s.model_base)}", f"key_file = {_q(s.model_key_file)}", ""]
+    lines += ["[cabal]", "port = 7400", 'github_token_secret = "gh-token"', "",
+              "[cabal.review]", "enabled = true", "max_running = 1", f"label = {_q(REVIEW_LABEL)}",
+              "watch_poll_seconds = 60", 'github_token_env = "GH_TOKEN"',
+              "seats_default = [" + ", ".join(_q(x) for x in FATES) + "]",
+              'seat_kinds = { constance = "prepass", temperance = "prepass", prudence = '
+              + ('"github_review" }' if post else '"reply_review" }')]
+    if post:
+        lines.append(f"review_logins = {{ prudence = {_q(github_login or '')} }}")
+    lines += ["prepare_command = [" + ", ".join(_q(x) for x in prepare) + "]",
+              "cleanup_command = [" + ", ".join(_q(x) for x in cleanup) + "]", ""]
+    for repo in inst["repos"]:
+        lines += [f"[cabal.review.repos.{_q(repo)}]", "merge = false", ""]
+    lines += ["[fates]", f"post = {'true' if post else 'false'}", 'runner = "pod"', ""]
+    # ergon serve beside the set: the Work page and the tools Chat uses to start and follow work.
+    # Its bearer token is the Secret <set>-serve, which bento makes; apply keeps it.
+    lines += ["[serve]", f"token_secret = {_q(SERVE_TOKEN)}",
+              "review_repos = [" + ", ".join(_q(r) for r in inst["repos"]) + "]", ""]
+    model = f"model = {_q('box/' + s.model_id)}" if box else None
+    for i, seat in enumerate(FATES):
+        lines += ["[[agent]]", f"name = {_q(seat)}", f"archetype = {_q(seat)}",
+                  f"engine = {_q('litellm' if box else 'claude-code')}", f"port = {9201 + i}", 'group = "fates"']
+        lines += [model, ""] if model else [""]
+    for i in range(inst["developers"]):
+        lines += ["[[agent]]", f"name = {_q(f'developer-{i + 1}')}", 'archetype = "wright"',
+                  f"engine = {_q('pi' if box else 'claude-code')}", f"port = {9211 + i}", 'group = "developers"',
+                  f"ssh_key = {_q(DEPLOY_KEY)}"]
+        lines += [model, ""] if model else [""]
+    return "\n".join(lines)

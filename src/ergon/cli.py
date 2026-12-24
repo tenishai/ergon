@@ -297,6 +297,31 @@ def cmd_serve(args) -> int:
     return 0
 
 
+def cmd_setup_serve(args) -> int:
+    """bento's setup helper (setup.py, setup_serve.py), until stopped."""
+    from . import setup, setup_serve
+
+    try:
+        settings = setup.settings_from()
+        signin = setup_serve.signin_from()
+        token = os.environ.get(setup_serve.TOKEN_ENV) or None
+        host, port = setup_serve.parse_listen(args.listen)
+        server = setup_serve.make_server(setup.Helper(settings), host, port, token, signin)
+    except (ValueError, OSError) as e:
+        print(f"ergon: {e}", file=sys.stderr)
+        return EX_CONFIG
+    print(f"ergon: setup helper for set {settings.set_name} on http://{args.listen}{setup_serve.PREFIX} "
+          f"({'sign-in through ' + signin.issuer if signin else 'one-time code from this log to approve'})",
+          flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
 def cmd_apply(args) -> int:
     """Put a set's rendered manifests into a cluster (k8s_apply.py)."""
     from . import k8s_apply
@@ -860,6 +885,14 @@ def main(argv: list[str] | None = None) -> int:
     sv.add_argument("--bind-all", action="store_true",
                     help="accept seats that bind 0.0.0.0, as a rendered set's do (ergon render passes it)")
     sv.set_defaults(func=cmd_serve)
+    su = sub.add_parser("setup", help="bento's setup helper: install and change ergon by asking (setup serve)")
+    susub = su.add_subparsers(dest="setup_cmd", required=True)
+    ss = susub.add_parser("serve", help="serve the setup page and its MCP tools under /work/setup "
+                                        "(settings from ERGON_SETUP_*; docs/setup-helper.md)")
+    ss.add_argument("--listen", default="127.0.0.1:8090",
+                    help="HOST:PORT (default 127.0.0.1:8090); off loopback it needs ERGON_SETUP_TOKEN or "
+                         "a sign-in (ERGON_SETUP_OIDC_ISSUER)")
+    ss.set_defaults(func=cmd_setup_serve)
     lo = sub.add_parser("login", help="log in the Claude Code config dir of a set with claude-code agents")
     lo.add_argument("set_file", help="a set file, or the name of a packaged set")
     lo.set_defaults(func=cmd_login)

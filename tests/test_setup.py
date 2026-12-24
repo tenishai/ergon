@@ -1,0 +1,249 @@
+"""bento's setup helper (setup.py, setup_serve.py): plans, approval on the page only, and the set it writes."""
+from __future__ import annotations
+
+import json
+import subprocess
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+
+import pytest
+
+from ergon import setup, setup_serve
+from ergon.config import load
+from ergon.k8s import Render
+
+ORIGIN = "https://box.example"  # the public URL's origin, which a form must come from
+TOKEN = "ghp_" + "TESTtoken0123456789abcdefTEST012345"
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.t = 1_000_000.0
+
+    def __call__(self) -> float:
+        return self.t
+
+
+class Runner:
+    """Records each command; every one succeeds."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[list[str], bytes | None, dict | None]] = []
+
+    def __call__(self, argv, stdin, env=None):
+        self.calls.append((argv, stdin, env))
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+
+def settings(tmp_path, **kw):
+    key = tmp_path / "model.key"
+    key.write_text("box-model-key\n")
+    base = dict(state=tmp_path / "state", public_url="https://box.example/work/setup", image="ergon:v0.3.0",
+                api_server="10.43.0.1:443", model_base="http://192.0.2.15:8000/v1", model_id="mimo-9b",
+                model_key_file=str(key))
+    base.update(kw)
+    return setup.Settings(**base)
+
+
+@pytest.fixture
+def helper(tmp_path):
+    runner = Runner()
+    h = setup.Helper(settings(tmp_path), setup.Store(tmp_path / "state", Clock()), runner=runner,
+                     github=lambda token: {"login": "reviewer-bot"}, background=False)
+    h.runner_calls = runner.calls
+    return h
+
+
+def test_a_plan_changes_nothing_and_says_what_it_will_do(helper):
+    got = helper.propose("install_ergon", ["acme/shop"], 2, by="chat")
+    assert got["state"] == setup.WAITING
+    assert got["approve_at"] == f"https://box.example/work/setup/plans/{got['plan_id']}"
+    assert "acme/shop" in got["this_plan"] and "2 developers" in got["this_plan"]
+    assert helper.runner_calls == []
+    assert helper.status()["ergon_installed"] is False
+    assert helper.status()["open_plan"] == got["plan_id"]
+
+
+def test_a_new_plan_replaces_the_open_one(helper):
+    first = helper.propose("install_ergon")["plan_id"]
+    second = helper.propose("install_ergon", ["acme/shop"])["plan_id"]
+    assert helper.plan_status(first)["state"] == setup.REPLACED
+    with pytest.raises(setup.SetupError, match="can't be approved"):
+        helper.approve(first, "a@b", github_token=TOKEN, engine="box")
+    assert helper.plan_status(second)["state"] == setup.WAITING
+
+
+def test_a_plan_expires_after_an_hour(helper):
+    pid = helper.propose("install_ergon", ["acme/shop"])["plan_id"]
+    helper.store.clock.t += setup.PLAN_TTL_S + 1
+    assert helper.plan_status(pid)["state"] == setup.EXPIRED
+    with pytest.raises(setup.SetupError):
+        helper.approve(pid, "a@b", github_token=TOKEN, engine="box")
+
+
+@pytest.mark.parametrize("args, why", [
+    (("add_developers",), "not installed"),
+    (("install_ergon", ["acme/shop"], 9), "at most 4"),
+    (("install_ergon", ["not a repo"]), "owner/name"),
+    (("delete_everything",), "action must be"),
+    (("install_ergon", None, None, "gpt"), "engine must be"),
+])
+def test_refused_plans(helper, args, why):
+    with pytest.raises(setup.SetupError, match=why):
+        helper.propose(*args)
+
+
+def test_plan_status_of_an_unknown_or_malformed_id(helper):
+    for pid in ("p00000000", "../setup", 7):
+        with pytest.raises(setup.SetupError, match="no such plan"):
+            helper.plan_status(pid)
+
+
+def test_approving_installs_with_namespaced_rights_and_keeps_no_token(helper):
+    pid = helper.propose("install_ergon", by="chat")["plan_id"]
+    with pytest.raises(setup.SetupError, match="GitHub token"):
+        helper.approve(pid, "rich@example", repos="acme/shop", developers="1", engine="box")
+    got = helper.approve(pid, "rich@example", repos="acme/shop", developers="1", engine="box", github_token=TOKEN)
+    assert got["state"] == setup.DONE, got
+    argvs = [c[0] for c in helper.runner_calls]
+    secret = [c for c in helper.runner_calls if c[0] == ["kubectl", "apply", "-f", "-"]]
+    assert secret and all(TOKEN not in " ".join(a) for a in argvs)  # the token went on stdin only
+    doc = json.loads(secret[0][1])
+    assert doc["metadata"] == {"name": "ergon-github", "namespace": "ergon"}
+    apply = next(c for c in helper.runner_calls if "apply" in c[0] and "--namespaced-only" in c[0])
+    assert apply[2] == {"ERGON_HOME": str(setup.ergon_home(helper.s))}
+    on_disk = "".join(p.read_text(errors="replace") for p in helper.s.state.rglob("*") if p.is_file())
+    assert TOKEN not in on_disk
+    st = helper.status()
+    assert st["ergon_installed"] and st["repos"] == ["acme/shop"] and st["developers"] == 1
+
+
+def test_a_plan_with_developers_shows_a_push_key_and_keeps_its_private_half(helper):
+    got = helper.propose("install_ergon", ["acme/shop"], 2)
+    plan = helper.store.read()["plans"][got["plan_id"]]
+    assert plan["push_key"].startswith("ssh-ed25519 ")
+    private = setup.set_secrets(helper.s) / setup.DEPLOY_KEY
+    assert private.stat().st_mode & 0o077 == 0
+    assert "PRIVATE KEY" in private.read_text() and "PRIVATE" not in json.dumps(plan)
+
+
+@pytest.mark.parametrize("engine", ["box", "claude"])
+def test_the_set_file_loads_and_renders(tmp_path, engine):
+    s = settings(tmp_path)
+    path = tmp_path / "ergon.toml"
+    path.write_text(setup.set_text(s, {"repos": ["acme/shop"], "developers": 2, "engine": engine}, "reviewer-bot"))
+    loaded = load(path)
+    r = Render(loaded, "all")
+    names = sorted(a.name for a in r.chosen)
+    assert names == ["constance", "developer-1", "developer-2", "prudence", "temperance"]
+    assert {a.engine for a in r.chosen if not a.fate} == {"pi" if engine == "box" else "claude-code"}
+    assert loaded.serve.declared and loaded.serve.review_repos == ("acme/shop",)
+    assert "40-serve.yaml" in r.files()
+
+
+def test_removing_keeps_the_data_unless_asked(helper):
+    pid = helper.propose("install_ergon", ["acme/shop"])["plan_id"]
+    helper.approve(pid, "a@b", github_token=TOKEN, engine="claude")
+    helper.runner_calls.clear()
+    pid = helper.propose("remove_ergon")["plan_id"]
+    helper.approve(pid, "a@b")
+    deletes = [c[0] for c in helper.runner_calls if "delete" in c[0]]
+    assert len(deletes) == 2 and not any("persistentvolumeclaims" in " ".join(d) for d in deletes)
+    assert helper.status()["ergon_installed"] is False
+
+
+# -- the server ------------------------------------------------------------------------------
+
+@pytest.fixture
+def served(helper):
+    server = setup_serve.make_server(helper, "127.0.0.1", 0, token="chat-token")
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    yield helper, base, server
+    server.shutdown()
+    server.server_close()
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+def call(url, data=None, headers=None, method=None):
+    req = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
+    try:
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=10) as r:
+            return r.status, dict(r.headers), r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, dict(e.headers), e.read()
+
+
+def rpc(base, method, params=None, token: str | None = "chat-token"):
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}).encode()
+    headers = {"Content-Type": "application/json"} | ({"Authorization": f"Bearer {token}"} if token else {})
+    return call(f"{base}/work/setup/mcp", body, headers)
+
+
+def test_the_mcp_tools_need_the_token_and_cant_approve(served):
+    helper, base, _ = served
+    assert rpc(base, "tools/list", token=None)[0] == 401
+    status, _, body = rpc(base, "tools/list")
+    names = [t["name"] for t in json.loads(body)["result"]["tools"]]
+    assert names == ["setup_status", "propose_plan", "plan_status"]
+    status, _, body = rpc(base, "tools/call", {"name": "propose_plan", "arguments": {"action": "install_ergon"}})
+    got = json.loads(json.loads(body)["result"]["content"][0]["text"])
+    assert got["state"] == setup.WAITING and helper.store.read()["plans"][got["plan_id"]]["by"] == "chat"
+
+
+def test_approving_needs_the_one_time_code_and_this_origin(served):
+    helper, base, server = served
+    pid = helper.propose("install_ergon", ["acme/shop"])["plan_id"]
+    url = f"{base}/work/setup/plans/{pid}/approve"
+    form = urllib.parse.urlencode({"engine": "box", "github_token": TOKEN, "code": "wrong"}).encode()
+    status, _, body = call(url, form, {"Origin": ORIGIN})
+    assert status == 403 and b"one-time code is wrong" in body
+    assert call(url, form, {"Origin": "https://evil.example"})[0] == 403
+    assert call(url, form, {"Sec-Fetch-Site": "cross-site"})[0] == 403
+    assert helper.plan_status(pid)["state"] == setup.WAITING
+
+
+def test_the_code_from_the_log_approves_once(helper, caplog):
+    caplog.set_level("WARNING")
+    server = setup_serve.make_server(helper, "127.0.0.1", 0, token="chat-token")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        code = caplog.records[-1].args[0]
+        pid = helper.propose("install_ergon", ["acme/shop"])["plan_id"]
+        form = urllib.parse.urlencode({"engine": "box", "github_token": TOKEN, "code": code}).encode()
+        status, headers, _ = call(f"{base}/work/setup/plans/{pid}/approve", form, {"Origin": ORIGIN})
+        assert status == 302 and headers["Location"] == f"/work/setup/plans/{pid}"
+        assert helper.plan_status(pid)["state"] == setup.DONE
+        pid2 = helper.propose("add_developers", None, 1)["plan_id"]
+        form = urllib.parse.urlencode({"code": code}).encode()
+        assert call(f"{base}/work/setup/plans/{pid2}/approve", form, {"Origin": ORIGIN})[0] == 403
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_pages_escape_and_send_a_strict_csp(served):
+    helper, base, _ = served
+    helper.store.write({"installed": None, "plans": {"pabcdefgh": {
+        "id": "pabcdefgh", "action": "install_ergon", "repos": ["<script>x</script>/a"], "developers": 0,
+        "engine": None, "state": setup.WAITING, "created": 0, "expires": 9e12, "by": "chat", "steps": []}}})
+    status, headers, body = call(f"{base}/work/setup/plans/pabcdefgh")
+    assert status == 200 and b"<script>" not in body and b"&lt;script&gt;" in body
+    assert "script-src" not in headers["Content-Security-Policy"]
+    assert headers["Content-Security-Policy"].startswith("default-src 'none'")
+    assert b"github_token" in body and b"name=code" in body
+
+
+def test_work_redirects_to_setup_and_health_answers(served):
+    _, base, _ = served
+    status, headers, _ = call(f"{base}/work")
+    assert status == 302 and headers["Location"] == "/work/setup"
+    assert call(f"{base}/work/setup/healthz")[0] == 200
