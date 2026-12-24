@@ -31,8 +31,8 @@ numbers before relying on it.
   it waits on, one section per set; the same as JSON and as MCP tools for chat, with `request_review`
   and `cancel` limited by the set's `[serve]` table. `ergon render` runs it beside a set that has one
   (see the [command reference](../reference.md)). It can sign people in through bento's Dex (issues 48
-  and 51), but `ergon render` doesn't pass those settings yet, and bento's Dex client and route for it
-  aren't built.
+  and 51), and `ergon render` passes those settings from the `[serve]` table; bento's Dex client and
+  route for it aren't merged in bento yet.
 - MIT licence, with CI on GitHub-hosted runners.
 - One image, `ghcr.io/tenishai/ergon:<version>`, with kubectl and Claude Code, and a `-dev` variant
   with toolchain packs and pi.

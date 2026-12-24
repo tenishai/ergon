@@ -464,3 +464,19 @@ def test_a_write_is_told_who_asked(tmp_path, monkeypatch):
     serve.call_tool([], None, "cancel", {"key": "t1"}, by="admin@example.com")
     serve.call_tool([], None, "list_work", {}, by="admin@example.com")
     assert calls == ["admin@example.com", {}]
+
+
+@pytest.mark.parametrize("jwks", [ISSUER + "ter/keys", "https://elsewhere.example/keys"])
+def test_with_an_internal_url_an_endpoint_outside_the_issuer_is_refused(dex, jwks):
+    from ergon.signin import ProviderError
+    s = make(dex, internal_url="http://dex.bento.svc:5556/dex")
+    seen: list[str] = []
+
+    def fetch(url, body, headers):
+        seen.append(url)
+        got = dex.fetch(url.replace("http://dex.bento.svc:5556/dex", ISSUER), body, headers)
+        return dict(got, jwks_uri=jwks) if url.endswith("/openid-configuration") else got
+    s.fetch = fetch
+    with pytest.raises(ProviderError, match="outside its issuer"):
+        s.check_bearer(dex.token())
+    assert not any("elsewhere" in u or "dexter" in u for u in seen)

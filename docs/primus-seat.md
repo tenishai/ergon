@@ -73,9 +73,8 @@ optional, `ERGON_FINISH_FILE` (where `finish` writes the run's end), `ERGON_RUN_
 budget is now the root's `cabal_root_budget`, held by cabal's meter), `ERGON_PRIMUS_SUB` (the subject cabal records as the caller of the server's
 dispatches; unset, it is read from the token) and `ERGON_CONSULT_TIMEOUT_S`. At the time of the survey ergon
 set one of the ten (`ergon run` now sets more: see the `ergon run` section of [the reference](reference.md#running-a-set-as-a-job)),
-`ERGON_CABAL_URL` (`suite.py:427`). Ergon also sets `ERGON_LIMINAL_URL` and `ERGON_LIMINAL_TOKEN`
-(`suite.py:425-426`), but `ledger_mcp` does not read them; only the bundle's other tools could (see the
-Archivist row in question 4). The other nine are new: three always required (`ERGON_LEDGER_TOKEN`, `ERGON_RUN_ID`,
+`ERGON_CABAL_URL` (`suite.py:427`). Ergon then also set `ERGON_LIMINAL_URL` and `ERGON_LIMINAL_TOKEN`
+(`suite.py:425-426`), which `ledger_mcp` never read; ergon dropped liminal in PR 81, and sets neither now. The other nine are new: three always required (`ERGON_LEDGER_TOKEN`, `ERGON_RUN_ID`,
 `ERGON_PRIMUS`), the root pair (one required) and four optional. Build step 5 sets the three required ones, the root
 file (the id itself on a resume), the run budget (until issue 109) and
 `PRIMUS_PYTHON`, which is ergon's own `sys.executable` (`suite.py:56` already finds sibling tools that way). The fallback `python3` works only
@@ -184,7 +183,7 @@ What exists, by curator:
 
 | Curator | In a set today | Seat's route |
 | --- | --- | --- |
-| Archivist | A liminal handler when the set lists `knowledge = ["archivist"]` (lab-6b `ergon.toml`; ergon `suite.py:41`, `402`); `recall` and `commit` tools (liminal `handlers/memory.py:82`, `87`). The cabal persona also exists (`agents/personas/__init__.py:14-26`). | The ledger server calls liminal's memory handler as a client, with the seat's own liminal token (`ERGON_LIMINAL_TOKEN`, `suite.py:425-426`). PR 80's `ledger_mcp` does not read the liminal pair, so this route needs a later change to it. Read: `recall`. Write: the seat does not write knowledge directly (see "Writes" below). |
+| Archivist | At the survey, a liminal handler when the set listed `knowledge = ["archivist"]` (lab-6b `ergon.toml`; ergon `suite.py:41`, `402`; both gone with liminal in PR 81); `recall` and `commit` tools (liminal `handlers/memory.py:82`, `87`). The cabal persona also exists (`agents/personas/__init__.py:14-26`). | At the survey, the ledger server would have called liminal's memory handler as a client, with the seat's own liminal token (`ERGON_LIMINAL_TOKEN`, then set at `suite.py:425-426`). ergon dropped liminal in PR 81 and no longer passes that token, so this route would need a new way to reach the Archivist. Read: `recall`. Write: the seat does not write knowledge directly (see "Writes" below). |
 | Librarian | Knowledge name `documents` (`suite.py:41`, `CABAL_LIBRARIAN_DB`); a cabal persona (`personas/librarian.py`) that answers from training data in phase 1, with the web through liminal in phase 2. | `ledger.consult(curator="librarian", question)` sends a task to the persona, and the server returns the answer. |
 | Architect | A cabal persona only (`personas/architect.py`). `knowledge` has no architect store. | The same call. Its patterns come from the architect's own store; a stranger's is empty. |
 

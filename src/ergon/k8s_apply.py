@@ -12,7 +12,9 @@ The order is the design's:
 3. Secrets: each one is created or updated from its source, its value passed to kubectl on
    stdin and never through argv or ergon's output (knowledge 6838). A Secret whose source isn't
    on this host but which already exists is left as it is. cabal's master key is made once and
-   never replaced: cabal couldn't decrypt what it stored with the old one.
+   never replaced: cabal couldn't decrypt what it stored with the old one. With a sign-in, so is
+   the Work page's session key (`<set>-serve-session`); one that exists without its `key` is
+   refused.
 4. A Job runs again only when something else changed, its own spec
    changed or it hasn't completed: the render Job rewrites the Fates that seats read. Such a Job
    is deleted first, since a Job can't be changed in place. Then every file is applied in name
@@ -33,6 +35,7 @@ import dataclasses
 import json
 import logging
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -40,7 +43,8 @@ import time
 from pathlib import Path
 
 from .config import Set
-from .k8s import Render, dump, secret_names, seats, serve_secret, ssh_secret
+from .k8s import (Render, dump, secret_names, seats, serve_oidc_secret, serve_secret, serve_session_secret,
+                  ssh_secret)
 from .state import StateDir
 from .work import describe
 
@@ -130,6 +134,23 @@ def exists(k: Kubectl, ns: str, obj: str) -> bool:
     if r.returncode != 0:
         raise ApplyError(f"can't tell whether {obj} exists in {ns}: {_text(r.stderr)[-300:]}", EX_TEMPFAIL)
     return bool(_text(r.stdout))
+
+
+def secret_has_template(key: str) -> str:
+    """The go-template secret_has asks kubectl for: "yes" when the Secret's data holds `key`."""
+    return f'go-template={{{{if .data}}}}{{{{if index .data "{key}"}}}}yes{{{{end}}}}{{{{end}}}}'
+
+
+def secret_has(k: Kubectl, ns: str, name: str, key: str) -> bool:
+    """Whether Secret `name` holds a non-empty `key`. The template prints only "yes", so the
+    value never reaches ergon."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", key):
+        raise ValueError(f"not a Secret key: {key!r}")
+    # The outer `if .data`: on a Secret with no data at all, `index` on nil fails (exit 1).
+    r = k.run("-n", ns, "get", f"secret/{name}", "-o", secret_has_template(key))
+    if r.returncode != 0:
+        raise ApplyError(f"can't read secret {name} in {ns}: {_text(r.stderr)[-300:]}", EX_TEMPFAIL)
+    return _text(r.stdout) == "yes"
 
 
 def _text(b: bytes | str | None) -> str:
@@ -322,6 +343,11 @@ def secret_values(s: Set, r: Render) -> dict[str, tuple[str, bytes | None]]:
     for name in secret_names(s, r.chosen):
         if name == f"{s.name}-cabal":
             out[name] = ("master-key", None)  # made once in apply_secrets
+        elif name == serve_session_secret(s):
+            out[name] = ("key", None)  # made once in apply_secrets
+        elif name == serve_oidc_secret(s):
+            v = state.read_secret(s.serve.oidc_secret or "")
+            out[name] = ("client-secret", v.strip().encode() if v and v.strip() else None)
         elif name == f"{s.name}-github":
             v = state.read_secret(_github_file(s))
             out[name] = ("token", v.strip().encode() if v else None)
@@ -350,12 +376,17 @@ def put_secret(k: Kubectl, ns: str, name: str, key: str, value: bytes) -> None:
 def apply_secrets(k: Kubectl, s: Set, r: Render) -> None:
     for name, (key, value) in secret_values(s, r).items():
         found = exists(k, r.ns, f"secret/{name}")
-        if name == f"{s.name}-cabal":
+        if name in (f"{s.name}-cabal", serve_session_secret(s)):
+            cabal_key = name == f"{s.name}-cabal"
+            what = "cabal's master key" if cabal_key else "the Work page's session key"
+            if found and not cabal_key and not secret_has(k, r.ns, name, key):
+                raise ApplyError(f"secret {name} exists but holds no {key!r}; delete it and apply again, "
+                                 "and ergon makes a new one", 78)
             if found:
-                print(f"ergon: secret {name}: kept (cabal's master key is never replaced)")
+                print(f"ergon: secret {name}: kept ({what} is never replaced)")
             else:
                 put_secret(k, r.ns, name, key, base64.urlsafe_b64encode(os.urandom(32)))
-                print(f"ergon: secret {name}: made a new master key")
+                print(f"ergon: secret {name}: made a new {'master' if cabal_key else 'session'} key")
         elif value is not None:
             put_secret(k, r.ns, name, key, value)
             print(f"ergon: secret {name}: set from its source")
@@ -377,6 +408,8 @@ def _source(s: Set, name: str) -> str:
         return f"{StateDir(s.name).secrets / _github_file(s)}"
     if name == serve_secret(s):
         return f"{StateDir(s.name).secrets / (s.serve.token_secret or '')} ([serve] token_secret)"
+    if name == serve_oidc_secret(s):
+        return f"{StateDir(s.name).secrets / (s.serve.oidc_secret or '')} ([serve] oidc_secret)"
     for a in s.agents:
         if a.ssh_key and name == ssh_secret(s, a):
             return f"{StateDir(s.name).secrets / a.ssh_key} ([[agent]] {a.name} ssh_key)"

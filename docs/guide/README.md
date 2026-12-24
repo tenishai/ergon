@@ -1,7 +1,7 @@
 # ergon and bento: a guide for the team
 
 For the tenish teams and their agents: what every moving part is, and how to use ergon. Written 2026-12-22 from the code at ergon main `e2c39cd` and
-bento main `99effc1`, and brought up to ergon main `4e12432` the same night. Both repos move daily, so each page says what is **built** (on main),
+bento main `99effc1`, and brought up to ergon main `4e12432` the same night; page 10's version list was rechecked against bento `e7f8d5f` on 2026-12-23. Both repos move daily, so each page says what is **built** (on main),
 what is **in review** (an open PR) and what is only **designed**. When this guide and the code
 disagree, the code is right.
 

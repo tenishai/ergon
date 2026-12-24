@@ -122,13 +122,40 @@ def secret_names(s: Set, chosen: list[Agent]) -> dict[str, str]:
             out[f"{s.name}-model-{src.name}"] = f"key: [models.{src.name}]'s key"
         if a.ssh_key and not a.fate:
             out[ssh_secret(s, a)] = f"key: {a.name}'s git push key (secrets/{a.ssh_key})"
-    if s.serve.declared:
+    if s.serve.declared and s.serve.token_secret:
         out[serve_secret(s)] = f"token: ergon serve's bearer token (secrets/{s.serve.token_secret})"
+    if s.serve.declared and s.serve.oidc_issuer:
+        out[serve_oidc_secret(s)] = f"client-secret: ergon serve's sign-in client secret (secrets/{s.serve.oidc_secret})"
+        out[serve_session_secret(s)] = "key: signs the Work page's cookies (made once, never replaced)"
     return out
 
 
 def serve_secret(s: Set) -> str:
     return f"{s.name}-serve"
+
+
+def serve_oidc_secret(s: Set) -> str:
+    return f"{s.name}-serve-oidc"
+
+
+def serve_session_secret(s: Set) -> str:
+    return f"{s.name}-serve-session"
+
+
+#: http://<service>.<namespace>.svc[.cluster.local]:<port>[/path]: the provider as a Service. http
+#: only (the image trusts only public CAs, not a box's private certificate), and the port written
+#: out: the network rule matches the provider pod's port, so it must be that, not a Service port
+#: that maps to another.
+_SVC_URL = re.compile(r"http://[a-z0-9]([-a-z0-9]*[a-z0-9])?\.(?P<ns>[a-z0-9]([-a-z0-9]*[a-z0-9])?)\.svc"
+                      r"(\.cluster\.local)?:(?P<port>\d{1,5})(/[^\s?#@]*)?")
+
+
+def provider_service(url: str) -> tuple[str, int] | None:
+    """(namespace, port) of a provider URL that names a Service in the cluster, else None."""
+    m = _SVC_URL.fullmatch(url)
+    if not m or not 1 <= int(m["port"]) <= 65535:
+        return None
+    return m["ns"], int(m["port"])
 
 
 def ssh_secret(s: Set, a: Agent) -> str:
@@ -178,11 +205,22 @@ def _check(s: Set, chosen: list[Agent]) -> None:
         if not _SECRET_PART.match(src.name):
             raise ConfigError(f"[models.{src.name}]: a rendered set's model source names must be lowercase "
                               "letters, digits and '-' (they name a Secret)")
-    if s.serve.declared and not s.serve.token_secret:
-        # Off loopback, `ergon serve` needs a token or a sign-in. The render passes no sign-in
-        # settings yet (the Dex client comes later), so without the token the pod would crash-loop.
-        raise ConfigError("[serve]: a rendered set runs ergon serve off loopback, so it needs token_secret, "
-                          "a file in the set's secrets dir holding its bearer token")
+    if s.serve.declared and not s.serve.token_secret and not s.serve.oidc_issuer:
+        # Off loopback, `ergon serve` needs a token or a sign-in, or the pod would crash-loop.
+        raise ConfigError("[serve]: a rendered set runs ergon serve off loopback, so it needs token_secret "
+                          "(a file in the set's secrets dir holding its bearer token) or a sign-in (oidc_issuer)")
+    if s.serve.oidc_issuer:
+        # The pod's only way out is egress-proxy, which refuses private addresses, and a box's issuer
+        # is usually one; so the pod reaches the provider as a Service, through its own egress rule.
+        provider = provider_service(s.serve.oidc_internal_url or "")
+        if provider is None:
+            raise ConfigError("[serve] oidc_issuer: a rendered ergon serve reaches the provider inside the cluster, "
+                              "so give oidc_internal_url as http://<service>.<namespace>.svc[.cluster.local]:<port>/..., "
+                              "with the provider pod's own port")
+        if provider[0] == (s.deploy.namespace if s.deploy else s.name):
+            # The rule opens the whole namespace on that port, which here would be every seat.
+            raise ConfigError("[serve] oidc_internal_url names the set's own namespace; the provider must run "
+                              "in another one")
     if s.schedules:
         log.warning("[[schedule]]: `ergon render` doesn't book schedules; book them with `ergon cbl`")
 
@@ -630,10 +668,15 @@ class Render:
         if self.serve and self.deploy.api_server:
             # cabal (tasks and reviews), the API server (the set's pods), and GitHub through egress-proxy.
             host, _, port = self.deploy.api_server.rpartition(":")
-            docs.append(policy(f"{SERVE}-egress", {"matchLabels": {"app": SERVE}},
-                               egress=[{"to": [app("cabal")], "ports": [{"port": s.cabal_port}]},
-                                       {"to": [{"ipBlock": {"cidr": f"{host}/32"}}], "ports": [{"port": int(port)}]},
-                                       to_proxy(SERVE)]))
+            rules = [{"to": [app("cabal")], "ports": [{"port": s.cabal_port}]},
+                     {"to": [{"ipBlock": {"cidr": f"{host}/32"}}], "ports": [{"port": int(port)}]},
+                     to_proxy(SERVE)]
+            provider = provider_service(s.serve.oidc_internal_url or "") if s.serve.oidc_issuer else None
+            if provider:
+                # The sign-in provider's namespace, on its port only (its pods' labels aren't ours to know).
+                rules.append({"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": provider[0]}}}],
+                              "ports": [{"port": provider[1]}]})
+            docs.append(policy(f"{SERVE}-egress", {"matchLabels": {"app": SERVE}}, egress=rules))
         # Each proxy: only its clients may connect, and it may reach only public addresses.
         for name, clients in self.proxies().items():
             docs.append(policy(name, {"matchLabels": {"app": name}},
@@ -881,12 +924,23 @@ class Render:
 
     # --- ergon serve ---------------------------------------------------------------------
     def serve_docs(self) -> list[dict]:
-        """`ergon serve` for this set: GET /work and /mcp on SERVE_PORT, behind its bearer token.
+        """`ergon serve` for this set: GET /work and /mcp on SERVE_PORT, behind its bearer token, its
+        sign-in, or both.
         It reads the set file from the ConfigMap, cabal's operator login from the volume, and the
         set's pods through a ServiceAccount that may only list and read pods in the namespace."""
         s = self.s
-        env = [{"name": "ERGON_HOME", "value": str(DATA)},
-               _secret_env("ERGON_SERVE_TOKEN", serve_secret(s), "token")]
+        env = [{"name": "ERGON_HOME", "value": str(DATA)}]
+        if s.serve.token_secret:
+            env.append(_secret_env("ERGON_SERVE_TOKEN", serve_secret(s), "token"))
+        if s.serve.oidc_issuer:
+            sv = s.serve
+            env += [{"name": "ERGON_SERVE_OIDC_ISSUER", "value": sv.oidc_issuer},
+                    {"name": "ERGON_SERVE_OIDC_INTERNAL_URL", "value": sv.oidc_internal_url},
+                    {"name": "ERGON_SERVE_OIDC_CLIENT_ID", "value": sv.oidc_client_id},
+                    {"name": "ERGON_SERVE_OIDC_AUDIENCES", "value": ",".join(sv.oidc_audiences or (sv.oidc_client_id,))},
+                    {"name": "ERGON_SERVE_PUBLIC_URL", "value": sv.public_url},
+                    _secret_env("ERGON_SERVE_OIDC_CLIENT_SECRET", serve_oidc_secret(s), "client-secret"),
+                    _secret_env("ERGON_SERVE_SESSION_KEY", serve_session_secret(s), "key")]
         if self.github:
             env.append(_secret_env("GH_TOKEN", self.github, "token"))
         env += self.proxy_env(SERVE)

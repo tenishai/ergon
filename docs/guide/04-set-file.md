@@ -155,7 +155,13 @@ The limits on `ergon serve`'s write tools (`request_review`, `cancel`), and in a
 | `review_repos` | none | Repos (`owner/name`) whose PRs `request_review` may send to the Fates; empty allows none |
 | `max_open_reviews` | 2 | Reviews started through `ergon serve` that may be open at once |
 | `max_reviews_per_day` | 10 | Reviews started through `ergon serve` per UTC day |
-| `token_secret` | none | A file in the set's secrets dir holding `ergon serve`'s bearer token. Needed in a rendered set, where a `[serve]` table makes `ergon render` run `ergon serve` beside the set (`40-serve.yaml`) |
+| `token_secret` | none | A file in the set's secrets dir holding `ergon serve`'s bearer token. A rendered set, where a `[serve]` table makes `ergon render` run `ergon serve` beside the set (`40-serve.yaml`), needs it or a sign-in |
+| `oidc_issuer` | none | A rendered set's sign-in: the OpenID Connect provider as a browser reaches it, e.g. bento's Dex. Needs `oidc_secret`, `public_url` and `oidc_internal_url` |
+| `oidc_internal_url` | none | The same provider as a Service in the cluster, `http://<service>.<namespace>.svc...` |
+| `oidc_client_id` | `ergon` | ergon's client at the provider |
+| `oidc_secret` | none | A file in the set's secrets dir holding that client's secret |
+| `oidc_audiences` | the client id | The `aud` values a chat client's token may carry; in bento, `["ergon", "open-webui"]` |
+| `public_url` | none | The Work page as a browser reaches it, e.g. `https://<box>:8443/work` |
 
 ### `[deploy]` (Kubernetes only)
 

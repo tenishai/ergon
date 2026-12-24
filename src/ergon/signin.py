@@ -20,7 +20,8 @@ token names a key it doesn't hold, at most once a minute.
 In a cluster the provider's issuer is the box's outside address, which a pod may not reach (the
 egress proxy refuses private addresses). `internal_url` then names the same provider as the pod
 reaches it: discovery, the JWKS and the token exchange go there, while the browser's redirects
-and the `iss` check keep the outside address.
+and the `iss` check keep the outside address. Every endpoint must then sit under the issuer: one
+elsewhere is refused (ProviderError), since the pod can't reach it.
 
 Nothing here decides what a signed-in person may do: for now anyone the provider signs in may do
 anything (Rich, 2026-12-23), and `serve` records who asked.
@@ -137,10 +138,15 @@ class SignIn:
 
     # -- the provider ---------------------------------------------------------------------
     def _inside(self, url: str) -> str:
-        """The provider's URL as this server reaches it."""
-        if self.internal_url and url.startswith(self.issuer):
+        """The provider's URL as this server reaches it. With an internal URL, every endpoint must
+        sit under the issuer (the issuer itself, or the issuer and a "/"): one elsewhere can't be
+        reached through it, and the pod has no other way to the provider."""
+        if not self.internal_url:
+            return url
+        if url == self.issuer or url.startswith(self.issuer + "/"):
             return self.internal_url + url[len(self.issuer):]
-        return url
+        raise ProviderError("the provider names an endpoint outside its issuer, which "
+                            "ERGON_SERVE_OIDC_INTERNAL_URL can't reach")
 
     def discovery(self) -> dict[str, Any]:
         if self._meta is None:

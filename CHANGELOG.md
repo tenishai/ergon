@@ -36,6 +36,11 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   `40-serve.yaml`, with a Service on port 8090, a ServiceAccount that may only get and list the set's pods,
   egress to cabal, the API server and `egress-proxy`, and its token from `[serve] token_secret`.
   `ergon serve --bind-all` loads a set whose seats bind every interface, as rendered seats do.
+- **`ergon render` passes the sign-in** to a rendered `ergon serve`. The new `[serve]` keys are
+  `oidc_issuer`, `oidc_internal_url` (the provider as a Service in another namespace, written
+  with the provider pod's port; the pod may reach that namespace on that port only), `oidc_client_id` (default `ergon`), `oidc_secret` (a file holding the
+  client secret), `oidc_audiences` and `public_url`. `ergon apply` makes the Work page's session key
+  once and never replaces it. With a sign-in, `token_secret` is optional.
 - **Sign-in for `ergon serve`** through an OpenID Connect provider such as bento's Dex (issues 48
   and 51). A chat client can send the person's own provider token, as Open WebUI does with
   `system_oauth` (the token's `aud` must be in `ERGON_SERVE_OIDC_AUDIENCES`, by default the client
@@ -43,7 +48,7 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   checked against the provider's keys; the cookie is signed with ergon's own key. A review request
   records who asked, and every write logs it. For now anyone the provider signs in may use every
   tool. Set `ERGON_SERVE_OIDC_ISSUER` to turn it on, with `ERGON_SERVE_OIDC_CLIENT_SECRET`,
-  `ERGON_SERVE_PUBLIC_URL` and `ERGON_SERVE_SESSION_KEY`. A rendered set doesn't pass these yet. The
+  `ERGON_SERVE_PUBLIC_URL` and `ERGON_SERVE_SESSION_KEY`; in a rendered set, the `[serve]` keys above. The
   shared `ERGON_SERVE_TOKEN` still works. The JSON and the MCP server also answer under `/work`
   (`/work/api`, `/work/mcp`).
 - The README describes the wrights and the primus beside the Fates, and the guide has a page on the
@@ -51,6 +56,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Changed
 
+- The wright image's pi is 1.11.0, up from 1.10.0 (PR 56, with minimatch
+  11.0.13); a pi wright on it passed a live task.
 - A rendered Claude Code Fate's config dir is scrubbed of anything Claude Code would load: down to
   the login when the seat starts, and, in a set whose `[cabal.review]` has a `prepare_command`, its
   `CLAUDE.md`, settings, hooks, plugins and skills before each review. A review that took over a
