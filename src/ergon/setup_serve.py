@@ -30,6 +30,7 @@ import base64
 import hashlib
 import hmac
 import html
+import ipaddress
 import json
 import logging
 import secrets
@@ -333,8 +334,12 @@ def make_server(helper: Helper, host: str, port: int, token: str | None,
                     self._send(503, {"error": "the sign-in provider can't be reached"})
                     return None
             if not token and signin is None:
+                # The peer address as well as the Host header: a port-forward or proxy can bring a
+                # far caller to a loopback listener, but not from a loopback address.
                 host_header = self.headers.get("Host") or ""
-                if (urllib.parse.urlsplit("//" + host_header).hostname or "") in LOOPBACK_HOSTS \
+                peer = ipaddress.ip_address(self.client_address[0].removeprefix("::ffff:"))
+                if peer.is_loopback and \
+                        (urllib.parse.urlsplit("//" + host_header).hostname or "") in LOOPBACK_HOSTS \
                         and not self.headers.get("Origin"):
                     return "operator"
             self._send(401, {"error": "a valid bearer token is required"}, [("WWW-Authenticate", "Bearer")])

@@ -68,6 +68,10 @@ ergon init ~/src/their-repo          # prints the next steps
 wright on Claude Code, plus the three Fates reviewing pull requests labelled `ready-for-review` in
 the repo's GitHub `origin`. Then follow what it prints:
 
+`ergon init` asks whether Prudence should post her reviews on GitHub, and the answer is no unless
+the person says yes (or you pass `--post`). Without posting she still reviews, and the verdict is
+in her reply to cabal.
+
 1. **A GitHub token** goes in the file it names (mode 600). The person puts it there; don't print
    it or pass it on a command line.
 2. **`ergon fates <set file>`** unpacks the built-in Fates.
@@ -82,7 +86,8 @@ covers the rest.
 
 ## 4. Using it
 
-- **A review:** label a pull request `ready-for-review`. Prudence posts the verdict on GitHub.
+- **A review:** label a pull request `ready-for-review`. In a bento, Prudence posts the verdict on
+  GitHub. On their machine she posts it only if the set was made with posting on.
 - **Seeing the work:** in a bento, Chat's ergon tools (`ergon serve`) show the work in flight and
   what needs the person. On their machine, `ergon status`.
 - **Code written:** on their machine, edit the brief and run `ergon run`.

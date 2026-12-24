@@ -436,3 +436,25 @@ def test_every_plan_writes_the_api_server_bento_passes_now_never_the_one_from_in
     later.approve(later.propose("change_repos", ["acme/other"])["plan_id"], "a@b")
     text = later.set_file().read_text()
     assert 'api_server = "10.43.9.9:6443"' in text and "10.43.0.1" not in text
+
+
+@pytest.mark.parametrize("peer, host, ok", [
+    ("127.0.0.1", "127.0.0.1:8090", True),
+    ("::ffff:127.0.0.1", "localhost:8090", True),
+    ("10.0.0.7", "127.0.0.1:8090", False),  # a far caller through a forward, claiming a loopback Host
+    ("127.0.0.1", "box.example", False),
+])
+def test_the_no_token_door_needs_a_loopback_peer_and_host(helper, peer, host, ok):
+    import email.message
+    server = setup_serve.make_server(helper, "127.0.0.1", 0, token=None)
+    try:
+        h = object.__new__(server.RequestHandlerClass)
+        h.client_address = (peer, 50000)
+        h.headers = email.message.Message()
+        h.headers["Host"] = host
+        sent = []
+        h._send = lambda status, *a, **k: sent.append(status)
+        assert (h._bearer() == "operator") is ok
+        assert sent == ([] if ok else [401])
+    finally:
+        server.server_close()

@@ -5,7 +5,9 @@ what's installed and propose a plan; it can't change the cluster. A person appro
 types any token there, never in chat. Then the helper writes the set file and runs `ergon render`
 and `ergon apply`, using rights in ergon's two namespaces only.
 
-bento runs the helper for you: in namespace `ergon-setup`, Service `ergon-setup`, port 8090. This
+bento runs the helper for you: in namespace `ergon-setup`, Service `ergon-setup`, port 8090
+inside the cluster. From the box's own machine it's reached through bento's front door, at
+`http://127.0.0.1:8080/work/setup`. This
 page is for whoever changes bento's side of it, or runs the helper somewhere else.
 
 ```mermaid
@@ -48,8 +50,8 @@ command that signs each seat in. `/work` redirects to `/work/setup` until bento 
 ## Who may do what
 
 - **MCP callers** need one of three things: the bearer token in `ERGON_SETUP_TOKEN`; a Dex access
-  token whose `aud` is in `ERGON_SETUP_OIDC_AUDIENCES`; or, when neither is configured, a call from
-  loopback with no `Origin` header.
+  token whose `aud` is in `ERGON_SETUP_OIDC_AUDIENCES`; or, when neither is configured, a call from a
+  loopback address, with a loopback `Host` and no `Origin` header.
 - **Approving** needs the request to come from the page's own origin: an `Origin` header equal to
   it, or no `Origin` and `Sec-Fetch-Site: same-origin`. A request with neither header is refused,
   because a browser sends one of them with every form. With sign-in it also needs a form token bound to the person's
