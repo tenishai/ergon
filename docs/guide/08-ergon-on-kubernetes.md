@@ -6,13 +6,13 @@ kobo. We run it in a k3s container built on bento's recipe (a privileged `ranche
 and in bento's own k3s beside bento's suite. We chose k3s over kind because k3s needs no kind
 tooling installed.
 
-This page is current to ergon main `4e12432`.
 The `ergon render` and `ergon apply` paragraphs of [the reference](../reference.md#commands) are the full specification.
 
 ## Render
 
 ```sh
 ergon render <set file> -o rendered/ [--profile fates|wrights|all]
+ergon render <set file> --cluster-scoped [--profile ...]   # only what needs cluster rights
 ```
 
 `--profile` (or `ERGON_PROFILE`) picks the seats: `fates` (every `[[agent]]` with `fate =`),
@@ -27,7 +27,7 @@ The set file needs a `[deploy]` table:
 | `namespace` | the set name | Where it all goes; the Fates' runner pods go in `<namespace>-runners` |
 | `storage` | `5Gi` | The set's one volume |
 | `proxy_image`, `proxy_allow` | Smokescreen v1.0.1, the three GitHub hosts | The image every egress proxy runs, and the GitHub proxy's allowlist; see [09 Egress](09-egress.md) |
-| `api_server` | read from the cluster | The API server as pods reach it, `<ip>:<port>`, for `[fates] runner = "pod"`. Left out, render and apply read it from the cluster's `kubernetes` EndpointSlice |
+| `api_server` | read from the cluster | The API server as pods reach it, `<ip>:<port>`, for `[fates] runner = "pod"` and for `[serve]`. Left out, render and apply read it from the cluster's `kubernetes` EndpointSlice |
 
 Each seat runs on one of two model sources:
 
@@ -60,7 +60,7 @@ The files name the Secrets they need but never hold a value, so they are safe to
 
 ```sh
 ERGON_KUBECTL="docker exec -i <k3s container> kubectl" \
-  ergon apply <set file> rendered/ [--profile ...] [--drain | --force] [--timeout S] [--no-wait]
+  ergon apply <set file> rendered/ [--profile ...] [--drain | --force] [--timeout S] [--no-wait] [--namespaced-only]
 ```
 
 - It refuses a directory that isn't exactly what `ergon render` writes for the set now, so render

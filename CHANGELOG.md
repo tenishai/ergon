@@ -15,14 +15,6 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 - **A Fate's mistyped `<SEAT>_RUNNER` or `<SEAT>_COMMANDS` refuses every command** (agents pull request 329).
   Before, the seat ran its checks as its own user, or could run any program.
 
-### Upgrading
-
-- **If someone else applies your set's cluster-scoped part** (`ergon apply --namespaced-only`), have them
-  render and apply it again. The old admission policy allows only `runner-prudence`, so Constance's and
-  Temperance's runner pods would be refused. A full `ergon apply` does this itself.
-- `ergon apply` deletes nothing, so with `runner = "pod"` the old Role `runner`, RoleBinding
-  `prudence-runner` and ConfigMap `<set>-runner-client` stay. Nothing uses them; you can delete them.
-
 ### Added
 
 - **Prudence gets every pre-pass report, not only the last one**, in the sets ergon writes
@@ -147,7 +139,7 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   does, instead of stopping there (issue 63).
 
 - The guide's pages are renumbered in reading order: 06 is now the wrights, and first install is
-  page 11 (`docs/guide/13-first-install.md` stays as a pointer to it).
+  page 11. Page 13 is now the known limits, in place of a status page about our own machines.
 
 ### Fixed
 

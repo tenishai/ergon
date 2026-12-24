@@ -13,7 +13,7 @@ optional: a missing sibling degrades a feature instead of stopping the service.
 | **kobo** | The web app where people compose, deploy, teach and talk to agents. In bento it is the front page. |
 | **agents** (repo) | Private. Where the Fates and the primus were written. ergon now ships its own copy of the Fates (and the primus and a wright), so a set needs agents only if `[fates] agents` names a release tag. |
 | **ergon** | Runs a set of daedalus agents with a cabal, either as processes or on Kubernetes. Adds jobs (`ergon run`), worktree tracking and the primus's tools. |
-| **bento** | The whole suite in one container (k3s inside Docker), with kobo, cabal, liminal, agentgateway, sero and bab installed. |
+| **bento** | The whole suite in one container (k3s inside Docker), with kobo, Chat, cabal, agentgateway, sero and bab installed. |
 | **agentgateway** | Upstream project. In bento, kobo configures it as each agent's gateway to models and MCP tools, with a key and a spend limit per agent. |
 | **sero** | Secrets on OpenBao. In bento it holds the agents' keys and passes. |
 | **bab** | One allow / approve / deny check per tool call, on OpenFGA. |
@@ -70,18 +70,18 @@ flowchart LR
 ```
 
 - **`ergon up`** is the developer harness: every child a process on `127.0.0.1`, supervised by
-  ergon. Our wright set ran this way on a laptop until December 2026; dev work is moving to a shared server.
+  ergon.
 - **`ergon render` / `ergon apply`** is the deployed shape: ergon's own k3s, built on bento's
   recipe but without bento's suite. One pod per seat, deny-all egress. The Fates' bundles come from
   ergon's own copy, not from kobo.
-- **bento** is the product shape: kobo is where agents are defined. The Fates and wrights joining
-  bento's cabal as kobo agents is designed but not built (see [13](13-status.md)).
+- **bento** is the whole suite: kobo is where agents are defined. ergon runs beside it, in its own
+  namespaces with its own cabal, once you ask for it (see [10](10-bento.md)).
 
 ## What each shape does *not* have
 
 | | `ergon up` | `ergon render` | bento |
 |---|---|---|---|
-| Isolation between agents | none: one Unix user, the operator's `HOME` (ergon issue 26) | a pod per seat, own volume parts, NetworkPolicy | a namespace per agent |
+| Isolation between agents | none: one Unix user, the operator's `HOME` | a pod per seat, own volume parts, NetworkPolicy | a namespace per agent |
 | Who defines agents | the set file and bundle dirs | the set file, ergon's built-in Fates and wright bundle dirs | kobo |
-| Wright seats | yes | yes, on pi or Claude Code | designed |
-| Web UI | none (CLI only) | none | kobo |
+| Wright seats | yes | yes, on pi or Claude Code | through ergon, set up from Chat |
+| Web UI | the Work page, with `ergon serve` | the Work page, with a `[serve]` table | kobo, Chat and the Work page |

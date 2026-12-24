@@ -74,6 +74,14 @@ is deliberate: it tests the wiring with no key.
 `ergon cbl` is cabal's own `cbl` with the set's address and operator login filled in, so anything
 `cbl --help` lists works through it.
 
+## Watching and asking: `ergon serve`
+
+`ergon serve` runs beside a set. Open `/work` on it for a page of what needs you, what's in progress
+and what's done, or connect a chat client to its MCP server at `/mcp` to look, ask for a review, or
+give a wright a task. On your own machine it answers on loopback only and needs no token. The set
+file's `[serve]` table limits what a chat client may start. Every setting is in the
+[command reference](../reference.md#commands).
+
 ## Scheduled work
 
 A `[[schedule]]` entry in the set file books a recurring task while the set is up:
