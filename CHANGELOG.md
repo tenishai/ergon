@@ -33,24 +33,6 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   holds cluster rights; `ergon apply --namespaced-only` puts in the rest, so a namespaced
   ServiceAccount can apply a set.
 - Guide page 15: installing and using ergon for someone, written for an AI agent.
-- **`ergon render` renders the token meter** (`[cabal] meter = true`; the rest of issue 45). Each
-  Claude Code seat and each seat with a model sends its calls through cabal's meter, with a key
-  `ergon apply` makes once per seat (`<set>-meter-<seat>`). cabal hashes the keys at start, so no
-  key or hash is in a rendered file. A metered seat on a gateway has no network rule of its own to
-  the gateway, so a budget on a task, from `ergon run` or `start_work`, holds for it; a Claude Code
-  seat keeps its way to the Claude API for its login, so it could bypass the meter. A gateway
-  written as a hostname is put in `NO_PROXY`, and one that is a Service in another namespace is
-  reached by a rule on that namespace and port. cabal may reach the metered seats' gateways, and when
-  it meters a Claude Code seat it moves to `egress-proxy-github-claude` to reach the Claude API.
-  When apply makes a meter key for a set that already runs, cabal and that seat roll to read it,
-  as below for any changed Secret.
-- **What an existing rendered set sees after upgrading, without the meter** (rendered on the
-  previous main and on this change, then diffed). A gateway written as an IP renders as before. One
-  written as a hostname is now in `NO_PROXY` on every pod that has a proxy, so those pods roll once
-  on the next apply. One that names a Service (`<svc>.<ns>.svc[.cluster.local]`) is reached by a
-  rule on its namespace and port instead of on the address it resolved to (a Service's cluster IP,
-  which a network rule never matches on k3s), and that address leaves `NO_PROXY`; such an
-  `api_base` needs an explicit port and a namespace other than the set's, or render refuses it.
 - **`ergon render` renders the token meter** (`[cabal] meter = true`). Each Claude Code seat and each
   seat with a model sends its calls through cabal's meter, with a key `ergon apply` makes once per
   seat (`<set>-meter-<seat>`). cabal hashes the keys at start, so no key or hash is in a rendered
@@ -58,10 +40,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   task, from `ergon run` or `start_work`, holds for it; a Claude Code seat keeps its way to the Claude
   API for its login, so it could bypass the meter. cabal may reach the metered seats' gateways, and
   when it meters a Claude Code seat it moves to `egress-proxy-github-claude` to reach the Claude API.
-  When apply makes a meter key for a set that already runs, it restarts cabal and that seat, which
-  read the key only at start. That restart counts as a change: with tasks running, apply is refused
-  (exit 75) and names what would restart, `--drain` waits for them, and `--force` goes ahead. Each
-  Deployment restarts at most once, and a drained cabal is drained again after it restarts.
+  When apply makes a meter key for a set that already runs, cabal and that seat restart to read it, as
+  for any changed Secret (see Fixed).
 - **Render handles a model gateway written as a name.** A hostname is put in `NO_PROXY` on every pod
   that has a proxy. A Service (`<svc>.<ns>.svc[.cluster.local]`) is reached by a rule on its namespace
   and port, not on its cluster IP, which a network rule never matches on k3s. Such an `api_base` needs
