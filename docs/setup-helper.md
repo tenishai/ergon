@@ -1,7 +1,7 @@
 # The setup helper: `ergon setup serve`
 
 The setup helper lets someone set up ergon in a bento by asking for it in chat. The model can read
-what's installed and propose a plan, and nothing more. A person approves the plan on a web page and
+what's installed and propose a plan; it can't change the cluster. A person approves the plan on a web page and
 types any token there, never in chat. Then the helper writes the set file and runs `ergon render`
 and `ergon apply`, using rights in ergon's two namespaces only.
 
@@ -34,7 +34,7 @@ sequenceDiagram
 | Tool | What it does |
 |---|---|
 | `setup_status` | What's installed (repos, developers, engine), the open plan, the limits, which engines this box offers, and whether the box's model answers. Read only. |
-| `propose_plan` | `action` is one of `install_ergon`, `remove_ergon`, `add_developers`, `remove_developers` and `change_repos`; `repos`, `developers` and `engine` (`box` or `claude`) are optional. It changes nothing. It returns the plan's link, a one-sentence summary and when it expires (an hour). A new plan replaces the open one. |
+| `propose_plan` | `action` is one of `install_ergon`, `remove_ergon`, `add_developers`, `remove_developers` and `change_repos`; `repos`, `developers` and `engine` (`box` or `claude`) are optional. It changes nothing in the cluster. It writes the plan to the helper's record, and when developers are asked for and the set has no push key yet, it makes one (see below). It returns the plan's link, a one-sentence summary and when it expires (an hour). A new plan replaces the open one. |
 | `plan_status` | One plan's state and the steps it has run. |
 
 There is no approve tool, so a model can't approve a plan.
@@ -50,8 +50,9 @@ command that signs each seat in. `/work` redirects to `/work/setup` until bento 
 - **MCP callers** need one of three things: the bearer token in `ERGON_SETUP_TOKEN`; a Dex access
   token whose `aud` is in `ERGON_SETUP_OIDC_AUDIENCES`; or, when neither is configured, a call from
   loopback with no `Origin` header.
-- **Approving** needs the request to come from the page's own origin (`Origin`, or
-  `Sec-Fetch-Site: same-origin`). With sign-in it also needs a form token bound to the person's
+- **Approving** needs the request to come from the page's own origin: an `Origin` header equal to
+  it, or no `Origin` and `Sec-Fetch-Site: same-origin`. A request with neither header is refused,
+  because a browser sends one of them with every form. With sign-in it also needs a form token bound to the person's
   session and the plan. With no sign-in it needs the one-time code the helper writes to its log
   (`kubectl -n ergon-setup logs deploy/ergon-setup`); the code changes after each use.
 - **Pages** escape everything they show and carry a Content-Security-Policy with no script at all.
@@ -64,24 +65,38 @@ is never accepted by the other.
 1. **Install with a token:** the token is checked against GitHub's `GET /user`, which gives the
    login Prudence posts as. It goes into Secret `<set>-github` (key `token`) and is never written to
    disk.
-2. **Developers asked for:** the helper makes one ed25519 push key per set and shows its public half
-   on the page.
+2. **Developers asked for:** the push key was made when the plan was proposed, one ed25519 key per
+   set, kept for later plans. The page shows its public half.
 3. **The set file** is written to `<state>/<set>.toml`. It holds the three Fates and the
    developers (`developer-1`, `developer-2` and so on, archetype wright, on pi with the box's
    model or on Claude Code), `[fates] runner = "pod"`, and a `[serve]` table that reads bento's
    Secret `<set>-serve`.
 4. **The helper runs** `ergon render --profile all` and `ergon apply --namespaced-only --no-wait`.
 
-`remove_ergon` deletes, by name, the objects the last render made in both namespaces. It never deletes the namespaces, the helper's own Role and binding, or bento's `<set>-serve` Secret. It deletes the volume and the Secrets apply made
-only when the person ticks "delete data" on the page.
+The helper records, by name, every object a render made and every Secret that apply or the helper
+made, before apply runs. After a successful apply it deletes what an earlier render made and this
+one doesn't, so `remove_developers` takes the dropped developers' Deployments, Services, policies
+and push-key Secrets with it (never the volume).
+
+`remove_ergon` deletes what that record names, in both namespaces. It never deletes the namespaces,
+the helper's own Role and binding, or bento's `<set>-serve` Secret. It deletes the volume and the
+recorded Secrets only when the person ticks "delete data" on the page. A plan that failed part way
+can still be removed: removal is allowed whenever anything was written or applied, and after a
+failed apply the record says what the set file now holds.
+
+When a step fails, `plan_status` gives the model the helper's own sentence and the step that
+failed. The command's raw output goes to the plan's page and the helper's log only.
 
 **With sero** (`ERGON_SETUP_SERO_URL` set), the token and the push key go through sero's service
 lane rather than straight to a Secret: `POST /api/service/secrets` at `apps/<set>/<name>`, then
 `POST /api/service/sync` for app `<set>`, and the helper waits for External Secrets to make the
 Secret. The push key is stored once, synced into each developer's Secret, and its private half is
 deleted from the helper's disk. The helper reads the sero token file again for each call, because
-sero refuses a token older than 15 minutes. It never logs a request body. When sero refuses a call,
-the plan fails with the HTTP status.
+sero refuses a token issued more than 15 minutes ago (`MAX_SERVICE_TOKEN_AGE_SECONDS` in sero's
+`web/service_lane.py`). It never logs a request body. When sero refuses a call, the plan fails
+with the HTTP status. A dropped developer's push-key Secret is removed with
+`DELETE /api/service/sync`, which deletes its ExternalSecret; Kubernetes then deletes the Secret,
+which the ExternalSecret owns.
 
 ## Settings
 

@@ -271,8 +271,10 @@ class SignIn:
 
     @property
     def redirect_uri(self) -> str:
-        parts = urllib.parse.urlsplit(self.public_url)
-        return f"{parts.scheme}://{parts.netloc}{self.callback_path}"
+        # public_url with its own root ("/work", or "/work/setup") swapped for the callback, so a
+        # proxy prefix in front of it is kept.
+        root = self.callback_path.removesuffix("/auth/callback")
+        return self.public_url.rstrip("/").removesuffix(root) + self.callback_path
 
     def callback(self, query: Mapping[str, list[str]], cookie_header: str | None) -> tuple[str, str, list[str]]:
         """(the email, where to send the browser next, the Set-Cookie headers) after the provider
@@ -309,7 +311,7 @@ class SignIn:
         if not secrets.compare_digest(str(claims.get("nonce", "")).encode(), str(memo["nonce"]).encode()):
             raise SignInError("the ID token's nonce doesn't match this sign-in")
         session = self._sign({"aud": self.session_aud, "typ": SESSION_TYP, "sub": email}, SESSION_S)
-        log.info("signed in %s to the Work page", email)
+        log.info("signed in %s at %s", email, self.public_url)
         return email, safe_next(memo.get("next")), [self._set_cookie("session", session, SESSION_S),
                                           self._set_cookie("signin", "", 0)]
 

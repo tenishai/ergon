@@ -65,8 +65,8 @@ PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26")
 
 INSTRUCTIONS = """These tools set up ergon on this box: developers that write code on GitHub repos, and
 reviewers that check pull requests. Call setup_status first; never guess what is installed. To set
-up ergon or add developers, call propose_plan. It changes nothing: it returns a link where the person
-approves. Give them that exact link and say in a sentence what the plan does, then wait. Leave repos
+up ergon or add developers, call propose_plan. It changes nothing in the cluster (it only makes a push key when developers are asked
+for): it returns a link where the person approves. Give them that exact link and say in a sentence what the plan does, then wait. Leave repos
 out unless the person wrote one; they can pick it on the page. A couple means 2. You can't approve a
 plan, and you never ask for or pass a token: tokens are entered on the plan's page only. When they
 say they approved, call plan_status and report what it says."""
@@ -79,8 +79,8 @@ def _schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
 TOOLS: list[dict[str, Any]] = [
     {"name": "setup_status", "description": "What is installed on this box, what is missing, and the limits. Read only.",
      "inputSchema": _schema({}, [])},
-    {"name": "propose_plan", "description": "Write a plan for a change to ergon. Changes nothing until a person "
-     "approves it on the page it links to. A new plan replaces the open one.",
+    {"name": "propose_plan", "description": "Write a plan for a change to ergon. Changes nothing in the cluster until a "
+     "person approves it on the page it links to. A new plan replaces the open one.",
      "inputSchema": _schema({
          "action": {"type": "string", "enum": list(ACTIONS)},
          "repos": {"type": "array", "items": {"type": "string"}, "description": "GitHub repos as owner/name, "
@@ -169,7 +169,7 @@ def home_page(helper: Helper, who: str | None) -> bytes:
     st = helper.status()
     if st["ergon_installed"]:
         body = (f"<p>ergon is installed, reviewing {E(', '.join(st['repos']))}, with {st['developers']} "
-                f"developer(s) running on {E('the box&#39;s own model' if st['engine'] == 'box' else 'Claude Code')}.</p>")
+                f"developer(s) running on {E("the box's own model" if st['engine'] == 'box' else 'Claude Code')}.</p>")
     else:
         body = "<p>ergon is not installed. Ask in Chat, for example &ldquo;can we set up ergon?&rdquo;</p>"
     if st["open_plan"]:
@@ -194,6 +194,8 @@ def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: b
                  f"<pre>{E(p['push_key'])}</pre>")
     for s in p["steps"]:
         body += f"<p class=note>{E(s['step'])}: {E(s['result'])}</p>"
+        if s.get("detail"):
+            body += f"<pre>{E(s['detail'])}</pre>"
     if p["state"] == DONE and p.get("sign_in"):
         body += ("<p>Each Claude Code worker needs signing in once. On the machine that runs bento:</p><pre>"
                  + "\n".join(E(f"kubectl -n {helper.s.set_name} exec -it deploy/{n} -- claude auth login")
@@ -220,17 +222,15 @@ def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: b
                 fields += "<p class=bad>The box's model isn't answering right now.</p>"
             fields += ("<label>The workers run on</label>"
                        + (f"<p><input type=radio id=e-box name=engine value=box checked> <label for=e-box>the box's own "
-                          f"model ({E(helper.s.model_id)}), through pi</label></p>" if box else "")
+                          f"model ({E(helper.s.model_id)})</label></p>" if box else "")
                        + f"<p><input type=radio id=e-claude name=engine value=claude{'' if box else ' checked'}> "
                          "<label for=e-claude>Claude Code, on your own Claude login (each worker signs in once)</label></p>")
-        fields += ("<p class=note>How well a small local model does as a developer hasn't been measured; one real "
-                   "task on the 9B passed.</p>")
     if p["action"] in ("install_ergon", "add_developers", "change_repos"):
         req = " required" if p["action"] == "install_ergon" else ""
         fields += ("<label for=token>GitHub token (classic, repo scope) of the account the reviewers post as"
                    + ("" if req else ", if it changed") + "</label>"
                    f"<input type=password id=token name=github_token autocomplete=off{req}>"
-                   "<p class=note>Entered here only, never in chat. It goes straight to a Kubernetes Secret.</p>")
+                   "<p class=note>Entered here only, never in chat. It goes to the set's Secret" + (" through sero" if helper.s.sero_url else "") + ", and is never written to disk.</p>")
     if p["action"] == "remove_ergon":
         fields += "<p><input type=checkbox id=del name=delete_data value=1> <label for=del>Also delete ergon's data</label></p>"
     if need_code:
@@ -407,9 +407,10 @@ def make_server(helper: Helper, host: str, port: int, token: str | None,
             if not (path.startswith(f"{PREFIX}/plans/") and path.endswith("/approve")):
                 return self._send(404, {"error": "not found"})
             pid = path.removeprefix(f"{PREFIX}/plans/").removesuffix("/approve")
-            # A form from this origin only: a browser always sends Origin on a cross-site POST.
-            if self.headers.get("Origin") not in (own_origin, None) or \
-                    (self.headers.get("Origin") is None and self.headers.get("Sec-Fetch-Site") not in (None, "same-origin")):
+            # A form from this origin only. A browser sends Origin or Sec-Fetch-Site on every form POST,
+            # so a request with neither isn't a browser on this page.
+            origin_h, site = self.headers.get("Origin"), self.headers.get("Sec-Fetch-Site")
+            if not (origin_h == own_origin or (origin_h is None and site == "same-origin")):
                 return self._send(403, html_body=page("Refused", "<p>That form didn't come from this page.</p>"))
             form = {k: v[0] for k, v in urllib.parse.parse_qs(self.rfile.read(n).decode(errors="replace")).items()}
             who = self._person()

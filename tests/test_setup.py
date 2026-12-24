@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import sys
+from pathlib import Path
 import subprocess
 import threading
 import urllib.error
@@ -58,7 +60,7 @@ def helper(tmp_path):
     return h
 
 
-def test_a_plan_changes_nothing_and_says_what_it_will_do(helper):
+def test_a_plan_changes_nothing_in_the_cluster_and_says_what_it_will_do(helper):
     got = helper.propose("install_ergon", ["acme/shop"], 2, by="chat")
     assert got["state"] == setup.WAITING
     assert got["approve_at"] == f"https://box.example/work/setup/plans/{got['plan_id']}"
@@ -145,47 +147,112 @@ def test_the_set_file_loads_and_renders(tmp_path, engine):
     assert "40-serve.yaml" in r.files()
 
 
-def _render_into_state(h):
-    """What `ergon render` would have written for the installed set (the fake runner runs nothing)."""
-    from ergon.k8s import dump
-    path = h.set_file()
-    out = h.s.state / "rendered"
-    out.mkdir(parents=True, exist_ok=True)
-    for name, docs in Render(load(path), "all").files().items():
-        (out / name).write_text(dump(path, docs, "all"))
+class RenderingRunner(Runner):
+    """Runs `ergon render` for real (in process) and records the rest; `fail` names a step to fail."""
 
+    def __init__(self, fail: str = "") -> None:
+        super().__init__()
+        self.fail = fail
 
-class SecretsRunner(Runner):
     def __call__(self, argv, stdin, env=None):
-        if argv[-4:] == ["get", "secrets", "-o", "name"]:
+        from ergon import k8s
+        if argv[:2] == [sys.executable, "-c"] and argv[3:4] == [self.fail]:
             self.calls.append((argv, stdin, env))
-            names = ["ergon-github", "ergon-cabal", "ergon-serve", "ergon-ssh-developer-1", "other-app"]
-            return subprocess.CompletedProcess(argv, 0, "\n".join(f"secret/{n}" for n in names).encode(), b"")
+            return subprocess.CompletedProcess(argv, 1, b"", b"Error from server: secret ghp_leaky in a kubectl line")
+        if argv[:2] == [sys.executable, "-c"] and argv[3:4] == ["render"]:
+            self.calls.append((argv, stdin, env))
+            k8s.write(load(argv[4]), "all", Path(argv[-1]))
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
         return super().__call__(argv, stdin, env)
 
 
-@pytest.mark.parametrize("delete_data", [False, True])
-def test_removing_deletes_what_the_render_made_and_never_the_helpers_own_rights(tmp_path, delete_data):
-    runner = SecretsRunner()
+def rendering_helper(tmp_path, fail=""):
+    runner = RenderingRunner(fail)
     h = setup.Helper(settings(tmp_path), setup.Store(tmp_path / "state", Clock()), runner=runner,
                      github=lambda token: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
+    return h, runner
+
+
+def deleted(runner):
+    """(kind, name) of everything sent to kubectl delete since the calls were last cleared."""
+    out = set()
+    for argv, stdin, _ in runner.calls:
+        if argv[:2] == ["kubectl", "delete"]:
+            out |= {(d["kind"], d["metadata"]["name"]) for d in map(json.loads, stdin.decode().split("\n---\n"))}
+    return out
+
+
+def test_removing_developers_deletes_theirs_and_a_later_removal_forgets_none(tmp_path):
+    h, runner = rendering_helper(tmp_path)
+    h.approve(h.propose("install_ergon", ["acme/shop"], 2)["plan_id"], "a@b", github_token=TOKEN, engine="claude")
+    runner.calls.clear()
+    assert h.approve(h.propose("remove_developers", None, 1)["plan_id"], "a@b")["state"] == setup.DONE
+    gone = deleted(runner)
+    assert ("Deployment", "developer-2") in gone and ("Service", "developer-2") in gone
+    assert ("Secret", "ergon-ssh-developer-2") in gone
+    assert not any(name == "developer-1" or name == "ergon-ssh-developer-1" for _, name in gone)
+    assert h.status()["developers"] == 1
+    runner.calls.clear()
+    h.approve(h.propose("remove_ergon")["plan_id"], "a@b")
+    gone = deleted(runner)
+    assert ("Deployment", "developer-1") in gone and ("Deployment", "cabal") in gone
+    assert ("Deployment", "developer-2") not in gone  # already removed, and not forgotten either
+
+
+@pytest.mark.parametrize("delete_data", [False, True])
+def test_removing_deletes_what_was_made_and_never_the_helpers_own_rights(tmp_path, delete_data):
+    h, runner = rendering_helper(tmp_path)
     h.approve(h.propose("install_ergon", ["acme/shop"], 1)["plan_id"], "a@b", github_token=TOKEN, engine="claude")
-    _render_into_state(h)
     runner.calls.clear()
     pid = h.propose("remove_ergon")["plan_id"]
     assert h.approve(pid, "a@b", delete_data=delete_data)["state"] == setup.DONE
-    deletes = [c for c in runner.calls if "delete" in c[0]]
-    assert len(deletes) == 1 and "-f" in deletes[0][0]
-    gone = [json.loads(d) for d in deletes[0][1].decode().split("\n---\n")]
-    kinds = {(d["kind"], d["metadata"]["name"]) for d in gone}
-    assert ("Deployment", "cabal") in kinds and ("Deployment", "developer-1") in kinds
-    assert ("Role", "runner") in kinds and ("Deployment", "ergon-serve") in kinds
-    assert not any(k == "Namespace" for k, _ in kinds)
-    assert not any(n == "ergon-setup" for _, n in kinds)  # bento's binding for the helper stays
-    assert ("Secret", "ergon-serve") not in kinds and ("Secret", "other-app") not in kinds
-    assert (("PersistentVolumeClaim", "ergon-data") in kinds) is delete_data
-    assert (("Secret", "ergon-github") in kinds and ("Secret", "ergon-ssh-developer-1") in kinds) is delete_data
+    gone = deleted(runner)
+    assert ("Deployment", "cabal") in gone and ("Deployment", "developer-1") in gone
+    assert ("Role", "runner") in gone and ("Deployment", "ergon-serve") in gone
+    assert not any(k == "Namespace" for k, _ in gone)
+    assert not any(n == "ergon-setup" for _, n in gone)  # bento's binding for the helper stays
+    assert ("Secret", "ergon-serve") not in gone  # bento's
+    secrets = {n for k, n in gone if k == "Secret"}
+    assert (("PersistentVolumeClaim", "ergon-data") in gone) is delete_data
+    # Only the Secrets it recorded making, by name, never by prefix.
+    assert secrets == ({"ergon-github", "ergon-cabal", "ergon-ssh-developer-1"} if delete_data else set())
     assert h.status()["ergon_installed"] is False
+
+
+def test_a_failed_install_can_still_be_removed_and_the_model_never_sees_the_raw_output(tmp_path):
+    h, runner = rendering_helper(tmp_path, fail="apply")
+    pid = h.propose("install_ergon", ["acme/shop"], 1)["plan_id"]
+    got = h.approve(pid, "a@b", github_token=TOKEN, engine="claude")
+    assert got["state"] == setup.FAILED
+    assert "ergon apply failed (exit 1)" in got["steps"][-1]
+    assert not any("ghp_leaky" in s or "Error from server" in s for s in got["steps"])  # the model's view
+    assert "ghp_leaky" in json.dumps(h.store.read()["plans"][pid]["steps"])  # kept for the page and log
+    assert h.status()["ergon_installed"] is True  # the set file and part of the cluster moved on
+    runner.fail = ""
+    runner.calls.clear()
+    assert h.approve(h.propose("remove_ergon")["plan_id"], "a@b")["state"] == setup.DONE
+    assert ("Deployment", "cabal") in deleted(runner)
+
+
+def test_a_failure_before_apply_still_leaves_the_token_removable(tmp_path):
+    h, runner = rendering_helper(tmp_path, fail="render")
+    got = h.approve(h.propose("install_ergon", ["acme/shop"])["plan_id"], "a@b", github_token=TOKEN, engine="claude")
+    assert got["state"] == setup.FAILED and h.status()["ergon_installed"] is False  # nothing reached the cluster
+    runner.fail = ""
+    runner.calls.clear()
+    h.approve(h.propose("remove_ergon")["plan_id"], "a@b", delete_data=True)
+    assert ("Secret", "ergon-github") in deleted(runner)
+
+
+def test_removal_with_nothing_made_is_refused(helper):
+    with pytest.raises(setup.SetupError, match="nothing of it is left"):
+        helper.propose("remove_ergon")
+
+
+@pytest.mark.parametrize("bad", ["acme/shop\n", "a/..", "a/.", "-a/b", "a/b/c", "acme/"])
+def test_repo_names_must_be_exactly_owner_slash_name(helper, bad):
+    with pytest.raises(setup.SetupError, match="owner/name"):
+        helper.propose("install_ergon", [bad])
 
 
 # -- the server ------------------------------------------------------------------------------
@@ -241,6 +308,7 @@ def test_approving_needs_the_one_time_code_and_this_origin(served):
     assert status == 403 and b"one-time code is wrong" in body
     assert call(url, form, {"Origin": "https://evil.example"})[0] == 403
     assert call(url, form, {"Sec-Fetch-Site": "cross-site"})[0] == 403
+    assert call(url, form)[0] == 403  # neither header: not a browser on this page
     assert helper.plan_status(pid)["state"] == setup.WAITING
 
 
@@ -287,12 +355,13 @@ def test_with_sero_the_token_and_push_key_go_through_its_lane(tmp_path):
     token_file = tmp_path / "sero-token"
     token_file.write_text("sero-id-token\n")
     sent: list[tuple[str, dict, str]] = []
+    methods: list[str] = []
     runner = Runner()
     h = setup.Helper(settings(tmp_path, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
                               sero_namespace="ergon", sero_person="rich@example"),
                      setup.Store(tmp_path / "state", Clock()), runner=runner, background=False,
                      github=lambda token: {"login": "reviewer-bot"}, probe=lambda url: "ready",
-                     http=lambda url, body, tok: sent.append((url, body, tok)) or 200)
+                     http=lambda url, body, tok, method: sent.append((url, body, tok)) or methods.append(method) or 200)
     pid = h.propose("install_ergon", ["acme/shop"], 2)["plan_id"]
     assert h.approve(pid, "operator", engine="box", github_token=TOKEN)["state"] == setup.DONE
     routes = [(u.rsplit("/", 1)[1], b["path"], b.get("name")) for u, b, _ in sent]
@@ -315,6 +384,12 @@ def test_with_sero_the_token_and_push_key_go_through_its_lane(tmp_path):
     assert h.approve(pid2, "operator")["state"] == setup.DONE
     assert [(u.rsplit("/", 1)[1], b.get("name")) for u, b, _ in sent] == [
         ("sync", "ergon-ssh-developer-1"), ("sync", "ergon-ssh-developer-2"), ("sync", "ergon-ssh-developer-3")]
+    # Dropping a developer removes its ExternalSecret through sero (its Secret goes with it).
+    sent.clear()
+    methods.clear()
+    assert h.approve(h.propose("remove_developers", None, 1)["plan_id"], "operator")["state"] == setup.DONE
+    assert [(m, b["name"]) for m, (_, b, _) in zip(methods, sent) if m == "DELETE"] == [("DELETE", "ergon-ssh-developer-3")]
+    assert not [c for c in runner.calls if c[0][:2] == ["kubectl", "delete"] and b"ssh-developer" in (c[1] or b"")]
 
 
 def test_a_refusal_from_sero_stops_the_plan_without_the_value(tmp_path):
@@ -323,7 +398,7 @@ def test_a_refusal_from_sero_stops_the_plan_without_the_value(tmp_path):
     h = setup.Helper(settings(tmp_path, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
                               sero_namespace="ergon"), setup.Store(tmp_path / "state", Clock()), runner=Runner(),
                      background=False, github=lambda token: {"login": "x"}, probe=lambda url: "ready",
-                     http=lambda url, body, tok: 403)
+                     http=lambda url, body, tok, method: 403)
     pid = h.propose("install_ergon", ["acme/shop"])["plan_id"]
     got = h.approve(pid, "a@b", engine="box", github_token=TOKEN)
     assert got["state"] == setup.FAILED and any("HTTP 403" in s for s in got["steps"])
@@ -337,3 +412,12 @@ def test_the_page_says_when_the_room_has_no_model_yet(served):
     pid = helper.propose("install_ergon")["plan_id"]
     body = call(f"{base}/work/setup/plans/{pid}")[2]
     assert b"no model yet" in body
+
+
+def test_the_helpers_sign_in_comes_back_under_its_own_path_and_keeps_a_proxy_prefix():
+    from ergon.signin import SignIn
+    base = dict(issuer="https://dex.box", client_id="ergon", client_secret="s", session_key=b"k" * 32,
+                audiences=("ergon",), callback_path="/work/setup/auth/callback", cookie_part="ergon-setup",
+                session_aud="ergon-setup")
+    assert SignIn(public_url="https://box/work/setup", **base).redirect_uri == "https://box/work/setup/auth/callback"
+    assert SignIn(public_url="https://box/p/work/setup", **base).redirect_uri == "https://box/p/work/setup/auth/callback"

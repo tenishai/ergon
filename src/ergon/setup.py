@@ -2,7 +2,8 @@
 ~/working/claude/docs/ergon-from-chat-design-2026-12-23.md in the house notes, docs/setup-helper.md here).
 
 Someone asks in Chat (or Claude Code) for ergon, or for a couple of developers. The model calls
-`propose_plan`, which changes nothing: it writes a plan and returns a link to the plan's page.
+`propose_plan`, which changes nothing in the cluster: it writes a plan (and a push key, when
+developers are asked for) and returns a link to the plan's page.
 Only a person, on that page, approves it, and enters the GitHub token there, never in chat. The
 helper then carries the plan out with ergon's own render and apply, holding rights in ergon's two
 namespaces only (`ergon apply --namespaced-only`; bento made the namespaces and the admission
@@ -42,7 +43,7 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
-from .k8s import cluster_scoped
+from .k8s import Render, cluster_scoped, secret_names, serve_secret
 
 log = logging.getLogger(__name__)
 
@@ -56,11 +57,11 @@ DEFAULT_SET = "ergon"
 STATE_FILE = "setup.json"
 GITHUB_API = "https://api.github.com"
 REVIEW_LABEL = "ready-for-review"
-DEPLOY_KEY = "deploy-key"
-SERVE_TOKEN = "serve-token"  # [serve] token_secret; the Secret itself is bento's  # the developers' push key, a file in the set's secrets dir
+DEPLOY_KEY = "deploy-key"  # the developers' push key, a file in the set's secrets dir
+SERVE_TOKEN = "serve-token"  # [serve] token_secret; the Secret itself is bento's
 FATES = ("constance", "temperance", "prudence")
-_REPO = re.compile(r"^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$")
-_PLAN_ID = re.compile(r"^p[a-z0-9]{8}$")
+_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")  # used with fullmatch
+_PLAN_ID = re.compile(r"p[a-z0-9]{8}")  # used with fullmatch
 
 WAITING, REPLACED, EXPIRED, APPROVED, RUNNING, DONE, FAILED = (
     "waiting for approval", "replaced by a newer plan", "expired", "approved", "running", "done", "failed")
@@ -68,7 +69,12 @@ OPEN = (WAITING,)
 
 
 class SetupError(Exception):
-    """A refusal to say to the person (or the model) as it is."""
+    """A refusal to say to the person (or the model) as it is. `detail` is raw command output: it goes
+    to the page and the log only, never to the model."""
+
+    def __init__(self, message: str, detail: str = "") -> None:
+        super().__init__(message)
+        self.detail = detail
 
 
 @dataclasses.dataclass(frozen=True)
@@ -140,7 +146,21 @@ def settings_from(env: Mapping[str, str] | None = None) -> Settings:
 # -- the record ----------------------------------------------------------------------------
 
 def _blank() -> dict[str, Any]:
-    return {"installed": None, "plans": {}}
+    return {"installed": None, "plans": {}, "made": _no_made()}
+
+
+def _no_made() -> dict[str, list]:
+    """What the helper put in the cluster, by name, so removal deletes exactly that: objects from
+    each render, Secrets ergon apply or the helper made directly, and Secrets synced through sero."""
+    return {"objects": [], "secrets": [], "sero": []}
+
+
+def _made(data: dict[str, Any]) -> dict[str, list]:
+    return data.setdefault("made", _no_made())
+
+
+def _key(d: dict[str, Any]) -> tuple[str, str, str]:
+    return (d["kind"], d["metadata"]["namespace"], d["metadata"]["name"])
 
 
 class Store:
@@ -208,7 +228,7 @@ class Helper:
     def __init__(self, settings: Settings, store: Store | None = None,
                  runner: Callable[..., subprocess.CompletedProcess] | None = None,
                  github: Callable[[str], dict[str, Any]] | None = None, background: bool = True,
-                 http: Callable[[str, dict[str, Any], str], int] | None = None,
+                 http: Callable[[str, dict[str, Any], str, str], int] | None = None,
                  probe: Callable[[str], str] | None = None) -> None:
         self.s = settings
         self.store = store or Store(settings.state)
@@ -218,6 +238,7 @@ class Helper:
         self.probe = probe or _probe
         self.background = background
         self.busy = threading.Lock()  # one change at a time
+        self._applying = False
 
     def model_state(self) -> str:
         """Whether the box's own model answers: "ready", "no model yet" (bento's pass-through says
@@ -270,7 +291,11 @@ class Helper:
             inst = data.get("installed")
             if action == "install_ergon" and inst:
                 raise SetupError("ergon is already installed")
-            if action != "install_ergon" and not inst:
+            made = _made(data)
+            anything = bool(inst or made["objects"] or made["secrets"] or made["sero"] or self.set_file().exists())
+            if action == "remove_ergon" and not anything:
+                raise SetupError("ergon is not installed, and nothing of it is left to remove")
+            if action not in ("install_ergon", "remove_ergon") and not inst:
                 raise SetupError("ergon is not installed; use action install_ergon, with developers if wanted")
             if action in ("add_developers", "remove_developers") and n < 1:
                 raise SetupError("developers is needed: how many to add or remove")
@@ -297,13 +322,13 @@ class Helper:
         log.info("plan %s (%s) proposed by %s", pid, action, by)
         return {"plan_id": pid, "state": WAITING, "this_plan": describe(plan, inst),
                 "approve_at": self.link(pid), "expires": "in 1 hour",
-                "note": "Nothing has changed yet. The person approves on that page, and enters any token "
-                        "there, never in chat."}
+                "note": "Nothing in the cluster has changed yet. The person approves on that page, and "
+                        "enters any token there, never in chat."}
 
     # plan_status
     def plan_status(self, plan_id: Any) -> dict[str, Any]:
         data = self.store.read()
-        p = data["plans"].get(plan_id) if isinstance(plan_id, str) and _PLAN_ID.match(plan_id) else None
+        p = data["plans"].get(plan_id) if isinstance(plan_id, str) and _PLAN_ID.fullmatch(plan_id) else None
         if p is None:
             raise SetupError(f"no such plan; the plans are: {', '.join(data['plans']) or 'none'}")
         out = {"plan_id": p["id"], "state": p["state"], "this_plan": describe(p, data.get("installed")),
@@ -368,12 +393,15 @@ class Helper:
         return self.plan_status(plan_id)
 
     # -- carrying a plan out ---------------------------------------------------------------
-    def _step(self, plan_id: str, step: str, result: str) -> None:
+    def _step(self, plan_id: str, step: str, result: str, detail: str = "") -> None:
         with self.store.lock:
             data = self.store.read()
-            data["plans"][plan_id]["steps"].append({"step": step, "result": result, "at": self.store.clock()})
+            entry = {"step": step, "result": result, "at": self.store.clock()}
+            if detail:
+                entry["detail"] = detail  # the page shows it; plan_status doesn't
+            data["plans"][plan_id]["steps"].append(entry)
             self.store.write(data)
-        log.info("plan %s: %s: %s", plan_id, step, result)
+        log.info("plan %s: %s: %s%s", plan_id, step, result, f" ({detail})" if detail else "")
 
     def _finish(self, plan_id: str, state: str, installed: Any = ...) -> None:
         with self.store.lock:
@@ -389,6 +417,8 @@ class Helper:
             p = data["plans"][plan_id]
             inst = data.get("installed")
             self._finish(plan_id, RUNNING)
+            self._applying = False
+            after = None
             try:
                 after = self._target(p, inst)
                 if p["action"] == "remove_ergon":
@@ -413,9 +443,18 @@ class Helper:
                 self._finish(plan_id, DONE, after)
             except Exception as e:  # noqa: BLE001 -- the page reports it; the helper stays up
                 log.exception("plan %s failed", plan_id)
-                why = str(e) if isinstance(e, SetupError) else f"{e.__class__.__name__}"
-                self._step(plan_id, "stopped", why)
-                self._finish(plan_id, FAILED)
+                if isinstance(e, SetupError):
+                    self._step(plan_id, "stopped", str(e), e.detail)
+                else:
+                    self._step(plan_id, "stopped", "an unexpected error; the helper's log has it",
+                               e.__class__.__name__)
+                if self._applying and after is not None and p["action"] != "remove_ergon":
+                    # The set file and part of the cluster already moved on: record that, so a
+                    # retry, a removal or a status call sees what's there.
+                    after["github_login"] = p.get("github_login") or (inst or {}).get("github_login")
+                    self._finish(plan_id, FAILED, after)
+                else:
+                    self._finish(plan_id, FAILED)
 
     def _target(self, p: dict[str, Any], inst: dict[str, Any] | None) -> dict[str, Any]:
         """What is installed once the plan is done."""
@@ -444,32 +483,83 @@ class Helper:
         path.write_text(set_text(self.s, inst, login))
         self._step(plan_id, "set file", f"written ({inst['developers']} developers, {len(inst['repos'])} repos)")
         out = self.s.state / "rendered"
-        for argv, what in ((["render", str(path), "--profile", "all", "-o", str(out)], "render"),
-                           (["apply", str(path), str(out), "--profile", "all", "--namespaced-only", "--no-wait"],
-                            "apply")):
-            r = self.run(_ergon(argv), None, {"ERGON_HOME": str(ergon_home(self.s))})
-            if r.returncode != 0:
-                tail = (r.stderr or r.stdout or b"").decode(errors="replace").strip().splitlines()[-3:]
-                raise SetupError(f"ergon {what} failed: {' / '.join(tail) or f'exit {r.returncode}'}")
-            self._step(plan_id, what, "done")
+        self._ergon_step(plan_id, ["render", str(path), "--profile", "all", "-o", str(out)], "render")
+        objects, wanted = self._rendered_docs(), self._apply_secrets(path)
+        with self.store.lock:  # recorded before apply, so a failed apply still leaves them removable
+            data = self.store.read()
+            made = _made(data)
+            old_objects = {_key(d): d for d in made["objects"]}
+            made["objects"] = list({**old_objects, **{_key(d): d for d in objects}}.values())
+            made["secrets"] = sorted(set(made["secrets"]) | wanted)
+            self.store.write(data)
+        self._applying = True  # from here part of the cluster may have moved on
+        self._ergon_step(plan_id, ["apply", str(path), str(out), "--profile", "all", "--namespaced-only",
+                                   "--no-wait"], "apply")
+        self._prune(plan_id, old_objects, objects, wanted)
 
-    def _remove(self, plan_id: str, delete_data: bool) -> None:
-        """Delete what the last render made, by name: never the namespaces (bento's), the helper's
-        own Role and binding, or bento's serve Secret. The volume and the Secrets apply made go
-        only with delete_data."""
-        docs = self._rendered_docs()
-        if delete_data:
-            set_name = self.s.set_name
-            docs += [{"apiVersion": "v1", "kind": "Secret", "metadata": {"name": n, "namespace": set_name}}
-                     for n in self._apply_secrets()]
-        else:
-            docs = [d for d in docs if d["kind"] != "PersistentVolumeClaim"]
+    def _ergon_step(self, plan_id: str, argv: list[str], what: str) -> None:
+        r = self.run(_ergon(argv), None, {"ERGON_HOME": str(ergon_home(self.s))})
+        if r.returncode != 0:
+            tail = (r.stderr or r.stdout or b"").decode(errors="replace").strip().splitlines()[-3:]
+            raise SetupError(f"ergon {what} failed (exit {r.returncode})", " / ".join(tail))
+        self._step(plan_id, what, "done")
+
+    def _apply_secrets(self, path: Path) -> set[str]:
+        """The Secrets `ergon apply` makes for this set file (never <set>-serve, which is bento's)."""
+        from .config import load
+        s = load(path, bind_all=True)
+        return set(secret_names(s, Render(s, "all").chosen)) - {serve_secret(s)}
+
+    def _prune(self, plan_id: str, old: dict[tuple, dict], objects: list[dict], wanted: set[str]) -> None:
+        """After an apply: delete what an earlier render made and this one doesn't (a dropped
+        developer's Deployment, Service, policy and push-key Secret). Never the volume."""
+        keep = {_key(d) for d in objects}
+        stale = [d for k, d in old.items() if k not in keep and d["kind"] != "PersistentVolumeClaim"]
+        with self.store.lock:
+            data = self.store.read()
+            made = _made(data)
+            gone = sorted({n for n in made["secrets"] + made["sero"] if n not in wanted and n != f"{self.s.set_name}-github"})
+        self._delete(stale, [n for n in gone if n not in made["sero"]], [n for n in gone if n in made["sero"]])
+        with self.store.lock:
+            data = self.store.read()
+            made = _made(data)
+            made["objects"] = [d for d in made["objects"] if _key(d) in keep or d["kind"] == "PersistentVolumeClaim"]
+            made["secrets"] = [n for n in made["secrets"] if n not in gone]
+            made["sero"] = [n for n in made["sero"] if n not in gone]
+            self.store.write(data)
+        if stale or gone:
+            self._step(plan_id, "cleanup", f"removed {len(stale)} objects and {len(gone)} Secrets no longer used")
+
+    def _delete(self, objects: list[dict], secret_names_: list[str], sero_names: list[str]) -> None:
+        docs = list(objects) + [{"apiVersion": "v1", "kind": "Secret",
+                                 "metadata": {"name": n, "namespace": self.s.set_name}} for n in secret_names_]
         if docs:
             body = "\n---\n".join(json.dumps(d) for d in docs).encode()
             r = self.run(["kubectl", "delete", "--ignore-not-found", "--wait=false", "-f", "-"], body)
             if r.returncode != 0:
-                raise SetupError("removing ergon failed: "
-                                 f"{(r.stderr or b'').decode(errors='replace').strip()[-200:]}")
+                raise SetupError("deleting ergon's objects failed",
+                                 (r.stderr or b"").decode(errors="replace").strip()[-300:])
+        for n in sero_names:
+            self._sero_unsync(n)
+
+    def _remove(self, plan_id: str, delete_data: bool) -> None:
+        """Delete what the helper recorded making, by name: never the namespaces (bento's), the
+        helper's own Role and binding, or bento's serve Secret. The volume and the Secrets go only
+        with delete_data."""
+        with self.store.lock:
+            made = _made(self.store.read())
+        objects = made["objects"] or self._rendered_docs()
+        if not delete_data:
+            objects = [d for d in objects if d["kind"] != "PersistentVolumeClaim"]
+        direct = [n for n in made["secrets"] if n not in made["sero"]]  # sero's go with their ExternalSecret
+        self._delete(objects, direct if delete_data else [], made["sero"] if delete_data else [])
+        with self.store.lock:
+            data = self.store.read()
+            m = _made(data)
+            m["objects"] = [] if delete_data else [d for d in m["objects"] if d["kind"] == "PersistentVolumeClaim"]
+            if delete_data:
+                m["secrets"], m["sero"] = [], []
+            self.store.write(data)
         self._step(plan_id, "remove", "done" + (", data deleted" if delete_data else ", data kept"))
 
     def _rendered_docs(self) -> list[dict[str, Any]]:
@@ -487,23 +577,24 @@ class Helper:
                             "metadata": {"name": meta["name"], "namespace": meta["namespace"]}})
         return out
 
-    def _apply_secrets(self) -> list[str]:
-        """The Secrets ergon apply (or this helper) made in the set's namespace; never <set>-serve."""
-        r = self.run(["kubectl", "-n", self.s.set_name, "get", "secrets", "-o", "name"], None)
-        if r.returncode != 0:
-            raise SetupError("listing the set's Secrets failed")
-        keep = {f"{self.s.set_name}-serve"}
-        names = [line.split("/", 1)[-1] for line in (r.stdout or b"").decode().split()]
-        return [n for n in names if n.startswith(f"{self.s.set_name}-") and n not in keep]
-
     def _secret(self, name: str, key: str, value: str, acting: str) -> None:
         """One Secret in the set's namespace: through sero when the box has it, else directly."""
         if not self.s.sero_url:
-            return self._put_secret(name, key, value.encode())
+            self._put_secret(name, key, value.encode())
+            return self._record("secrets", name)
         path = f"apps/{self.s.set_name}/{name}"
         self._sero_put(path, {key: value}, acting)
         self._sero_sync(name, path, acting)
+        self._record("sero", name)
         self._wait_secret(name)
+
+    def _record(self, kind: str, name: str) -> None:
+        with self.store.lock:
+            data = self.store.read()
+            made = _made(data)
+            if name not in made[kind]:
+                made[kind].append(name)
+            self.store.write(data)
 
     def _push_key_through_sero(self, developers: int, acting: str) -> None:
         """The push key is stored once in sero and synced into each developer's Secret, so the
@@ -516,14 +607,21 @@ class Helper:
         for i in range(developers):
             name = f"{self.s.set_name}-ssh-developer-{i + 1}"
             self._sero_sync(name, path, acting)
+            self._record("sero", name)
             self._wait_secret(name)
 
-    def _sero(self, route: str, body: dict[str, Any]) -> None:
+    def _sero(self, route: str, body: dict[str, Any], method: str = "POST") -> None:
         token = Path(self.s.sero_token_file).read_text().strip()  # fresh each call
-        status = self.http(f"{self.s.sero_url}/api/service/{route}", body, token)
+        status = self.http(f"{self.s.sero_url}/api/service/{route}", body, token, method)
         if not 200 <= status < 300:
             # Never the body: it holds the value.
-            raise SetupError(f"sero refused the {route} call (HTTP {status})")
+            raise SetupError(f"sero refused the {method} {route} call (HTTP {status})")
+
+    def _sero_unsync(self, name: str) -> None:
+        """Remove the ExternalSecret sero made; its Secret goes with it (creationPolicy Owner)."""
+        acting = self.s.sero_person or "setup-helper@localhost"
+        self._sero("sync", {"acting_email": acting, "namespace": self.s.sero_namespace, "app": self.s.set_name,
+                            "name": name, "apply": True}, "DELETE")
 
     def _sero_put(self, path: str, values: dict[str, str], acting: str) -> None:
         self._sero("secrets", {"acting_email": acting, "namespace": self.s.sero_namespace, "path": path,
@@ -560,7 +658,7 @@ class Helper:
             repos = [r for r in re.split(r"[\s,]+", repos) if r]
         if not isinstance(repos, list) or not all(isinstance(r, str) for r in repos):
             raise SetupError("repos is a list of owner/name")
-        bad = [r for r in repos if not _REPO.match(r)]
+        bad = [r for r in repos if not _REPO.fullmatch(r) or r.split("/", 1)[1] in (".", "..")]
         if bad:
             raise SetupError(f"repos must look like owner/name; {len(bad)} don't")
         return sorted(dict.fromkeys(repos))
@@ -632,9 +730,9 @@ def _probe(url: str) -> str:
         return "not answering"
 
 
-def _post_json(url: str, body: dict[str, Any], token: str) -> int:
-    """POST a JSON body with a bearer token; the status. Nothing of the body is logged."""
-    req = urllib.request.Request(url, json.dumps(body).encode(), method="POST", headers={
+def _post_json(url: str, body: dict[str, Any], token: str, method: str = "POST") -> int:
+    """Send a JSON body with a bearer token; the status. Nothing of the body is logged."""
+    req = urllib.request.Request(url, json.dumps(body).encode(), method=method, headers={
         "Content-Type": "application/json", "Authorization": f"Bearer {token}"})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310 -- bento's own sero address
