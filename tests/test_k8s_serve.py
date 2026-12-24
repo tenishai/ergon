@@ -186,8 +186,7 @@ def test_apply_fills_the_client_secret_and_makes_the_session_key_once(tmp_path, 
             self.has = has
 
         def _answer(self, args, stdin):
-            if any(str(a).startswith("go-template=") for a in args):
-                assert args[-1] == k8s_apply.secret_has_template("key")
+            if args[-1] == k8s_apply.secret_has_template("key"):
                 return 0, "yes" if self.has else ""
             return super()._answer(args, stdin)
 

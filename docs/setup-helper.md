@@ -49,6 +49,34 @@ command that signs each seat in. bento routes `/work` to `ergon serve` and, at a
 to the helper (its `overlays/ergon/routes.py`), whose `/work` redirects to `/work/setup`.
 `/work/setup/healthz` answers 200.
 
+## A new GitHub token
+
+A plan that adds developers or changes the repos may take a new GitHub token. The helper compares
+it in memory with the one in `<set>-github` and stores nothing when it's the same. A different
+token replaces it, but cabal and ergon serve read the token only when they start, so:
+
+1. the helper raises the token's generation in `<set>-secret-generations` before it stores the
+   value, so a plan that stops later still leaves the restart owed. With sero it also records
+   the Secret's resourceVersion, so apply restarts nothing until External Secrets has changed it;
+2. with sero, it waits up to 120 seconds for External Secrets to put the new value in the Secret.
+   sero's sync sends the same ExternalSecret again, which External Secrets would reread only at
+   its hourly refresh, so for a Secret that already exists the helper syncs it with
+   `refresh_interval` `1m`, waits for the value, then syncs it back at `1h`. It does the same for
+   a new push key. A plan that stops in between leaves the minute recorded, and the next plan
+   puts it back;
+3. it runs `ergon apply --drain --timeout 600`, which lets running reviews finish, never cuts
+   one off, and rolls cabal and ergon serve once. The plan then says they were restarted.
+
+If reviews are still running after 10 minutes, or the new value hasn't reached the Secret, the
+plan says cabal and ergon serve still use the old token. The helper remembers the restart is
+owed: the next plan that installs or changes ergon waits up to 2 minutes for the value, drains
+the same way, and restarts them once the value has arrived. Removing ergon doesn't apply, so it
+never restarts anything; with its data, the generations ConfigMap goes too.
+
+The token must be a classic token with `repo` scope, or a fine-grained token if the repos belong
+to an organization the reviewer account is a member of. GitHub gives no fine-grained token to an
+account that is only a collaborator on the repos.
+
 ## Who may do what
 
 - **MCP callers** need one of three things: the bearer token in `ERGON_SETUP_TOKEN`; a Dex access
@@ -111,14 +139,16 @@ failed. The command's raw output goes to the plan's page and the helper's log on
 token- or key-shaped, and the token being stored, is replaced by `[hidden]`; on a box with no
 sign-in that page is open to anyone on the machine. If cabal has tasks running, `ergon apply`
 refuses (exit 75) before changing anything, and the plan says to ask again later, with the record
-unchanged. A Secret that already existed before apply is never recorded, so it's never deleted.
+unchanged; a plan that stored a new GitHub token has already raised its generation and stored it
+(see above). Any other failure of apply, exit 75 included (cabal couldn't be asked, say), says
+"ergon apply failed" with apply's own output on the page. A Secret that already existed before apply is never recorded, so it's never deleted.
 
 The one-time code stops working after five wrong tries, and the helper logs a new one.
 
 **With sero** (`ERGON_SETUP_SERO_URL` set), the token, the push key and, with a sign-in, the
 client secret go through sero's service lane rather than straight to a Secret: `POST /api/service/secrets` at `apps/<set>/<name>`, then
 `POST /api/service/sync` for app `<set>`, and the helper waits for External Secrets to make the
-Secret. The push key is stored once, synced into each developer's Secret, and its private half is
+Secret (and, for a replaced token, to put the new value in it). The push key is stored once, synced into each developer's Secret, and its private half is
 deleted from the helper's disk. The helper reads the sero token file again for each call, because
 sero refuses a token issued more than 15 minutes ago (`MAX_SERVICE_TOKEN_AGE_SECONDS` in sero's
 `web/service_lane.py`). It never logs a request body. When sero refuses a call, the plan fails

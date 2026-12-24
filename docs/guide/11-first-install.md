@@ -22,12 +22,14 @@ account, and cabal uses the same account's token to watch your repos for the rev
 one:
 
 - **The shared reviewer account, `prudence-tenishai`,** with a token of your own. Ask for a
-  fine-grained token on that account made for you alone, so yours can be revoked without touching
-  anyone else's.
+  token on that account made for you alone (classic, with `repo` scope), so yours can be revoked
+  without touching anyone else's.
 - **Your own bot account.** Make a GitHub account for it, add it to your repos, and make its token.
 
-Either way, the token needs, on each repo the Fates watch: **pull requests** read and write,
-**issues** read and write, and **contents** read. Give it an expiry. A review can't approve a PR
+Either way, make a **classic token with `repo` scope**. A fine-grained token works only when the
+repos belong to an organization the reviewer account is a member of (then give it **pull
+requests** and **issues** read and write, and **contents** read): GitHub gives no fine-grained
+token to an account that is only a collaborator. Give it an expiry. A review can't approve a PR
 that the same account opened, so don't use the account you open PRs with.
 
 **2. Which repos do the Fates watch?** List them as `owner/name`. They review a PR in one of these
