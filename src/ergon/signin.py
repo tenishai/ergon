@@ -20,7 +20,8 @@ token names a key it doesn't hold, at most once a minute.
 In a cluster the provider's issuer is the box's outside address, which a pod may not reach (the
 egress proxy refuses private addresses). `internal_url` then names the same provider as the pod
 reaches it: discovery, the JWKS and the token exchange go there, while the browser's redirects
-and the `iss` check keep the outside address.
+and the `iss` check keep the outside address. Every endpoint must then sit under the issuer: one
+elsewhere is refused (ProviderError), since the pod can't reach it.
 
 Nothing here decides what a signed-in person may do: for now anyone the provider signs in may do
 anything (Rich, 2026-12-23), and `serve` records who asked.

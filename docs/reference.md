@@ -183,7 +183,7 @@ A provider token is checked against the provider's published keys (RS256 only), 
 |---|---|
 | `ERGON_SERVE_TOKEN` | The shared bearer token; acts as the operator |
 | `ERGON_SERVE_OIDC_ISSUER` | The provider's issuer, e.g. `https://<box>/dex`; setting it turns sign-in on, and then `ERGON_SERVE_OIDC_CLIENT_SECRET`, `ERGON_SERVE_PUBLIC_URL` and `ERGON_SERVE_SESSION_KEY` are required too, and the session key must be at least 32 bytes, or it refuses to start |
-| `ERGON_SERVE_OIDC_INTERNAL_URL` | The same provider as this server reaches it, when the issuer's address isn't reachable from the pod; discovery, keys and the code exchange go there |
+| `ERGON_SERVE_OIDC_INTERNAL_URL` | The same provider as this server reaches it, when the issuer's address isn't reachable from the pod; discovery, keys and the code exchange go there, and an endpoint the provider names outside its issuer is refused |
 | `ERGON_SERVE_OIDC_CLIENT_ID` | ergon's client at the provider, default `ergon` |
 | `ERGON_SERVE_OIDC_CLIENT_SECRET` | That client's secret |
 | `ERGON_SERVE_OIDC_AUDIENCES` | Comma-separated `aud` values a bearer token may carry, default the client id; in bento, `ergon,open-webui` |
