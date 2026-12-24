@@ -88,7 +88,8 @@ TOOLS: list[dict[str, Any]] = [
          "repos": {"type": "array", "items": {"type": "string"}, "description": "GitHub repos as owner/name, "
                    "copied from what the person wrote. Leave out if they wrote none: they pick on the page."},
          "developers": {"type": "integer", "description": "How many developers to add or remove. A couple is 2. "
-                        "Leave out if the person didn't ask for developers."},
+                        "The box runs at most setup_status's most_developers in all, counting those already "
+                        "installed. Leave out if the person didn't ask for developers."},
          "engine": {"type": "string", "enum": list(ENGINES), "description": "box: the box's own model. claude: "
                     "Claude Code on the person's own login. Leave out to pick on the page."}}, ["action"])},
     {"name": "plan_status", "description": "Whether a plan was approved, and how far it has got.",
