@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tenish-ergon"
-version = "0.2.0"
+version = "0.3.0"
 description = "Run the tenish suite (cabal, daedalus agents) on one machine as supervised processes."
 readme = "README.md"
 license = "MIT"

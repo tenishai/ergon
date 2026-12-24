@@ -119,7 +119,7 @@ A model source, which `[[agent]] model = "<source>/<id>"` points at.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `agents` | `"builtin"` | `"builtin"` (or no key, or no `[fates]` table) runs ergon's own Fates; a `tenishai/agents` release tag such as `"v0.1.4"` runs that release instead |
+| `agents` | `"builtin"` | `"builtin"` (or no key, or no `[fates]` table) runs ergon's own Fates; a `tenishai/agents` release tag such as `"v0.1.5"` runs that release instead |
 | `post` | false | Prudence posts her review to GitHub as the reviewer account, with the token in `secrets/prudence-gh-token` |
 | `models` | none | Seat to model id, for the rendered bundles |
 | `python` | ergon's own | The interpreter for the Fates' tool servers. It needs the `mcp` package |

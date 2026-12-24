@@ -5,6 +5,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ## Unreleased
 
+## 0.3.0 (2026-12-24)
+
 ### Security
 
 - **Temperance and Constance no longer run a pull request's code as the user holding the keys**. Their
