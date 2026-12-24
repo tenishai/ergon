@@ -257,6 +257,32 @@ port = 7400
                    "agent": [{"name": "prudence", "fate": "prudence"}]}
 
 
+def test_ergon_serves_set_file_keeps_the_wrights_without_their_host_bundles():
+    import tomllib
+    from ergon.k8s import fates_only
+    raw = tomllib.loads(fates_only("""[set]
+name = "s"
+[[agent]]
+name = "w"
+bundle = "/host/w"
+group = "developers"
+[[agent]]
+name = "d"
+archetype = "wright"
+group = "developers"
+[[agent]]
+name = "prudence"
+fate = "prudence"
+[[schedule]]
+name = "nightly"
+agents = ["w"]
+""", serve=True))
+    assert "schedule" not in raw
+    assert raw["agent"] == [{"name": "w", "group": "developers", "archetype": "wright"},
+                            {"name": "d", "archetype": "wright", "group": "developers"},
+                            {"name": "prudence", "fate": "prudence"}]
+
+
 def test_fates_only_takes_any_toml_spelling():
     raw = _stripped('[[ agent ]]\nname = "w"\nbundle = "/h"\n[["agent"]]\nname = "p"\nfate = "p"\n'
                     '[agent.extra]\nkept = 1\n[[ "schedule" ]]\nname = "n"\n[ schedule . metadata ]\nowner = "w"\n')

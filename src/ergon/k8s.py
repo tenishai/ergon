@@ -371,9 +371,12 @@ def config_hash(data: dict[str, str]) -> str:
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def fates_only(text: str) -> str:
+def fates_only(text: str, serve: bool = False) -> str:
     """The set file as the render Job reads it: without the wrights' [[agent]] tables and
-    without [[schedule]] tables.
+    without [[schedule]] tables. With `serve`, as `ergon serve` reads it: every agent kept,
+    since its work_targets, list_workers and task checks name the wrights, and a wright given
+    by a host `bundle` path written as `archetype = "wright"`, its bundle not being in the pod
+    (serve uses only an agent's name, group, engine and model).
 
     The Job runs `ergon fates`, which loads the whole set, and a wright's bundle is a path on
     the host that renders, not in the pod. A schedule may name a wright (and its message_file
@@ -382,9 +385,12 @@ def fates_only(text: str) -> str:
     keeps every value and drops the comments and layout."""
     raw = tomllib.loads(text)
     raw.pop("schedule", None)
-    if "agent" in raw:
+    if "agent" in raw and serve:
+        raw["agent"] = [{**{k: v for k, v in a.items() if k != "bundle"}, "archetype": "wright"} if "bundle" in a else a
+                        for a in raw["agent"]]
+    elif "agent" in raw:
         raw["agent"] = [a for a in raw["agent"] if "fate" in a or a.get("archetype") in SEATS]
-    where = "the render Job's set file"
+    where = "ergon serve's set file" if serve else "the render Job's set file"
     out = "".join(f"{toml_key(k)} = {_toml_value(v, where)}\n" for k, v in raw.items()
                   if not isinstance(v, dict) and k != "agent")
     for k, v in raw.items():
@@ -558,7 +564,10 @@ class Render:
 
     def config_data(self) -> dict[str, str]:
         """The set's ConfigMap: cabal's identity.toml, and the set file the render Job reads."""
-        return {"identity.toml": self.identity(), "set.toml": fates_only(self.s.path.read_text())}
+        data = {"identity.toml": self.identity(), "set.toml": fates_only(self.s.path.read_text())}
+        if self.s.serve.declared:
+            data["serve.toml"] = fates_only(self.s.path.read_text(), serve=True)
+        return data
 
     def fates_hash(self) -> str:
         """What the render Job's output for the Fate seats depends on: the set file it reads and
@@ -1095,7 +1104,7 @@ class Render:
             self.deployment(SERVE, labels, {
                 "name": SERVE, "image": self.image,
                 # --bind-all: a rendered seat's bundle binds 0.0.0.0, which load() refuses otherwise.
-                "command": ["ergon", "serve", "/config/set.toml", "--bind-all", "--listen", f"0.0.0.0:{SERVE_PORT}"],
+                "command": ["ergon", "serve", "/config/serve.toml", "--bind-all", "--listen", f"0.0.0.0:{SERVE_PORT}"],
                 "env": env, "ports": [{"containerPort": SERVE_PORT}],
                 "readinessProbe": {"httpGet": {"path": "/healthz", "port": SERVE_PORT}, "periodSeconds": 10},
                 "volumeMounts": [{"name": "data", "mountPath": str(DATA), "readOnly": True},
@@ -1103,7 +1112,7 @@ class Render:
                                  {"name": "config", "mountPath": "/config", "readOnly": True}],
             }, [{"name": "config", "configMap": {"name": self.config}}], service_account=SERVE, init=[init],
                # It reads the set file once, at start: a changed one, or a new image, rolls it.
-               annotations={CONFIG_HASH: config_hash({"set.toml": self.config_data()["set.toml"], "image": self.image})}),
+               annotations={CONFIG_HASH: config_hash({"serve.toml": self.config_data()["serve.toml"], "image": self.image})}),
         ]
 
     # --- Prudence's runner pods --------------------------------------------------------

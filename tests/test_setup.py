@@ -724,3 +724,20 @@ def test_the_home_page_says_how_to_give_the_developers_work(tmp_path):
     assert "give the developers work" in page and "200,000" in page and "at most 2 tasks" in page
     assert "acme/shop" in page and "href='/work'" in page
     assert "start_work" in setup_serve.INSTRUCTIONS
+
+
+def test_the_rendered_ergon_serve_reads_a_set_file_with_the_developers(tmp_path):
+    # In the cluster, ergon serve loads the ConfigMap's serve.toml, where no host path exists:
+    # start_work's targets and list_workers need the developers in it.
+    path = tmp_path / "ergon.toml"
+    path.write_text(setup.set_text(settings(tmp_path), {"repos": ["acme/shop"], "developers": 2, "engine": "box"}, None))
+    r = Render(load(path), "all")
+    (cm,) = [d for d in r.files()["10-cabal.yaml"] if d["kind"] == "ConfigMap" and "serve.toml" in d.get("data", {})]
+    pod = tmp_path / "pod"
+    pod.mkdir()
+    (pod / "serve.toml").write_text(cm["data"]["serve.toml"])
+    loaded = load(pod / "serve.toml", bind_all=True)
+    assert loaded.serve.work_targets == ("group:developers",)
+    assert sorted(a.name for a in loaded.agents if not a.fate) == ["developer-1", "developer-2"]
+    (serve,) = [d for d in r.files()["40-serve.yaml"] if d["kind"] == "Deployment"]
+    assert "/config/serve.toml" in serve["spec"]["template"]["spec"]["containers"][0]["command"]
