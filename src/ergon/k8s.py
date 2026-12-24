@@ -13,9 +13,10 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
   own home, and `<set>/workspaces` read-only (ergon issue 153); a wright seat's container mounts
   only its own home (each seat's init step mounts the volume to make the home,
   and a Claude Code seat's also scrubs its config dir, ergon issue 47);
-- a ConfigMap with cabal's identity.toml and the set file without the wrights' [[agent]] tables
+- a ConfigMap with cabal's identity.toml, the set file without the wrights' [[agent]] tables
   or any [[schedule]] (the render Job loads it; a wright's bundle and a schedule's message file
-  are host paths, and a schedule may name a wright);
+  are host paths, and a schedule may name a wright), and with a [serve] table, serve.toml, the
+  set file `ergon serve` loads (every agent, no schedules; see fates_only);
 - per wright seat, a ConfigMap with its bundle as the pod runs it (Render.wright_bundle), which
   the seat copies into its home on each start, and its push key's Secret when it has one;
 - a render Job that runs `ergon fates --bind-all` onto the PVC;
@@ -33,9 +34,9 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
   serve, Prudence on a gateway and the pi wrights; `egress-proxy-claude` only CLAUDE_HOSTS, for
   a Claude Code Fate other than Prudence; `egress-proxy-github-claude` both, plus
   ssh.github.com when a Claude Code wright has a push key, for Prudence and the wrights on
-  Claude Code, and for cabal when it meters a Claude Code seat (ergon issue 45). Each proxy and
-  each wright carry a hash of their ConfigMap, so a change rolls them (Smokescreen reads its
-  ACL only at start). DNS to kube-dns stays open to every pod, and kube-dns forwards upstream,
+  Claude Code, and for cabal when it meters a Claude Code seat (ergon issue 45). Each proxy,
+  each wright and `ergon serve` carry a hash of what they read at start (from a ConfigMap, and
+  for serve the image too), so a change rolls them (Smokescreen reads its ACL only at start). DNS to kube-dns stays open to every pod, and kube-dns forwards upstream,
   so a pod can still leak data in DNS queries;
 - with `[cabal] meter = true`: each Claude Code seat and each seat with a model reaches its model
   through cabal's meter, with its own key from `<set>-meter-<seat>` (made once by `ergon apply`);
@@ -65,7 +66,7 @@ from urllib.parse import urlsplit
 from pathlib import Path
 
 from . import githooks
-from .config import BIND_ALL, DEFAULT_DISPATCH_TIMEOUT_S, Agent, ConfigError, Set, bundle_spec
+from .config import BIND_ALL, DEFAULT_DISPATCH_TIMEOUT_S, Agent, ConfigError, Set, bundle_spec, is_wright
 from .fates import DEFAULT_MODELS, RUNNER_POD_CLIENT, SEATS, bundle_dir
 from .state import StateDir
 from .suite import ANTHROPIC_API, ISSUER, _toml_value, agent_audience, identity_toml, toml_key, toml_tables
@@ -383,20 +384,36 @@ def config_hash(data: dict[str, str]) -> str:
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def fates_only(text: str) -> str:
-    """The set file as the render Job reads it: without the wrights' [[agent]] tables and
-    without [[schedule]] tables.
+def fates_only(text: str, serve: bool = False, primus: frozenset[str] = frozenset()) -> str:
+    """The set file as the render Job reads it: without the wrights' [[agent]] tables, without
+    [[schedule]] tables, and without [serve] work_targets (it names wrights this copy drops).
+    With `serve`, as `ergon serve` reads it: every agent kept,
+    since its work_targets, list_workers and task checks name the wrights, and a wright given
+    by a host `bundle` path written as `archetype = "wright"`, or as `archetype = "primus"` when
+    it is named in `primus` (its bundle is ergon's primus archetype), its bundle not being in the
+    pod. serve reads an agent's name, group, engine and model, and whether it is a wright
+    (`is_wright`), so that answer stays what it is on the host. Push-key file names (`ssh_key`),
+    `tiers` and model key paths (`key_file`) are left out: serve reads none of them.
 
     The Job runs `ergon fates`, which loads the whole set, and a wright's bundle is a path on
     the host that renders, not in the pod. A schedule may name a wright (and its message_file
     is a host path too), and `ergon render` books no schedules. The file is parsed and written
-    out again, so every way TOML allows of writing a table is handled the same; the copy
-    keeps every value and drops the comments and layout."""
+    out again, so every way TOML allows of writing a table is handled the same; apart from what
+    is named here, the copy keeps every value and drops only the comments and layout."""
     raw = tomllib.loads(text)
     raw.pop("schedule", None)
-    if "agent" in raw:
+    if "agent" in raw and serve:
+        raw["agent"] = [{**{k: v for k, v in a.items() if k not in ("bundle", "ssh_key", "tiers")},
+                         **({"archetype": "primus" if a.get("name") in primus else "wright"}
+                            if "bundle" in a else {})} for a in raw["agent"]]
+        for src in (raw.get("models") or {}).values():
+            if isinstance(src, dict):
+                src.pop("key_file", None)
+    elif "agent" in raw:
         raw["agent"] = [a for a in raw["agent"] if "fate" in a or a.get("archetype") in SEATS]
-    where = "the render Job's set file"
+    if not serve and isinstance(raw.get("serve"), dict):
+        raw["serve"].pop("work_targets", None)  # it names wrights, which this copy drops
+    where = "ergon serve's set file" if serve else "the render Job's set file"
     out = "".join(f"{toml_key(k)} = {_toml_value(v, where)}\n" for k, v in raw.items()
                   if not isinstance(v, dict) and k != "agent")
     for k, v in raw.items():
@@ -569,8 +586,13 @@ class Render:
         ]
 
     def config_data(self) -> dict[str, str]:
-        """The set's ConfigMap: cabal's identity.toml, and the set file the render Job reads."""
-        return {"identity.toml": self.identity(), "set.toml": fates_only(self.s.path.read_text())}
+        """The set's ConfigMap: cabal's identity.toml, the set file the render Job reads, and with
+        a [serve] table, serve.toml, the set file `ergon serve` reads."""
+        data = {"identity.toml": self.identity(), "set.toml": fates_only(self.s.path.read_text())}
+        if self.s.serve.declared:
+            primus = frozenset(a.name for a in self.s.agents if not a.fate and not is_wright(a))
+            data["serve.toml"] = fates_only(self.s.path.read_text(), serve=True, primus=primus)
+        return data
 
     def fates_hash(self) -> str:
         """What the render Job's output for the Fate seats depends on: the set file it reads and
@@ -1068,7 +1090,7 @@ class Render:
     def serve_docs(self) -> list[dict]:
         """`ergon serve` for this set: GET /work and /mcp on SERVE_PORT, behind its bearer token, its
         sign-in, or both.
-        It reads the set file from the ConfigMap, cabal's operator login from the volume, and the
+        It reads its own set file, serve.toml, from the ConfigMap, cabal's operator login from the volume, and the
         set's pods through a ServiceAccount that may only list and read pods in the namespace."""
         s = self.s
         env = [{"name": "ERGON_HOME", "value": str(DATA)}]
@@ -1107,15 +1129,15 @@ class Render:
             self.deployment(SERVE, labels, {
                 "name": SERVE, "image": self.image,
                 # --bind-all: a rendered seat's bundle binds 0.0.0.0, which load() refuses otherwise.
-                "command": ["ergon", "serve", "/config/set.toml", "--bind-all", "--listen", f"0.0.0.0:{SERVE_PORT}"],
+                "command": ["ergon", "serve", "/config/serve.toml", "--bind-all", "--listen", f"0.0.0.0:{SERVE_PORT}"],
                 "env": env, "ports": [{"containerPort": SERVE_PORT}],
                 "readinessProbe": {"httpGet": {"path": "/healthz", "port": SERVE_PORT}, "periodSeconds": 10},
                 "volumeMounts": [{"name": "data", "mountPath": str(DATA), "readOnly": True},
                                  {"name": "data", "mountPath": str(log_dir), "subPath": str(log_dir.relative_to(DATA))},
                                  {"name": "config", "mountPath": "/config", "readOnly": True}],
             }, [{"name": "config", "configMap": {"name": self.config}}], service_account=SERVE, init=[init],
-               # It reads the set file once, at start: a changed one, or a new image, rolls it.
-               annotations={CONFIG_HASH: config_hash({"set.toml": self.config_data()["set.toml"], "image": self.image})}),
+               # It reads serve.toml once, at start: a changed one, or a new image, rolls it.
+               annotations={CONFIG_HASH: config_hash({"serve.toml": self.config_data()["serve.toml"], "image": self.image})}),
         ]
 
     # --- the Fates' runner pods --------------------------------------------------------

@@ -32,8 +32,11 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   GitHub token there, never in chat. The plan installs or removes ergon, adds or removes
   developers, or changes the repos, on the box's own model or on Claude Code. The helper holds
   rights in ergon's two namespaces only (given the API server's address, which bento passes), and
-  can store secrets through sero. See
-  `docs/setup-helper.md`.
+  can store secrets through sero. A set with developers has the token meter on and the developers
+  as `start_work`'s targets, so they can be given work from Chat, each task held to its budget
+  (on Claude Code, for the calls it sends through the meter).
+  On a box with sign-in, the set's `ergon serve` gets the same sign-in, so Chat's tools and the
+  Work page take the person's own token. See `docs/setup-helper.md`.
 - `ergon render --cluster-scoped` prints only a set's namespaces and admission policy, for whoever
   holds cluster rights; `ergon apply --namespaced-only` puts in the rest, so a namespaced
   ServiceAccount can apply a set.
@@ -150,6 +153,36 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Fixed
 
+- **A rendered set with `[serve] work_targets` crash-looped `ergon serve`** ("isn't one of this
+  set's agents or groups") and failed the render Job: both read the render Job's copy of the set
+  file, which drops the wrights. `ergon serve` now reads its own copy, `serve.toml` in the set's
+  ConfigMap: every agent, and no schedules, push-key file names, `tiers` or model key paths. An
+  agent given by a host `bundle` path is written as `archetype = "wright"`, or as `"primus"` when
+  the bundle is ergon's primus archetype, so serve tells wrights apart as the host does. The
+  render Job's copy leaves
+  `work_targets` out. The first `ergon apply` after upgrading a set with `[serve]` adds
+  `serve.toml`, so the ConfigMap changes: `ergon serve` rolls and the Jobs run again, and for a
+  set with `work_targets` the Fate seats roll too. Like any change, it's refused with exit 75
+  while tasks run, until `--drain` or `--force`.
+- The setup helper's check of the box's model sends the box's key. bento's model door checks the
+  key first and answers 401 without it, which the helper took as "ready", so `setup_status` said
+  ready on a box with no model. A refused key now reads "key refused".
+- **Reinstalling after "remove ergon and delete its data" failed on every try.** The helper
+  deleted the push key in sero but kept its public half on disk, so the next install reused it,
+  stored no private half, and waited for a developer's push-key Secret that never came. Deleting
+  the data now deletes the helper's own copies too: the set's whole state dir under the helper (its
+  secrets among it), the set file and the rendered files.
+- Work given from Chat left `list_work` and the Work page as soon as it ended. A `start_work` task
+  that ended today, whenever it started, now shows under `done_today`, and each task shows the
+  first line of its brief, cut at 80 characters, as its title (a task given before this release
+  has none). `get_work` on a task not yet started returned its brief as the reply; it returns
+  none.
+- A finished setup plan was described against what's installed now ("Adds 1 developer, making 4"
+  when there were 3). It keeps the sentence it was approved with.
+- `ergon serve` and the setup helper stop on SIGTERM. As a pod's PID 1 with no handler for it, the
+  kernel dropped the signal, so each restart waited out the 30 s grace period.
+- `start_work`'s schema gives `request_id`'s length and characters, so a model gets it right the
+  first time.
 - `ergon check` leaves out the local port test for a set with a `[deploy]` table, whose ports
   belong to pods in the cluster, so it no longer fails a bento set on a port taken on your machine
   (issue 53). The first-install page runs it again.

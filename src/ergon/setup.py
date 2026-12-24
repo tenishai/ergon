@@ -25,7 +25,9 @@ What the helper keeps, in its state directory (ERGON_SETUP_STATE, on a volume):
 
 The GitHub token goes straight from the page to the set's Secret (`<set>-github`, key `token`)
 and is never written to disk here. bento may instead have External Secrets make that Secret
-from sero; apply keeps a Secret that exists when the helper has no value for it.
+from sero; apply keeps a Secret that exists when the helper has no value for it. With a box
+sign-in, the client secret read from ERGON_SETUP_OIDC_SECRET_FILE goes to `<set>-serve-oidc`
+the same way, directly or through sero.
 """
 from __future__ import annotations
 
@@ -36,6 +38,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -62,6 +65,7 @@ REVIEW_LABEL = "ready-for-review"
 EX_BUSY = 75  # ergon apply: tasks are running and the change would restart something
 DEPLOY_KEY = "deploy-key"  # the developers' push key, a file in the set's secrets dir
 SERVE_TOKEN = "serve-token"  # [serve] token_secret; the Secret itself is bento's
+SERVE_OIDC = "serve-oidc"  # [serve] oidc_secret; the helper stores the Secret from its own client secret
 FATES = ("constance", "temperance", "prudence")
 _REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")  # used with fullmatch
 _PLAN_ID = re.compile(r"p[a-z0-9]{8}")  # used with fullmatch
@@ -101,10 +105,22 @@ class Settings:
     sero_token_file: str = ""  # an OIDC ID token, read fresh for each call (sero refuses old ones)
     sero_namespace: str = ""  # sero's namespace for the app's secrets
     sero_person: str = ""  # acting_email when the approver has no email (a box with no sign-in)
+    # The box's sign-in, the same Dex client as the page's (ERGON_SETUP_OIDC_*): the set's ergon
+    # serve gets it too, so Chat's tools and the Work page take a person's own token.
+    oidc_issuer: str = ""
+    oidc_internal_url: str = ""
+    oidc_client_id: str = ""
+    oidc_audiences: str = ""  # comma-separated
+    oidc_secret_file: str = ""
 
     @property
     def runners(self) -> str:
         return f"{self.set_name}-runners"
+
+    @property
+    def work_url(self) -> str:
+        """The Work page as a browser reaches it: the setup page's address without /setup."""
+        return self.public_url.rstrip("/").removesuffix("/setup")
 
     @property
     def has_box_model(self) -> bool:
@@ -117,7 +133,10 @@ ENV = {"state": "ERGON_SETUP_STATE", "public_url": "ERGON_SETUP_PUBLIC_URL", "se
        "model_base": "ERGON_SETUP_MODEL_BASE", "model_id": "ERGON_SETUP_MODEL_ID",
        "model_key_file": "ERGON_SETUP_MODEL_KEY_FILE", "storage": "ERGON_SETUP_STORAGE",
        "sero_url": "ERGON_SETUP_SERO_URL", "sero_token_file": "ERGON_SETUP_SERO_TOKEN_FILE",
-       "sero_namespace": "ERGON_SETUP_SERO_NAMESPACE", "sero_person": "ERGON_SETUP_SERO_PERSON"}
+       "sero_namespace": "ERGON_SETUP_SERO_NAMESPACE", "sero_person": "ERGON_SETUP_SERO_PERSON",
+       "oidc_issuer": "ERGON_SETUP_OIDC_ISSUER", "oidc_internal_url": "ERGON_SETUP_OIDC_INTERNAL_URL",
+       "oidc_client_id": "ERGON_SETUP_OIDC_CLIENT_ID", "oidc_audiences": "ERGON_SETUP_OIDC_AUDIENCES",
+       "oidc_secret_file": "ERGON_SETUP_OIDC_SECRET_FILE"}
 
 
 def settings_from(env: Mapping[str, str] | None = None) -> Settings:
@@ -138,13 +157,17 @@ def settings_from(env: Mapping[str, str] | None = None) -> Settings:
     image = get["image"]
     if get["sero_url"] and not (get["sero_token_file"] and get["sero_namespace"]):
         raise ValueError(f"{ENV['sero_url']} is set, so {ENV['sero_token_file']} and {ENV['sero_namespace']} are needed too")
+    if get["oidc_issuer"] and not get["oidc_secret_file"]:
+        raise ValueError(f"{ENV['oidc_issuer']} is set, so {ENV['oidc_secret_file']} is needed too")
     return Settings(sero_url=get["sero_url"].rstrip("/"), sero_token_file=get["sero_token_file"],
                     sero_namespace=get["sero_namespace"], sero_person=get["sero_person"],
                     state=Path(get["state"] or "/data/setup"), public_url=public.rstrip("/"), set_name=name,
                     image=image, wright_image=get["wright_image"] or (f"{image}-dev" if image else ""),
                     api_server=get["api_server"], max_workers=max(0, most), model_base=get["model_base"],
                     model_id=get["model_id"], model_key_file=get["model_key_file"],
-                    storage=get["storage"] or "5Gi")
+                    storage=get["storage"] or "5Gi", oidc_issuer=get["oidc_issuer"],
+                    oidc_internal_url=get["oidc_internal_url"], oidc_client_id=get["oidc_client_id"] or "ergon",
+                    oidc_audiences=get["oidc_audiences"], oidc_secret_file=get["oidc_secret_file"])
 
 
 # -- the record ----------------------------------------------------------------------------
@@ -223,6 +246,11 @@ def _engine_text(engine: str | None) -> str:
     return {"box": "the box's own model", "claude": "Claude Code on your own login"}.get(engine or "", "a model you pick on the page")
 
 
+def plan_text(plan: dict[str, Any], installed: dict[str, Any] | None) -> str:
+    """The plan's sentence: as it was approved, or, while it waits, against what's installed now."""
+    return plan.get("this_plan") or describe(plan, installed)
+
+
 def describe(plan: dict[str, Any], installed: dict[str, Any] | None) -> str:
     """The plan in one sentence: what will change."""
     a, n, repos = plan["action"], plan.get("developers") or 0, plan.get("repos") or []
@@ -257,7 +285,7 @@ class Helper:
         self.run = runner or _run
         self.github_user = github or _github_user
         self.http = http or _post_json
-        self.probe = probe or _probe
+        self.probe = probe or (lambda url: _probe(url, settings.model_key_file))
         self.background = background
         self.busy = threading.Lock()  # one change at a time
         self._applying = False
@@ -281,8 +309,9 @@ class Helper:
                 log.warning("marked %d interrupted plan(s) failed", len(stuck))
 
     def model_state(self) -> str:
-        """Whether the box's own model answers: "ready", "no model yet" (bento's pass-through says
-        503 until the room has one), "not set up" or "not answering"."""
+        """Whether the box's own model answers, asked with the box's key: "ready", "no model yet"
+        (bento's pass-through says 503 until the room has one), "key refused" (401 or 403: its
+        door checks the key first), "not set up" or "not answering"."""
         if not self.s.has_box_model:
             return "not set up"
         return self.probe(f"{self.s.model_base.rstrip('/')}/models")
@@ -373,7 +402,7 @@ class Helper:
         p = data["plans"].get(plan_id) if isinstance(plan_id, str) and _PLAN_ID.fullmatch(plan_id) else None
         if p is None:
             raise SetupError(f"no such plan; the plans are: {', '.join(data['plans']) or 'none'}")
-        out = {"plan_id": p["id"], "state": p["state"], "this_plan": describe(p, data.get("installed")),
+        out = {"plan_id": p["id"], "state": p["state"], "this_plan": plan_text(p, data.get("installed")),
                "approve_at": self.link(p["id"])}
         if p["steps"]:
             out["steps"] = [f"{s['step']}: {s['result']}" for s in p["steps"]]
@@ -426,7 +455,9 @@ class Helper:
                 p["delete_data"] = bool(delete_data)
             if p["action"] == "install_ergon" and not token:
                 raise SetupError("the GitHub token is needed: the Fates read pull requests and post their reviews with it")
-            p.update(state=APPROVED, approved_by=by, approved=self.store.clock())
+            # The sentence as it stands now, kept: once carried out, the install it counts from moves on.
+            p.update(state=APPROVED, approved_by=by, approved=self.store.clock(),
+                     this_plan=describe(p, data.get("installed")))
             if login:
                 p["github_login"] = login
             self.store.write(data)
@@ -513,6 +544,10 @@ class Helper:
                     self._secret(f"{self.s.set_name}-github", "token", token, acting)
                     self._step(plan_id, "GitHub token", "stored through sero" if self.s.sero_url
                                else "stored in the set's Secret")
+                if self.s.oidc_issuer:
+                    secret = Path(self.s.oidc_secret_file).read_text().strip()
+                    self._secret(serve_oidc_secret_name(self.s), "client-secret", secret, acting)
+                    self._step(plan_id, "sign-in", "the box's sign-in passed on to ergon serve")
                 if self.s.sero_url and after.get("developers"):
                     self._push_key_through_sero(after["developers"], acting)
                     self._step(plan_id, "push key", "stored through sero, one Secret per developer")
@@ -646,8 +681,9 @@ class Helper:
 
     def _remove(self, plan_id: str, delete_data: bool) -> None:
         """Delete what the helper recorded making, by name: never the namespaces (bento's), the
-        helper's own Role and binding, or bento's serve Secret. The volume and the Secrets go only
-        with delete_data."""
+        helper's own Role and binding, or bento's serve Secret. The volume, the Secrets, and the
+        helper's own copies (the set's state dir with its secrets, the set file, the rendered
+        files) go only with delete_data."""
         with self.store.lock:
             made = _made(self.store.read())
         objects = made["objects"] or self._rendered_docs()
@@ -658,6 +694,11 @@ class Helper:
         if delete_data:  # the values themselves, in sero (OpenBao), not only the Secrets made from them
             for path in made["sero_paths"]:
                 self._sero_forget(path)
+            # And the helper's own copies: a push key's public half left here would be reused by
+            # the next install, whose private half sero no longer has.
+            shutil.rmtree(set_secrets(self.s).parent, ignore_errors=True)
+            shutil.rmtree(self.s.state / "rendered", ignore_errors=True)
+            self.set_file().unlink(missing_ok=True)
         with self.store.lock:
             data = self.store.read()
             m = _made(data)
@@ -831,12 +872,17 @@ def _run(argv: list[str], stdin: bytes | None, env: Mapping[str, str] | None = N
                           env={**os.environ, **env} if env else None)
 
 
-def _probe(url: str) -> str:
+def _probe(url: str, key_file: str) -> str:
     try:
-        with urllib.request.urlopen(url, timeout=3) as r:  # noqa: S310 -- bento's own model address
+        key = Path(key_file).read_text().strip()
+    except OSError:
+        return "not answering"
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}"})
+    try:
+        with urllib.request.urlopen(req, timeout=3) as r:  # noqa: S310 -- bento's own model address
             return "ready" if r.status == 200 else "not answering"
     except urllib.error.HTTPError as e:
-        return "no model yet" if e.code == 503 else ("ready" if e.code in (401, 403) else "not answering")
+        return {503: "no model yet", 401: "key refused", 403: "key refused"}.get(e.code, "not answering")
     except (urllib.error.URLError, OSError, ValueError):
         return "not answering"
 
@@ -874,9 +920,16 @@ def _q(value: str) -> str:
     return json.dumps(value)
 
 
+def serve_oidc_secret_name(s: Settings) -> str:
+    """The Secret `ergon apply` reads [serve] oidc_secret into (k8s.serve_oidc_secret)."""
+    return f"{s.set_name}-serve-oidc"
+
+
 def set_text(s: Settings, inst: dict[str, Any], github_login: str | None) -> str:
     """The set file for what should be installed: the three Fates reviewing the repos, and the
-    developers, all on the box's model or all on Claude Code."""
+    developers, all on the box's model or all on Claude Code. With developers also
+    `[cabal] meter = true` and `[serve] work_targets`; with a box sign-in, the `[serve]`
+    sign-in keys."""
     from .init import BUILTIN
 
     box = inst["engine"] == "box"
@@ -898,7 +951,11 @@ def set_text(s: Settings, inst: dict[str, Any], github_login: str | None) -> str
     lines.append("")
     if box:
         lines += ["[models.box]", f"api_base = {_q(s.model_base)}", f"key_file = {_q(s.model_key_file)}", ""]
-    lines += ["[cabal]", "port = 7400", 'github_token_secret = "gh-token"', "",
+    # Developers are given work from Chat (start_work), which needs the token meter to hold each
+    # task to its budget, and the developers as its targets.
+    lines += ["[cabal]", "port = 7400", 'github_token_secret = "gh-token"']
+    lines += ["meter = true", ""] if inst["developers"] else [""]
+    lines += [
               "[cabal.review]", "enabled = true", "max_running = 1", f"label = {_q(REVIEW_LABEL)}",
               "watch_poll_seconds = 60", 'github_token_env = "GH_TOKEN"',
               "seats_default = [" + ", ".join(_q(x) for x in FATES) + "]",
@@ -912,9 +969,21 @@ def set_text(s: Settings, inst: dict[str, Any], github_login: str | None) -> str
         lines += [f"[cabal.review.repos.{_q(repo)}]", "merge = false", ""]
     lines += ["[fates]", f"post = {'true' if post else 'false'}", 'runner = "pod"', ""]
     # ergon serve beside the set: the Work page and the tools Chat uses to start and follow work.
-    # Its bearer token is the Secret <set>-serve, which bento makes; apply keeps it.
+    # Its bearer token is the Secret <set>-serve, which bento makes; apply keeps it. With a
+    # sign-in, the client secret is <set>-serve-oidc, which the helper stores.
     lines += ["[serve]", f"token_secret = {_q(SERVE_TOKEN)}",
-              "review_repos = [" + ", ".join(_q(r) for r in inst["repos"]) + "]", ""]
+              "review_repos = [" + ", ".join(_q(r) for r in inst["repos"]) + "]"]
+    if inst["developers"]:
+        lines.append('work_targets = ["group:developers"]')
+    if s.oidc_issuer:
+        # The box's sign-in: bento sends a person's own token from Chat and routes /work with none.
+        audiences = [a.strip() for a in (s.oidc_audiences or s.oidc_client_id).split(",") if a.strip()]
+        lines += [f"oidc_issuer = {_q(s.oidc_issuer)}", f"oidc_client_id = {_q(s.oidc_client_id or 'ergon')}",
+                  f"oidc_secret = {_q(SERVE_OIDC)}", "oidc_audiences = [" + ", ".join(_q(a) for a in audiences) + "]",
+                  f"public_url = {_q(s.work_url)}"]
+        if s.oidc_internal_url:
+            lines.append(f"oidc_internal_url = {_q(s.oidc_internal_url)}")
+    lines.append("")
     model = f"model = {_q('box/' + s.model_id)}" if box else None
     for i, seat in enumerate(FATES):
         lines += ["[[agent]]", f"name = {_q(seat)}", f"archetype = {_q(seat)}",

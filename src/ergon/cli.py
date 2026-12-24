@@ -288,6 +288,7 @@ def cmd_serve(args) -> int:
     print(f"ergon: serving {', '.join(s.name for s in sets)} on http://{args.listen} "
           f"(GET /work, POST /mcp; {' or '.join(doors) + ' required' if doors else 'no token, loopback only'})",
           flush=True)
+    _stop_on_term()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -295,6 +296,15 @@ def cmd_serve(args) -> int:
     finally:
         server.server_close()
     return 0
+
+
+def _stop_on_term() -> None:
+    """SIGTERM stops the server as Ctrl-C does. The kernel drops a signal sent to PID 1 that has no
+    handler set, and Python sets none for SIGTERM, so as a pod's PID 1 each restart waited out the
+    grace period, the page down meanwhile."""
+    def stop(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, stop)
 
 
 def cmd_setup_serve(args) -> int:
@@ -313,6 +323,7 @@ def cmd_setup_serve(args) -> int:
     print(f"ergon: setup helper for set {settings.set_name} on http://{args.listen}{setup_serve.PREFIX} "
           f"({'sign-in through ' + signin.issuer if signin else 'one-time code from this log to approve'})",
           flush=True)
+    _stop_on_term()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

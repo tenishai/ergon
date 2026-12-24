@@ -1,6 +1,6 @@
 """`ergon setup serve`: the setup helper's page and MCP tools, everything under /work/setup.
 
-Doors (bento routes /work/setup to this server, and /work too until ergon serve exists):
+Doors (bento routes /work/setup to this server, and /work too at a lower priority than ergon serve):
 
     GET  /work                       redirects to /work/setup
     GET  /work/setup                 what is installed, and the open plan
@@ -42,7 +42,7 @@ from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from .config import LOOPBACK_HOSTS
+from .config import LOOPBACK_HOSTS, ServeConfig
 from .setup import (
     ACTIONS,
     DONE,
@@ -51,7 +51,7 @@ from .setup import (
     OPEN,
     Helper,
     SetupError,
-    describe,
+    plan_text,
 )
 from .signin import ProviderError, SignIn, SignInError
 
@@ -71,7 +71,10 @@ up ergon or add developers, call propose_plan. It changes nothing in the cluster
 for): it returns a link where the person approves. Give them that exact link and say in a sentence what the plan does, then wait. Leave repos
 out unless the person wrote one; they can pick it on the page. A couple means 2. You can't approve a
 plan, and you never ask for or pass a token: tokens are entered on the plan's page only. When they
-say they approved, call plan_status and report what it says."""
+say they approved, call plan_status and report what it says. Once developers are installed, work is
+given to them with ergon's own tools (list_workers, then start_work with a brief and a token budget),
+not these; each task is held to its budget (on Claude Code, for the calls it sends through cabal's
+meter), and a few run at once."""
 
 
 def _schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
@@ -174,6 +177,13 @@ def home_page(helper: Helper, who: str | None) -> bytes:
     if st["ergon_installed"]:
         body = (f"<p>ergon is installed, reviewing {E(', '.join(st['repos']))}, with {st['developers']} "
                 f"developer(s) running on {E("the box's own model" if st['engine'] == 'box' else 'Claude Code')}.</p>")
+        if st["developers"]:
+            sv = ServeConfig()
+            body += ("<p>To give the developers work, ask in Chat, for example &ldquo;have a developer add a "
+                     f"health check to {E(st['repos'][0] if st['repos'] else 'our repo')}&rdquo;. Each task gets a token budget, at most "
+                     f"{sv.max_work_budget:,}, and cabal stops it when the budget is spent (on Claude Code, for the calls it sends through cabal's meter); "
+                     f"at most {sv.max_open_work} tasks from Chat are open at once. Follow them on the "
+                     "<a href='/work'>Work page</a>.</p>")
     else:
         body = "<p>ergon is not installed. Ask in Chat, for example &ldquo;can we set up ergon?&rdquo;</p>"
     if st["open_plan"]:
@@ -189,7 +199,7 @@ def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: b
     if p is None:
         return None
     inst = data.get("installed")
-    body = f"<p><strong>{E(describe(p, inst))}</strong></p><p class=note>State: {E(p['state'])}.</p>"
+    body = f"<p><strong>{E(plan_text(p, inst))}</strong></p><p class=note>State: {E(p['state'])}.</p>"
     if error:
         body += f"<p class=bad>{E(error)}</p>"
     if p.get("push_key"):
@@ -224,6 +234,8 @@ def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: b
                            "this page, or pick Claude Code.</p>")
             elif state == "not answering":
                 fields += "<p class=bad>The box's model isn't answering right now.</p>"
+            elif state == "key refused":
+                fields += "<p class=bad>The box's model refused the helper's key. Pick Claude Code, or ask whoever runs the box.</p>"
             fields += ("<label>The workers run on</label>"
                        + (f"<p><input type=radio id=e-box name=engine value=box checked> <label for=e-box>the box's own "
                           f"model ({E(helper.s.model_id)})</label></p>" if box else "")
@@ -237,7 +249,8 @@ def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: b
                    "<p class=note>Entered here only, never in chat. It goes to the set's Secret" + (" through sero" if helper.s.sero_url else "") + ", and is never written to disk.</p>")
     if p["action"] == "remove_ergon":
         fields += ("<p><input type=checkbox id=del name=delete_data value=1> <label for=del>Also delete ergon's data: "
-                   "its volume and the Secrets it made, including the GitHub token and the push key"
+                   "its volume and the Secrets it made, including the GitHub token and the push key, "
+                   "and the helper's own copies, so the next install makes a new push key"
                    + (", and their values in sero" if helper.s.sero_url else "") + "</label></p>")
     if need_code:
         fields += ("<label for=code>One-time code, from the helper's log</label>"

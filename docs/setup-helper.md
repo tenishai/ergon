@@ -23,7 +23,7 @@ sequenceDiagram
     H-->>C: plan link + one-sentence summary
     C-->>P: the link
     P->>H: approve on the page (token, choices, sign-in or one-time code)
-    H->>S: token and push key (when sero is configured)
+    H->>S: token, push key and sign-in client secret (when sero is configured)
     S->>K: External Secrets makes the Secrets
     H->>K: ergon render, ergon apply --namespaced-only
     P->>C: "done?"
@@ -45,8 +45,9 @@ There is no approve tool, so a model can't approve a plan.
 **The page at `/work/setup`** shows what's installed, and at `/work/setup/plans/<id>` one plan: what
 it will do, the questions it left open (repos, how many developers, the engine), the GitHub token
 field, the push key to add to the repos as a deploy key, and after an install on Claude Code the
-command that signs each seat in. `/work` redirects to `/work/setup` until bento routes it to
-`ergon serve`. `/work/setup/healthz` answers 200.
+command that signs each seat in. bento routes `/work` to `ergon serve` and, at a lower priority,
+to the helper (its `overlays/ergon/routes.py`), whose `/work` redirects to `/work/setup`.
+`/work/setup/healthz` answers 200.
 
 ## Who may do what
 
@@ -73,7 +74,16 @@ is never accepted by the other.
 3. **The set file** is written to `<state>/<set>.toml`. It holds the three Fates and the
    developers (`developer-1`, `developer-2` and so on, archetype wright, on pi with the box's
    model or on Claude Code), `[fates] runner = "pod"`, and a `[serve]` table that reads bento's
-   Secret `<set>-serve`.
+   Secret `<set>-serve`. With developers, it also has `[cabal] meter = true` and `[serve]
+   work_targets = ["group:developers"]`, so a person can give them work from Chat (`start_work`),
+   each task held to its token budget (on Claude Code, for the calls it sends through cabal's
+   meter; at most 200,000, and 2 open at once: ergon's defaults for
+   `max_work_budget` and `max_open_work`). Metering covers the Fates too. With the
+   `ERGON_SETUP_OIDC_*` sign-in, the `[serve]` table gets the same sign-in (`oidc_issuer`,
+   `oidc_internal_url`, `oidc_client_id`, `oidc_audiences`, and `public_url` as the setup page's
+   address without `/setup`), and each plan stores the client secret from
+   `ERGON_SETUP_OIDC_SECRET_FILE` as `<set>-serve-oidc` (through sero when the box has it). Chat
+   then reaches ergon serve with the person's own token, and the Work page signs them in.
 4. **The helper runs** `ergon render --profile all` and `ergon apply --namespaced-only --no-wait`.
 
 The helper records, by name, every object a render made and every Secret that apply or the helper
@@ -84,7 +94,10 @@ and push-key Secrets with it (never the volume).
 `remove_ergon` deletes what that record names, in both namespaces. It never deletes the namespaces,
 the helper's own Role and binding, or bento's `<set>-serve` Secret. It deletes the volume and the
 recorded Secrets only when the person ticks "delete data" on the page; with sero it also deletes
-the values it stored there (`DELETE /api/service/secrets` on each path, every version). A plan that
+the values it stored there (`DELETE /api/service/secrets` on each path, every version). It also
+deletes the helper's own copies: the set's whole state dir under the helper (its secrets dir, the
+push key's halves among them, and the rest), the set file and the rendered files, so the next
+install makes a new push key. A plan that
 failed part way can still be removed: removal is allowed whenever anything was written or applied,
 and after a failed apply the record says what the set file now holds.
 
@@ -102,8 +115,8 @@ unchanged. A Secret that already existed before apply is never recorded, so it's
 
 The one-time code stops working after five wrong tries, and the helper logs a new one.
 
-**With sero** (`ERGON_SETUP_SERO_URL` set), the token and the push key go through sero's service
-lane rather than straight to a Secret: `POST /api/service/secrets` at `apps/<set>/<name>`, then
+**With sero** (`ERGON_SETUP_SERO_URL` set), the token, the push key and, with a sign-in, the
+client secret go through sero's service lane rather than straight to a Secret: `POST /api/service/secrets` at `apps/<set>/<name>`, then
 `POST /api/service/sync` for app `<set>`, and the helper waits for External Secrets to make the
 Secret. The push key is stored once, synced into each developer's Secret, and its private half is
 deleted from the helper's disk. The helper reads the sero token file again for each call, because
@@ -129,7 +142,7 @@ All of them come from the environment.
 | `ERGON_SETUP_MODEL_BASE`, `_MODEL_ID`, `_MODEL_KEY_FILE` | | The box's own model: an OpenAI-style base URL as pods reach it, the model id, and a file holding its key. All three must be set to offer the `box` engine. The base URL's host must resolve inside the cluster. |
 | `ERGON_SETUP_STORAGE` | `5Gi` | The set's volume size. |
 | `ERGON_SETUP_TOKEN` | | A bearer token for MCP callers. It's accepted with sign-in on as well; a box with no sign-in needs it for any caller off loopback. |
-| `ERGON_SETUP_OIDC_ISSUER`, `_OIDC_INTERNAL_URL`, `_OIDC_CLIENT_ID`, `_OIDC_SECRET_FILE`, `_OIDC_AUDIENCES` | | Sign-in through Dex. Leave them all out on a box with no sign-in. |
+| `ERGON_SETUP_OIDC_ISSUER`, `_OIDC_INTERNAL_URL`, `_OIDC_CLIENT_ID`, `_OIDC_SECRET_FILE`, `_OIDC_AUDIENCES` | | Sign-in through Dex, for the page and for the set's `ergon serve`, which gets the same client. Leave them all out on a box with no sign-in. |
 | `ERGON_SETUP_SESSION_KEY` | | The key for session cookies and form tokens, 32 bytes or more. |
 | `ERGON_SETUP_SERO_URL`, `_SERO_TOKEN_FILE`, `_SERO_NAMESPACE`, `_SERO_PERSON` | | sero's service lane. The token file holds an OIDC ID token. Every sero call names a person as `acting_email`: the approver's email when they signed in, otherwise `_SERO_PERSON`. With neither, a plan stops before anything is sent. |
 

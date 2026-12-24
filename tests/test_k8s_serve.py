@@ -34,7 +34,7 @@ def test_serve_is_rendered_with_its_token_github_and_a_read_only_pod_role(tmp_pa
     assert spec["serviceAccountName"] == SERVE and "automountServiceAccountToken" not in spec
     (c,) = spec["containers"]
     assert c["image"] == IMAGE
-    assert c["command"] == ["ergon", "serve", "/config/set.toml", "--bind-all", "--listen", f"0.0.0.0:{SERVE_PORT}"]
+    assert c["command"] == ["ergon", "serve", "/config/serve.toml", "--bind-all", "--listen", f"0.0.0.0:{SERVE_PORT}"]
     env = {e["name"]: e for e in c["env"]}
     assert env["ERGON_HOME"]["value"] == "/data"
     assert env["ERGON_SERVE_TOKEN"]["valueFrom"]["secretKeyRef"] == {"name": "fates-serve", "key": "token"}
@@ -49,9 +49,9 @@ def test_serve_is_rendered_with_its_token_github_and_a_read_only_pod_role(tmp_pa
     (init,) = spec["initContainers"]
     assert init["command"] == ["mkdir", "-p", str(log.parent)]
     assert "fates-serve" in secret_names(load(set_file(tmp_path, release, extra=SERVE_TABLE)), [])
-    # The set file serve reads keeps the [serve] table.
+    # The set file serve reads, serve.toml, keeps the [serve] table; so does the render Job's.
     (cm,) = [d for d in by_kind(files, "ConfigMap") if d["metadata"]["name"] == "fates-config"]
-    assert "[\"serve\"]" in cm["data"]["set.toml"]
+    assert "[\"serve\"]" in cm["data"]["serve.toml"] and "[\"serve\"]" in cm["data"]["set.toml"]
 
 
 def test_serve_reaches_only_cabal_the_api_server_and_the_proxy(tmp_path, release, home):

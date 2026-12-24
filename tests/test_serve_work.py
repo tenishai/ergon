@@ -50,7 +50,12 @@ class FakeCabal:
                     t = fake.tasks.get(unquote(path.rsplit("/", 1)[1]))
                     return self._send(200, {"conversation": t}) if t else self._send(404, {"detail": "no task"})
                 if path == "/admin/tasks/running":
-                    return self._send(200, {"tasks": []})
+                    return self._send(200, {"tasks": [t for t in fake.tasks.values() if t["state"] == "working"]})
+                if path == "/admin/conversations":
+                    return self._send(200, {"conversations": [t for t in fake.tasks.values()
+                                                              if t["state"] == "input-required"]})
+                if path == "/reviews":
+                    return self._send(200, {"runs": []})
                 return self._send(404, {"detail": "no"})
 
             def do_POST(self):  # noqa: N802
@@ -632,3 +637,67 @@ def test_a_fate_or_the_primus_or_a_group_holding_one_cant_be_a_work_target(targe
     else:
         with pytest.raises(ConfigError, match="Fate seat"):
             check_work_targets((target,), agents)
+
+
+# -- what list_work and get_work show of start_work's tasks ---------------------------------------
+
+def _groups(w):
+    out, err = call(w, "list_work")
+    assert not err
+    return {g: [(i["key"], i["title"], i["state"]) for i in out["sets"][0][g]] for g in serve.GROUPS}
+
+
+@pytest.mark.parametrize("end", ["completed", "failed"])
+def test_a_task_from_start_work_shows_with_its_title_while_working_and_after_it_ends(w, end):
+    from datetime import UTC, datetime
+    start(w, brief="fix issue 3\n\nThe test in tests/test_a.py fails on main.")
+    assert _groups(w)["in_progress"] == [("task-1", "fix issue 3", "working")]
+    w.cabal.tasks["task-1"].update(state=end, updated_at=datetime.now(UTC).isoformat())
+    assert _groups(w) == {"needs_you": [], "in_progress": [], "done_today": [("task-1", "fix issue 3", end)]}
+
+
+def test_a_task_given_this_week_that_ended_before_today_is_left_out(w):
+    from datetime import UTC, datetime, timedelta
+    start(w)  # given now, so cabal is asked about it; it ended yesterday
+    w.cabal.tasks["task-1"].update(state="completed", updated_at=(datetime.now(UTC) - timedelta(days=1)).isoformat())
+    assert _groups(w)["done_today"] == []
+    assert "task-1" in w.cabal.conv_gets
+
+
+def test_a_task_seen_ended_by_a_later_start_work_keeps_its_title_and_shows_once(w):
+    from datetime import UTC, datetime
+    start(w, request_id="req-0001", brief="first task")
+    w.cabal.tasks["task-1"].update(state="completed", updated_at=datetime.now(UTC).isoformat())
+    start(w, request_id="req-0002", brief="second task")  # it records task-1's end, a row with no title
+    assert any(json.loads(x).get("ended") for x in w.h.work_log.read_text().splitlines())
+    g = _groups(w)
+    assert g["done_today"] == [("task-1", "first task", "completed")]
+    assert g["in_progress"] == [("task-2", "second task", "working")]
+
+
+def test_a_task_started_before_today_that_ended_today_is_done_today(w):
+    from datetime import UTC, datetime, timedelta
+    start(w)
+    yesterday = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    rows = [json.loads(x) for x in w.h.work_log.read_text().splitlines()]
+    w.h.work_log.write_text("".join(json.dumps({**r, "at": yesterday}) + "\n" for r in rows))
+    w.cabal.tasks["task-1"].update(state="completed", updated_at=datetime.now(UTC).isoformat())
+    assert _groups(w)["done_today"] == [("task-1", "fix issue 3", "completed")]
+
+
+@pytest.mark.parametrize("role", ["user", "ROLE_USER"])  # cabal stores "user"; A2A v1 says ROLE_USER
+def test_get_work_on_a_task_not_yet_started_gives_no_reply_not_its_brief(w, role):
+    start(w, brief="the secret plan")
+    w.cabal.tasks["task-1"].update(state="scheduled", result={"status": {"state": "submitted", "message": {
+        "role": role, "parts": [{"text": "the secret plan"}]}}})
+    out, err = call(w, "get_work", key="task-1")
+    assert not err and out["reply"] == ""
+    w.cabal.tasks["task-1"].update(state="completed", result={"status": {"state": "TASK_STATE_COMPLETED", "message": {
+        "role": "ROLE_AGENT", "parts": [{"text": "done"}]}}})
+    assert call(w, "get_work", key="task-1")[0]["reply"] == "done"
+
+
+def test_start_works_schema_gives_request_ids_rule():
+    tool = next(t for t in serve.TOOLS if t["name"] == "start_work")
+    rid = tool["inputSchema"]["properties"]["request_id"]
+    assert (rid["minLength"], rid["maxLength"]) == (8, 64) and serve.REQUEST_ID_RE.pattern == rid["pattern"]
