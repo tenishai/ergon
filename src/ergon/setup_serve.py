@@ -45,10 +45,12 @@ from typing import Any
 from .config import LOOPBACK_HOSTS, ServeConfig
 from .setup import (
     ACTIONS,
+    APPROVED,
     DONE,
     ENGINES,
     FAILED,
     OPEN,
+    RUNNING,
     Helper,
     SetupError,
     plan_text,
@@ -167,8 +169,10 @@ CSP = (f"default-src 'none'; style-src 'sha256-{CSS_HASH}'; form-action 'self'; 
 E = html.escape
 
 
-def page(title: str, body: str) -> bytes:
-    return (f"<!doctype html><html><head><meta charset=utf-8><title>{E(title)}</title>"
+def page(title: str, body: str, reload: str = "") -> bytes:
+    """`reload`: a path the browser opens every 5 seconds, for a plan still at work."""
+    again = f"<meta http-equiv=refresh content='5;url={E(reload)}'>" if reload else ""
+    return (f"<!doctype html><html><head><meta charset=utf-8>{again}<title>{E(title)}</title>"
             f"<meta name=viewport content='width=device-width'><style>{CSS}</style></head>"
             f"<body><h1>{E(title)}</h1>{body}</body></html>").encode()
 
@@ -213,10 +217,12 @@ def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: b
             body += f"<pre>{E(s['detail'])}</pre>"
     if p["state"] == DONE and p.get("sign_in"):
         body += ("<p>Each Claude Code worker needs signing in once. On the machine that runs bento:</p><pre>"
-                 + "\n".join(E(f"kubectl -n {helper.s.set_name} exec -it deploy/{n} -- claude auth login")
+                 + "\n".join(E(f"docker exec -it bento kubectl -n {helper.s.set_name} exec -it deploy/{n} -- claude auth login")
                              for n in p["sign_in"]) + "</pre>")
     if p["state"] == FAILED:
         body += "<p class=bad>This plan stopped. Ask in Chat for a new one.</p>"
+    if p["state"] in (APPROVED, RUNNING):  # no form here, so a reload loses nothing typed
+        return page(f"Plan {plan_id}", body + "<p>This page updates by itself.</p>", f"{PREFIX}/plans/{plan_id}")
     if p["state"] not in OPEN:
         return page(f"Plan {plan_id}", body)
     fields = ""
