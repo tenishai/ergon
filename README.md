@@ -27,8 +27,9 @@ handful of [daedalus](https://github.com/tenishai/daedalus) agents.
 - **Runs where you do.** As processes on your machine with `ergon up`, or on k3s (including
   [bento](https://github.com/tenishai/bento)) with `ergon render` and `ergon apply`.
 - **Talks to your chat client.** `ergon serve` is an MCP server: from Claude Code or any other
-  MCP client you can see the work in flight and what needs you, ask for a review, or cancel one,
-  within limits the set file sets. On Kubernetes, `ergon render` runs it beside a set that has a
+  MCP client you can see the work in flight and what needs you, ask for a review or cancel one,
+  give a wright a task with a token budget, answer a worker's question, and check what setup
+  still lacks, within limits the set file sets. On Kubernetes, `ergon render` runs it beside a set that has a
   `[serve]` table.
 
 ## The agents

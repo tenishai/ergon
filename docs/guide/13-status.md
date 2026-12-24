@@ -28,8 +28,8 @@ numbers before relying on it.
 - The primus and wright archetypes, and the `archetype =` key that names any of ergon's agents in a
   set file (`fate =` still works).
 - `ergon serve`: the Work page, a read-only page of every piece of work in flight, who has it and what
-  it waits on, one section per set; the same as JSON and as MCP tools for chat, with `request_review`
-  and `cancel` limited by the set's `[serve]` table. `ergon render` runs it beside a set that has one
+  it waits on, one section per set; the same as JSON and as MCP tools for chat, with `request_review`,
+  `cancel`, `start_work` and `answer` limited by the set's `[serve]` table, and `setup_status`. `ergon render` runs it beside a set that has one
   (see the [command reference](../reference.md)). It can sign people in through bento's Dex (issues 48
   and 51), and `ergon render` passes those settings from the `[serve]` table; bento's Dex client and
   route for it aren't merged in bento yet.

@@ -837,7 +837,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--timeout", type=float, default=1800, help="seconds --drain waits (default 1800)")
     ap.add_argument("--no-wait", action="store_true", help="don't wait for the render and register Jobs")
     ap.set_defaults(func=cmd_apply)
-    sv = sub.add_parser("serve", help="serve GET /work and the MCP tools at /mcp (read, request_review, cancel) for these sets")
+    sv = sub.add_parser("serve", help="serve GET /work and the MCP tools at /mcp (reads, request_review, cancel, start_work, answer, setup_status) for these sets")
     sv.add_argument("set_files", nargs="+", metavar="set_file", help="a set file, or the name of a packaged set")
     sv.add_argument("--listen", default="127.0.0.1:8090",
                     help="HOST:PORT (default 127.0.0.1:8090); off loopback it needs ERGON_SERVE_TOKEN or "

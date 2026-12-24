@@ -945,9 +945,10 @@ class Render:
             env.append(_secret_env("GH_TOKEN", self.github, "token"))
         env += self.proxy_env(SERVE)
         labels = {"app": SERVE, SET_LABEL: s.name}
-        # It reads the volume, and writes only serve/, where request_review records the runs it
-        # started; the [serve] caps count from that record. kubelet would make a missing subPath
-        # directory as root, so the init step makes it first as the pod's own uid.
+        # It reads the volume, and writes only serve/, where request_review, start_work and answer
+        # record what they did; the [serve] review and work caps count from the first two (answer
+        # has no cap). kubelet would make a missing subPath directory as root, so the init step
+        # makes it first as the pod's own uid.
         log_dir = self.state.root / "serve"
         init = {"name": "dirs", "image": self.image, "securityContext": _container_security(),
                 "command": ["mkdir", "-p", str(log_dir)],
