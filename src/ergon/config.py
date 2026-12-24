@@ -258,7 +258,7 @@ class ServeConfig:
     oidc_audiences: tuple[str, ...] = ()
     public_url: str | None = None
     # Who `start_work` may send a task to (ergon issue 51): wright names, or group:<name> for a
-    # group of wrights; a Fate, or a group holding one, is refused. Empty allows none.
+    # group of wrights; a Fate or the primus, or a group holding one, is refused. Empty allows none.
     work_targets: tuple[str, ...] = ()
     # The most tokens one task's budget may be (input + output, enforced by cabal's meter), and
     # how many tasks started through `ergon serve` may be open at once.
@@ -337,8 +337,10 @@ def _serve_table(raw: dict) -> ServeConfig:
 
 
 def check_work_targets(targets: tuple[str, ...], agents: tuple[Agent, ...]) -> None:
-    """Each [serve] work_targets entry names a wright, or a group of wrights only."""
-    wrights = {a.name for a in agents if not a.fate}
+    """Each [serve] work_targets entry names a wright, or a group of wrights only: an agent that
+    isn't a Fate seat or the primus (whose work comes from `ergon run`)."""
+    primus = archetype_dir("primus").resolve()
+    wrights = {a.name for a in agents if not a.fate and a.bundle.resolve() != primus}
     groups: dict[str, set[str]] = {}
     for a in agents:
         if a.group:
@@ -350,7 +352,8 @@ def check_work_targets(targets: tuple[str, ...], agents: tuple[Agent, ...]) -> N
             raise ConfigError(f"[serve] work_targets: {target!r} isn't one of this set's agents or groups")
         if not members <= wrights:
             # A Fate's tasks come from cabal's review runs; chat asks for a review with request_review.
-            raise ConfigError(f"[serve] work_targets: {target!r} is or holds a Fate seat; only wrights take work")
+            raise ConfigError(f"[serve] work_targets: {target!r} is or holds a Fate seat or the primus; "
+                              "only wrights take work")
 
 
 @dataclass(frozen=True)

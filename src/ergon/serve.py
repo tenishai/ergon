@@ -905,13 +905,26 @@ def start_work(housed: list[Housed], github: GitHub, worker: str, brief: str, bu
                 (worker, budget, _brief_sha(brief)):
             raise ToolError("this request_id was already used for a different worker, budget or brief; "
                             "use a new request_id for new work")
+        if any(r.get("abandoned") for r in mine):
+            # Its send may have started a task that still runs: sending again could start a second.
+            raise ToolError("this request_id was abandoned with cancel; use a new request_id for new work")
         done = next((r for r in mine if r.get("task_id")), None)
         if done is not None:
             return {"set": h.set.name, "key": done["task_id"], "worker": worker, "budget": budget,
                     "note": "this request_id already started this task; nothing new was sent"}
         if _lost(rows, request_id):
-            raise ToolError("a task was sent with this request_id but its reply was lost; look for it with "
-                            "list_work before sending again with a new request_id")
+            # Ask cabal first: a send that started and has ended is found by its contextId.
+            try:
+                found = _find_lost(h, cabal, rows, request_id)
+            except CabalError as e:
+                raise ToolError("a task was sent with this request_id but its reply was lost, and the set's "
+                                "cabal didn't answer to say whether it started; nothing was sent") from e
+            if found is not None:
+                return {"set": h.set.name, "key": found, "worker": worker, "budget": budget,
+                        "note": "this request_id already started this task (its reply was lost); nothing new was sent"}
+            raise ToolError("a task was sent with this request_id but its reply was lost, and cabal can't show "
+                            "its task yet (it may still be running); look for it with list_work, or cancel "
+                            f"request:{request_id} and send again with a new request_id")
         opened = _open_work(h, cabal, rows)
         if len(opened) >= h.set.serve.max_open_work:
             lost = [o for o in opened if o.startswith("request:")]

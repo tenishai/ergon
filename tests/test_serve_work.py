@@ -449,6 +449,33 @@ def test_a_lost_send_that_never_started_holds_its_place_until_cancelled(w):
     assert err and "isn't a lost send" in out
 
 
+def test_a_retry_of_a_lost_send_asks_cabal_first(w):
+    w.cabal.create_then_fail = True  # task-1 made, the reply lost
+    start(w, "req-0001")
+    w.cabal.create_then_fail = False
+    n = len(w.cabal.sends)
+    out, err = start(w, "req-0001")  # still running: not found, refused, nothing sent
+    assert err and "request:req-0001" in out and len(w.cabal.sends) == n
+    w.cabal.list_fails = True
+    out, err = start(w, "req-0001")
+    assert err and "didn't answer" in out and len(w.cabal.sends) == n
+    w.cabal.list_fails = False
+    w.cabal.tasks["task-1"]["state"] = "completed"
+    out, err = start(w, "req-0001")  # ended: found, returned
+    assert not err and out["key"] == "task-1" and len(w.cabal.sends) == n
+
+
+def test_an_abandoned_request_id_is_used_up(w):
+    w.cabal.create_then_fail = True  # task-1 made and still running, the reply lost
+    start(w, "req-0001")
+    w.cabal.create_then_fail = False
+    out, err = call(w, "cancel", key="request:req-0001")
+    assert not err and out["abandoned"] is True
+    n = len(w.cabal.sends)
+    out, err = start(w, "req-0001")
+    assert err and "new request_id" in out and len(w.cabal.sends) == n
+
+
 def test_a_lost_send_that_started_is_found_by_its_context_id_once_it_ends(w):
     w.cabal.create_then_fail = True  # task-1 made, the reply lost
     start(w, "req-0001")
@@ -510,13 +537,18 @@ def test_answer_records_who_answered(w):
 
 
 @pytest.mark.parametrize("target,ok", [("wright-a", True), ("group:devs", True), ("temperance", False),
-                                       ("group:mixed", False), ("group:fates", False)])
-def test_a_fate_or_a_group_holding_one_cant_be_a_work_target(target, ok):
+                                       ("group:mixed", False), ("group:fates", False), ("lead", False),
+                                       ("group:leads", False)])
+def test_a_fate_or_the_primus_or_a_group_holding_one_cant_be_a_work_target(target, ok):
     from ergon.config import check_work_targets
-    agents = (SimpleNamespace(name="wright-a", fate=None, group="devs"),
-              SimpleNamespace(name="wright-b", fate=None, group="mixed"),
-              SimpleNamespace(name="temperance", fate="temperance", group="mixed"),
-              SimpleNamespace(name="prudence", fate="prudence", group="fates"))
+    from ergon.fates import archetype_dir
+    bundle = Path("/nowhere/wright")
+    agents = (SimpleNamespace(name="wright-a", fate=None, group="devs", bundle=bundle),
+              SimpleNamespace(name="wright-b", fate=None, group="mixed", bundle=bundle),
+              SimpleNamespace(name="wright-c", fate=None, group="leads", bundle=bundle),
+              SimpleNamespace(name="lead", fate=None, group="leads", bundle=archetype_dir("primus")),
+              SimpleNamespace(name="temperance", fate="temperance", group="mixed", bundle=bundle),
+              SimpleNamespace(name="prudence", fate="prudence", group="fates", bundle=bundle))
     if ok:
         check_work_targets((target,), agents)
     else:
