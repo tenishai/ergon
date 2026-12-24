@@ -95,7 +95,7 @@ def test_every_value_from_outside_is_escaped():
                  github={"checks": {"passed": EVIL}, "url": "javascript:alert(1)"},
                  review={"seats": {EVIL: {"state": EVIL}, "b": {"state": "passed", "verdict": EVIL},
                                    "c": {"state": "passed", "wrong": EVIL}}})
-    got = page(block(needs=[hostile], doing=[pr(key="o/r#7" + EVIL)], name=EVIL,
+    got = page(block(needs=[hostile], doing=[pr(key="o/r#7" + EVIL)], done=[hostile], name=EVIL,
                      seats=[seat(seat=EVIL, status=EVIL, restarts=EVIL, working_on=EVIL, since=EVIL)],
                      errors=[{"source": EVIL, "detail": EVIL}]), email=EVIL)
     plain = page(block(needs=[pr()], doing=[pr()], seats=[seat()], errors=[{"source": "x", "detail": "y"}]), email="a")
@@ -113,7 +113,7 @@ def test_a_pr_links_to_github(key):
     assert links == [f"https://github.com/{repo}/pull/{n}"]
 
 
-@pytest.mark.parametrize("key", ["o/r#7/../../x", "o/r#x", "//evil.example#1", "o/r/x#1", "o/r#7\n", "o/r?a#1"])
+@pytest.mark.parametrize("key", ["o/r#7/../../x", "o/r#x", "//evil.example#1", "o/r/x#1", "o/r#7\n", "o/r?a#1", "o/..#1", "o/.#1"])
 def test_a_key_that_isnt_a_pr_is_never_a_link(key):
     assert not [t for t, _ in Tags(page(block(doing=[pr(key=key)]))).tags if t == "a"]
 
@@ -121,6 +121,28 @@ def test_a_key_that_isnt_a_pr_is_never_a_link(key):
 def test_characters_that_reorder_or_hide_text_are_dropped():
     got = page(block(doing=[pr(title="safe\u202eevil\x00\x1b[0m\u2066x")]))
     assert "safeevil[0mx" in got
+
+
+@pytest.mark.parametrize("code", [
+    0xAD, 0x61C, 0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x202A, 0x202E, 0x2060, 0x2064, 0x2066, 0x2069, 0xFEFF,
+    0xE0000, 0xE0041, 0xE007F])
+def test_an_invisible_character_never_reaches_the_page(code):
+    got = page(block(doing=[pr(title=f"appro{chr(code)}ved")]))
+    assert "approved" in got and chr(code) not in got
+
+
+@pytest.mark.parametrize(("accept", "wanted"), [
+    (BROWSER["Accept"], True), ("Text/HTML", True), ("text/html, application/json", True),
+    ("application/json, text/html;q=0.1", False), ("text/html;q=0", False), ("text/html; q=0.5, */*", False),
+    ("text/html;q=nonsense", False), ("*/*", False), ("", False), (None, False)])
+def test_the_page_is_for_whoever_prefers_html(accept, wanted):
+    assert workpage.wants_page(accept) is wanted
+
+
+@pytest.mark.parametrize(("age", "said"), [(None, "Starting"), (119, "Starting"), (120, "Not answering")])
+def test_an_agent_that_never_comes_up_stops_reading_as_starting(age, said):
+    got = page(block(seats=[seat(ready=False, age_s=age)]))
+    assert f">{said}</td>" in got and ('class="bad"' in got) is (said == "Not answering")
 
 
 def test_a_failed_source_is_named_and_its_empty_lists_arent_called_empty():
@@ -132,7 +154,7 @@ def test_a_failed_source_is_named_and_its_empty_lists_arent_called_empty():
 
 
 @pytest.mark.parametrize(("status", "ready", "said"), [
-    ("Running", True, "Running"), ("Running", False, "Starting"), ("Gone", False, "Stopped"),
+    ("Running", True, "Running"), ("Pending", False, "Starting"), ("Gone", False, "Stopped"),
     ("CrashLoopBackOff", False, "Keeps crashing"), ("Evicted", False, "Evicted")])
 def test_an_agents_status_is_in_plain_words(status, ready, said):
     row = re.search(r"<tbody>(.*)</tbody>", page(block(seats=[seat(status=status, ready=ready)])))[1]
@@ -155,9 +177,9 @@ def test_no_script_and_a_policy_that_allows_only_the_pages_own_style():
 
 # -- through the server ---------------------------------------------------------------------
 
-def get(url, headers=None):
+def get(url, headers=None, method="GET"):
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=10) as r:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}, method=method), timeout=10) as r:
             return r.status, r.read().decode(), r.headers
     except urllib.error.HTTPError as e:
         return e.code, e.read().decode(), e.headers
@@ -191,6 +213,8 @@ def test_a_browser_gets_the_page_and_a_program_gets_the_json(served):
         code, body, headers = get(base + "/work", accept)
         assert code == 200 and headers["Content-Type"] == "application/json"
         assert json.loads(body)["sets"][0]["set"] == "all"
+        for k, v in workpage.OTHER_HEADERS:
+            assert headers.get_all(k) == [v]
     code, body, headers = get(base + "/work/api", BROWSER)  # the JSON door stays JSON
     assert code == 200 and headers["Content-Type"] == "application/json" and json.loads(body)["sets"]
 
@@ -200,6 +224,7 @@ def test_a_browser_at_a_token_only_server_is_told_why_and_shown_nothing(served):
     code, body, headers = get(base + "/work", BROWSER)
     assert code == 401 and "needs a sign-in" in body and "<h2>" not in body
     assert headers["Content-Security-Policy"] and 'http-equiv="refresh"' not in body
+    assert headers["WWW-Authenticate"] == "Bearer"
     code, body, _ = get(base + "/work", {**BROWSER, "Authorization": "Bearer wrong"})
     assert code == 401 and "<h2>" not in body
     code, body, _ = get(base + "/work", {**BROWSER, "Authorization": "Bearer s3cret-token"})
@@ -209,6 +234,16 @@ def test_a_browser_at_a_token_only_server_is_told_why_and_shown_nothing(served):
 def test_loopback_without_a_token_still_refuses_another_host(served):
     code, body, _ = get(served() + "/work", {**BROWSER, "Host": "evil.example"})
     assert code == 403 and "<h2>" not in body
+
+
+@pytest.mark.parametrize(("method", "path", "code"), [
+    ("GET", "/healthz", 200), ("GET", "/nope", 404), ("GET", "/mcp", 405), ("DELETE", "/mcp", 405),
+    ("PUT", "/work", 501), ("HEAD", "/work", 501)])
+def test_every_other_answer_is_json_under_a_policy_that_allows_nothing(served, method, path, code):
+    got, _, headers = get(served() + path, BROWSER, method)
+    assert got == code and headers["Content-Type"] == "application/json"
+    for k, v in workpage.OTHER_HEADERS:
+        assert headers.get_all(k) == [v]
 
 
 def test_someone_signed_in_sees_who_they_are_and_a_way_out(monkeypatch):

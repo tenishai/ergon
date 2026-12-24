@@ -20,7 +20,8 @@ from typing import Any
 
 REFRESH_S = 15
 LOGOUT = "/work/auth/logout"
-PR_KEY = re.compile(r"([A-Za-z0-9-]+/[A-Za-z0-9._-]+)#([0-9]+)")
+PR_KEY = re.compile(r"([A-Za-z0-9-]+/(?!\.\.?#)[A-Za-z0-9._-]+)#([0-9]+)")
+NOT_READY_S = 120  # how long an agent may take to come up before "Starting" stops being true
 
 STYLE = """
 :root{color-scheme:light dark;--bg:#fafaf8;--card:#fff;--ink:#1d1f21;--dim:#5f656b;--line:#dcdcd6;--ask:#9a4b00;--bad:#b3261e}
@@ -46,15 +47,20 @@ th,td{text-align:left;padding:.4rem .9rem .4rem 0;border-bottom:1px solid var(--
 th{color:var(--dim);font-weight:500;font-size:.9rem}
 """
 _STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
-HEADERS = [
-    ("Content-Type", "text/html; charset=utf-8"),
-    ("Content-Security-Policy", f"default-src 'none'; style-src 'sha256-{_STYLE_HASH}'; base-uri 'none'; "
-                                "form-action 'none'; frame-ancestors 'none'"),
+# On every response, page or not: the JSON holds the same outside text, at the same address.
+COMMON_HEADERS = [
     ("X-Content-Type-Options", "nosniff"),
     ("Referrer-Policy", "no-referrer"),
     ("Cache-Control", "no-store"),
     ("Vary", "Accept"),
 ]
+HEADERS = [
+    ("Content-Type", "text/html; charset=utf-8"),
+    ("Content-Security-Policy", f"default-src 'none'; style-src 'sha256-{_STYLE_HASH}'; base-uri 'none'; "
+                                "form-action 'none'; frame-ancestors 'none'"),
+    *COMMON_HEADERS,
+]
+OTHER_HEADERS = [("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"), *COMMON_HEADERS]
 
 GROUPS = (("needs_you", "Needs you", "Nothing needs you right now."),
           ("in_progress", "In progress", "Nothing is in progress."),
@@ -65,8 +71,11 @@ SEAT_STATUS = {"Gone": "Stopped", "Pending": "Starting", "ContainerCreating": "S
                "ErrImagePull": "Can't download its image"}
 STEP_STATE = {"running": "reading now", "passed": "done", "pending": "not started", "queued": "not started"}
 
-# Control characters, and the ones that reorder the text around them.
-_UNSEEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+# Control characters, the ones that reorder the text around them, and the ones that show nothing
+# (soft hyphen, zero-width characters, byte order mark, tags), which can hide words in a title.
+# Dropping the zero-width joiner splits some emoji into their parts.
+_UNSEEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff"
+                     "\U000e0000-\U000e007f]")
 
 
 def _t(value: Any) -> str:
@@ -75,8 +84,22 @@ def _t(value: Any) -> str:
 
 
 def wants_page(accept: str | None) -> bool:
-    """Whether this is a browser opening the page, rather than a program reading the JSON."""
-    return "text/html" in (accept or "")
+    """Whether this is a browser opening the page, rather than a program reading the JSON: the
+    header names text/html, and doesn't rank JSON above it."""
+    q: dict[str, float] = {}
+    for part in (accept or "").lower().split(","):
+        kind, *params = (x.strip() for x in part.split(";"))
+        weight = 1.0
+        for name, _, value in (x.partition("=") for x in params):
+            if name.strip() == "q":
+                try:
+                    weight = float(value)
+                except ValueError:
+                    weight = 0.0
+        q[kind] = weight
+    json_q = next((q[k] for k in ("application/json", "application/*", "*/*") if k in q), 0.0)
+    page_q = q.get("text/html", 0.0)
+    return page_q > 0 and page_q >= json_q
 
 
 def _span(seconds: float) -> str:
@@ -159,14 +182,14 @@ def _seats(seats: list[dict[str, Any]], now: datetime) -> str:
         raw = str(s.get("status") or "")
         status = SEAT_STATUS.get(raw, raw)
         if raw == "Running" and not s.get("ready"):
-            status = "Starting"
+            status = "Starting" if (s.get("age_s") or 0) < NOT_READY_S else "Not answering"
         doing = "nothing right now"
         if s.get("working_on"):
             ago = _since(s.get("since"), now)
             doing = _key(s["working_on"]) + (f' <span class="dim">for {ago}</span>' if ago else "")
         age = s.get("age_s")
         restarts = s.get("restarts")
-        cls = "" if raw == "Running" else ' class="bad"' if status not in ("Starting", "Succeeded") else ""
+        cls = "" if status in ("Running", "Starting", "Succeeded") else ' class="bad"'
         rows.append(f'<tr><td>{_t(s.get("seat"))}</td><td{cls} title="{_t(raw)}">{_t(status)}</td><td>{doing}</td>'
                     f'<td>{_t("" if restarts is None else restarts)}</td>'
                     f'<td>{"" if age is None else _span(age) + " ago"}</td></tr>')

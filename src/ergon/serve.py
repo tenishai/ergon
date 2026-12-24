@@ -63,6 +63,7 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -799,23 +800,28 @@ def make_server(housed: list[Housed], github: GitHub, host: str, port: int, toke
             self.send_response(status)
             if body is not None:
                 self.send_header("Content-Type", "application/json")
-            for k, v in headers:
+            for k, v in [*workpage.OTHER_HEADERS, *headers]:
                 self.send_header(k, v)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            self.wfile.write(data)
+            if self.command != "HEAD":
+                self.wfile.write(data)
 
-        def _page(self, status: int, data: bytes) -> None:
+        def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+            """The base class's own refusals (an unknown method, a malformed request), which it would
+            send as HTML without our headers."""
+            self._send(code, {"error": HTTPStatus(code).phrase.lower()})
+
+        def _page(self, status: int, data: bytes, headers: list[tuple[str, str]] = ()) -> None:
             self.send_response(status)
-            for k, v in workpage.HEADERS:
+            for k, v in [*workpage.HEADERS, *headers]:
                 self.send_header(k, v)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
 
         def _redirect(self, where: str, cookies: list[str]) -> None:
-            self._send(302, None, [("Location", where), ("Cache-Control", "no-store")]
-                       + [("Set-Cookie", c) for c in cookies])
+            self._send(302, None, [("Location", where)] + [("Set-Cookie", c) for c in cookies])
 
         def _who(self, method: str) -> str | None:
             """Who is asking: "operator", or the email a sign-in vouches for. None once a refusal
@@ -884,15 +890,14 @@ def make_server(housed: list[Housed], github: GitHub, host: str, port: int, toke
             door = WORK_PATHS.get(url.path)
             if door is None:
                 return self._send(404, {"error": "not found"})
-            if (signin is not None and door == "/work" and not self.headers.get("Authorization")
-                    and "text/html" in self.headers.get("Accept", "")
+            page = url.path == "/work" and workpage.wants_page(self.headers.get("Accept"))
+            if (page and signin is not None and not self.headers.get("Authorization")
                     and not signin.session_email(self.headers.get("Cookie"))):
                 # A browser without a session goes to sign in, and comes back here.
                 where = f"{LOGIN_PATH}?{urllib.parse.urlencode({'next': self.path})}"
                 return self._redirect(where, [])
-            page = url.path == "/work" and workpage.wants_page(self.headers.get("Accept"))
             if page and token and signin is None and not self.headers.get("Authorization"):
-                return self._page(401, workpage.no_sign_in())
+                return self._page(401, workpage.no_sign_in(), [("WWW-Authenticate", "Bearer")])
             by = self._who("GET")
             if by is None:
                 return None
