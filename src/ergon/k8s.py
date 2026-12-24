@@ -65,7 +65,7 @@ from urllib.parse import urlsplit
 from pathlib import Path
 
 from . import githooks
-from .config import BIND_ALL, DEFAULT_DISPATCH_TIMEOUT_S, Agent, ConfigError, Set, bundle_spec
+from .config import BIND_ALL, DEFAULT_DISPATCH_TIMEOUT_S, Agent, ConfigError, Set, bundle_spec, is_wright
 from .fates import DEFAULT_MODELS, RUNNER_POD_CLIENT, SEATS, bundle_dir
 from .state import StateDir
 from .suite import ANTHROPIC_API, ISSUER, _toml_value, agent_audience, identity_toml, toml_key, toml_tables
@@ -371,12 +371,15 @@ def config_hash(data: dict[str, str]) -> str:
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def fates_only(text: str, serve: bool = False) -> str:
+def fates_only(text: str, serve: bool = False, primus: frozenset[str] = frozenset()) -> str:
     """The set file as the render Job reads it: without the wrights' [[agent]] tables and
     without [[schedule]] tables. With `serve`, as `ergon serve` reads it: every agent kept,
     since its work_targets, list_workers and task checks name the wrights, and a wright given
-    by a host `bundle` path written as `archetype = "wright"`, its bundle not being in the pod
-    (serve uses only an agent's name, group, engine and model).
+    by a host `bundle` path written as `archetype = "wright"`, or as `archetype = "primus"` when
+    it is named in `primus` (its bundle is ergon's primus archetype), its bundle not being in the
+    pod. serve reads an agent's name, group, engine and model, and whether it is a wright
+    (`is_wright`), so that answer stays what it is on the host. Push-key file names (`ssh_key`),
+    `tiers` and model key paths (`key_file`) are left out: serve reads none of them.
 
     The Job runs `ergon fates`, which loads the whole set, and a wright's bundle is a path on
     the host that renders, not in the pod. A schedule may name a wright (and its message_file
@@ -386,9 +389,9 @@ def fates_only(text: str, serve: bool = False) -> str:
     raw = tomllib.loads(text)
     raw.pop("schedule", None)
     if "agent" in raw and serve:
-        # Nothing serve doesn't read: no push-key file names, no model key paths.
-        raw["agent"] = [{**{k: v for k, v in a.items() if k not in ("bundle", "ssh_key")},
-                         **({"archetype": "wright"} if "bundle" in a else {})} for a in raw["agent"]]
+        raw["agent"] = [{**{k: v for k, v in a.items() if k not in ("bundle", "ssh_key", "tiers")},
+                         **({"archetype": "primus" if a.get("name") in primus else "wright"}
+                            if "bundle" in a else {})} for a in raw["agent"]]
         for src in (raw.get("models") or {}).values():
             if isinstance(src, dict):
                 src.pop("key_file", None)
@@ -569,10 +572,12 @@ class Render:
         ]
 
     def config_data(self) -> dict[str, str]:
-        """The set's ConfigMap: cabal's identity.toml, and the set file the render Job reads."""
+        """The set's ConfigMap: cabal's identity.toml, the set file the render Job reads, and with
+        a [serve] table, serve.toml, the set file `ergon serve` reads."""
         data = {"identity.toml": self.identity(), "set.toml": fates_only(self.s.path.read_text())}
         if self.s.serve.declared:
-            data["serve.toml"] = fates_only(self.s.path.read_text(), serve=True)
+            primus = frozenset(a.name for a in self.s.agents if not a.fate and not is_wright(a))
+            data["serve.toml"] = fates_only(self.s.path.read_text(), serve=True, primus=primus)
         return data
 
     def fates_hash(self) -> str:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import http.server
 import json
 import sys
 from pathlib import Path
@@ -187,6 +188,9 @@ def test_settings_read_the_sign_in_from_the_page_variables(tmp_path):
                              "ERGON_SETUP_OIDC_SECRET_FILE": "/oidc/client-secret"})
     assert (s.oidc_issuer, s.oidc_client_id, s.oidc_audiences, s.work_url) == \
         ("https://box.example/dex", "ergon", "ergon,open-webui", "https://box.example/work")
+    with pytest.raises(ValueError, match="ERGON_SETUP_OIDC_SECRET_FILE is needed too"):
+        setup.settings_from({"ERGON_SETUP_STATE": str(tmp_path), "ERGON_SETUP_PUBLIC_URL": "https://box.example/work/setup",
+                             "ERGON_SETUP_OIDC_ISSUER": "https://box.example/dex"})
 
 
 class RenderingRunner(Runner):
@@ -715,6 +719,10 @@ def test_with_a_sign_in_a_plan_stores_the_client_secret_for_ergon_serve(tmp_path
     again = load(h.set_file())
     assert again.serve.oidc_issuer == "https://box.example/dex" and again.meter
     assert again.serve.work_targets == ("group:developers",) and len([a for a in again.agents if not a.fate]) == 2
+    # Removing with "delete data" deletes the client secret's Secret too.
+    runner.calls.clear()
+    assert h.approve(h.propose("remove_ergon")["plan_id"], "a@b", delete_data=True)["state"] == setup.DONE
+    assert ("Secret", "ergon-serve-oidc") in deleted(runner)
 
 
 def test_the_home_page_says_how_to_give_the_developers_work(tmp_path):
@@ -745,3 +753,33 @@ def test_the_rendered_ergon_serve_reads_a_set_file_with_the_developers(tmp_path)
     assert load(pod / "set.toml", bind_all=True).serve.work_targets == ()
     (serve,) = [d for d in r.files()["40-serve.yaml"] if d["kind"] == "Deployment"]
     assert "/config/serve.toml" in serve["spec"]["template"]["spec"]["containers"][0]["command"]
+
+
+class _Door(http.server.BaseHTTPRequestHandler):
+    """bento's model door: the key first, then 503 until the room has a model."""
+    has_model = False
+
+    def do_GET(self):
+        if self.headers.get("Authorization") != "Bearer box-key":
+            self.send_response(401)
+        else:
+            self.send_response(200 if self.has_model else 503)
+        self.end_headers()
+
+    def log_message(self, *a):
+        pass
+
+
+@pytest.mark.parametrize("key,has_model,want", [("box-key", False, "no model yet"), ("box-key", True, "ready"),
+                                               ("wrong", True, "key refused")])
+def test_the_box_model_check_sends_the_key_as_bentos_door_wants(tmp_path, key, has_model, want):
+    srv = http.server.HTTPServer(("127.0.0.1", 0), type("D", (_Door,), {"has_model": has_model}))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        kf = tmp_path / "model-key"
+        kf.write_text(key + "\n")
+        s = settings(tmp_path, model_base=f"http://127.0.0.1:{srv.server_port}/v1", model_id="box",
+                     model_key_file=str(kf))
+        assert setup.Helper(s, setup.Store(tmp_path / "state", Clock())).model_state() == want
+    finally:
+        srv.shutdown()

@@ -33,7 +33,8 @@ no token for Claude Code yet, so the person asks in Chat.
 2. Ask the person which repos, how many developers (a couple means 2), and which engine: **the box's
    model** (pi on the bento's own model, no account needed) or **Claude Code** (their own Claude
    login). If `setup_status` says the box's model is "no model yet", they have to give the room a
-   model in kobo first, or pick Claude Code.
+   model in kobo first, or pick Claude Code. "key refused" means the box's model turned away the
+   helper's key; pick Claude Code and tell whoever runs the box.
 3. Call `propose_plan` with `action` `install_ergon` and whatever they told you. Leave out anything
    they didn't say; the page asks for it.
 4. Give them the exact link it returns, and say in one sentence what the plan does. Then wait.
@@ -93,12 +94,14 @@ covers the rest.
   GitHub. On their machine she posts it only if the set was made with posting on.
 - **Seeing the work:** in a bento, Chat's ergon tools (`ergon serve`) show the work in flight and
   what needs the person. On their machine, `ergon status`.
-- **Code written:** in a bento, ask a developer through Chat's ergon tools: `list_workers`, then
+- **Code written, in a bento:** ask a developer through Chat's ergon tools: `list_workers`, then
   `start_work` with the worker (`group:developers` picks a free one), a brief, a token budget and
   a `request_id` you make up. Each task is held to its budget by cabal's token meter, which the
   helper turns on for a set with developers. At most 200,000 tokens per task, and 2 tasks from
-  Chat open at once (`[serve] max_work_budget` and `max_open_work`). Follow it with `work_status`
+  Chat open at once (`[serve] max_work_budget` and `max_open_work`). Follow it with `get_work`
   or on the Work page. On Claude Code the developers still run on the person's own Claude login:
-  the meter counts and stops each task, but the plan's usage limits and billing are the login's.
-  On their machine, edit the brief and run `ergon run`.
+  the meter counts and stops each task for the calls it sends through the meter, but the plan's
+  usage limits and billing are the login's. A Claude Code seat keeps its own way to the Claude
+  API, so a seat that dropped `ANTHROPIC_BASE_URL` would not be held to its budget.
+- **Code written, on their machine:** edit the brief and run `ergon run`.
 - **Something stuck:** see [12 Troubleshooting](12-troubleshooting.md) before changing anything.

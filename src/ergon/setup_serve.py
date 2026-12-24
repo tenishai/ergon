@@ -73,7 +73,8 @@ out unless the person wrote one; they can pick it on the page. A couple means 2.
 plan, and you never ask for or pass a token: tokens are entered on the plan's page only. When they
 say they approved, call plan_status and report what it says. Once developers are installed, work is
 given to them with ergon's own tools (list_workers, then start_work with a brief and a token budget),
-not these; each task is held to its budget, and a few run at once."""
+not these; each task is held to its budget (on Claude Code, for the calls it sends through cabal's
+meter), and a few run at once."""
 
 
 def _schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
@@ -180,7 +181,7 @@ def home_page(helper: Helper, who: str | None) -> bytes:
             sv = ServeConfig()
             body += ("<p>To give the developers work, ask in Chat, for example &ldquo;have a developer add a "
                      f"health check to {E(st['repos'][0] if st['repos'] else 'our repo')}&rdquo;. Each task gets a token budget, at most "
-                     f"{sv.max_work_budget:,}, and cabal stops it when the budget is spent; "
+                     f"{sv.max_work_budget:,}, and cabal stops it when the budget is spent (on Claude Code, for the calls it sends through cabal's meter); "
                      f"at most {sv.max_open_work} tasks from Chat are open at once. Follow them on the "
                      "<a href='/work'>Work page</a>.</p>")
     else:
@@ -233,6 +234,8 @@ def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: b
                            "this page, or pick Claude Code.</p>")
             elif state == "not answering":
                 fields += "<p class=bad>The box's model isn't answering right now.</p>"
+            elif state == "key refused":
+                fields += "<p class=bad>The box's model refused the helper's key. Pick Claude Code, or ask whoever runs the box.</p>"
             fields += ("<label>The workers run on</label>"
                        + (f"<p><input type=radio id=e-box name=engine value=box checked> <label for=e-box>the box's own "
                           f"model ({E(helper.s.model_id)})</label></p>" if box else "")

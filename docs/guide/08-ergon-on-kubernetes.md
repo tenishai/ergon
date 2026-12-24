@@ -46,7 +46,7 @@ What render writes:
 |---|---|---|
 | `00-namespace.yaml` | Namespace, PersistentVolumeClaim | The set's state volume, laid out like `~/.ergon/<set>/` |
 | `05-egress.yaml` | NetworkPolicies, the Smokescreen proxies (one per allowlist) | Deny-all egress, then each role's paths ([09 Egress](09-egress.md)) |
-| `10-cabal.yaml` | ConfigMap, Deployment, Service | The set's broker and review engine; the ConfigMap holds cabal's `identity.toml` and the set file the render Job reads |
+| `10-cabal.yaml` | ConfigMap, Deployment, Service | The set's broker and review engine; the ConfigMap holds cabal's `identity.toml`, the set file the render Job reads, and with a `[serve]` table `serve.toml`, the set file `ergon serve` reads |
 | `15-render-job.yaml` | Job | Runs `ergon fates --bind-all`, writing the Fates' bundles onto the volume |
 | `20-seat-<name>.yaml` | Deployment, Service, NetworkPolicy (and ConfigMap for a wright) | One pod per seat, reachable only from cabal |
 | `25-register-job.yaml` | Job | Registers each seat in cabal (`cbl persona graduate`), skipping one already registered at its address |

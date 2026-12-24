@@ -75,7 +75,8 @@ is never accepted by the other.
    model or on Claude Code), `[fates] runner = "pod"`, and a `[serve]` table that reads bento's
    Secret `<set>-serve`. With developers, it also has `[cabal] meter = true` and `[serve]
    work_targets = ["group:developers"]`, so a person can give them work from Chat (`start_work`),
-   each task held to its token budget (at most 200,000, and 2 open at once: ergon's defaults for
+   each task held to its token budget (on Claude Code, for the calls it sends through cabal's
+   meter; at most 200,000, and 2 open at once: ergon's defaults for
    `max_work_budget` and `max_open_work`). Metering covers the Fates too. With the
    `ERGON_SETUP_OIDC_*` sign-in, the `[serve]` table gets the same sign-in (`oidc_issuer`,
    `oidc_internal_url`, `oidc_client_id`, `oidc_audiences`, and `public_url` as the setup page's

@@ -13,7 +13,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   developers, or changes the repos, on the box's own model or on Claude Code. The helper holds
   rights in ergon's two namespaces only (given the API server's address, which bento passes), and
   can store secrets through sero. A set with developers has the token meter on and the developers
-  as `start_work`'s targets, so they can be given work from Chat, each task held to its budget.
+  as `start_work`'s targets, so they can be given work from Chat, each task held to its budget
+  (on Claude Code, for the calls it sends through the meter).
   On a box with sign-in, the set's `ergon serve` gets the same sign-in, so Chat's tools and the
   Work page take the person's own token. See `docs/setup-helper.md`.
 - `ergon render --cluster-scoped` prints only a set's namespaces and admission policy, for whoever
@@ -133,9 +134,17 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 - **A rendered set with `[serve] work_targets` crash-looped `ergon serve`** ("isn't one of this
   set's agents or groups") and failed the render Job: both read the render Job's copy of the set
   file, which drops the wrights. `ergon serve` now reads its own copy, `serve.toml` in the set's
-  ConfigMap: every agent, no schedules, no push-key file names or model key paths, and a wright
-  given by a host `bundle` path written as `archetype = "wright"`. The render Job's copy leaves
-  `work_targets` out.
+  ConfigMap: every agent, and no schedules, push-key file names, `tiers` or model key paths. An
+  agent given by a host `bundle` path is written as `archetype = "wright"`, or as `"primus"` when
+  the bundle is ergon's primus archetype, so serve tells wrights apart as the host does. The
+  render Job's copy leaves
+  `work_targets` out. The first `ergon apply` after upgrading a set with `[serve]` adds
+  `serve.toml`, so the ConfigMap changes: `ergon serve` rolls and the Jobs run again, and for a
+  set with `work_targets` the Fate seats roll too. Like any change, it's refused with exit 75
+  while tasks run, until `--drain` or `--force`.
+- The setup helper's check of the box's model sends the box's key. bento's model door checks the
+  key first and answers 401 without it, which the helper took as "ready", so `setup_status` said
+  ready on a box with no model. A refused key now reads "key refused".
 - `ergon check` leaves out the local port test for a set with a `[deploy]` table, whose ports
   belong to pods in the cluster, so it no longer fails a bento set on a port taken on your machine
   (issue 53). The first-install page runs it again.

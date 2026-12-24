@@ -154,6 +154,8 @@ def settings_from(env: Mapping[str, str] | None = None) -> Settings:
     image = get["image"]
     if get["sero_url"] and not (get["sero_token_file"] and get["sero_namespace"]):
         raise ValueError(f"{ENV['sero_url']} is set, so {ENV['sero_token_file']} and {ENV['sero_namespace']} are needed too")
+    if get["oidc_issuer"] and not get["oidc_secret_file"]:
+        raise ValueError(f"{ENV['oidc_issuer']} is set, so {ENV['oidc_secret_file']} is needed too")
     return Settings(sero_url=get["sero_url"].rstrip("/"), sero_token_file=get["sero_token_file"],
                     sero_namespace=get["sero_namespace"], sero_person=get["sero_person"],
                     state=Path(get["state"] or "/data/setup"), public_url=public.rstrip("/"), set_name=name,
@@ -275,7 +277,7 @@ class Helper:
         self.run = runner or _run
         self.github_user = github or _github_user
         self.http = http or _post_json
-        self.probe = probe or _probe
+        self.probe = probe or (lambda url: _probe(url, settings.model_key_file))
         self.background = background
         self.busy = threading.Lock()  # one change at a time
         self._applying = False
@@ -299,8 +301,9 @@ class Helper:
                 log.warning("marked %d interrupted plan(s) failed", len(stuck))
 
     def model_state(self) -> str:
-        """Whether the box's own model answers: "ready", "no model yet" (bento's pass-through says
-        503 until the room has one), "not set up" or "not answering"."""
+        """Whether the box's own model answers, asked with the box's key: "ready", "no model yet"
+        (bento's pass-through says 503 until the room has one), "key refused" (401 or 403: its
+        door checks the key first), "not set up" or "not answering"."""
         if not self.s.has_box_model:
             return "not set up"
         return self.probe(f"{self.s.model_base.rstrip('/')}/models")
@@ -853,12 +856,17 @@ def _run(argv: list[str], stdin: bytes | None, env: Mapping[str, str] | None = N
                           env={**os.environ, **env} if env else None)
 
 
-def _probe(url: str) -> str:
+def _probe(url: str, key_file: str) -> str:
     try:
-        with urllib.request.urlopen(url, timeout=3) as r:  # noqa: S310 -- bento's own model address
+        key = Path(key_file).read_text().strip()
+    except OSError:
+        return "not answering"
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}"})
+    try:
+        with urllib.request.urlopen(req, timeout=3) as r:  # noqa: S310 -- bento's own model address
             return "ready" if r.status == 200 else "not answering"
     except urllib.error.HTTPError as e:
-        return "no model yet" if e.code == 503 else ("ready" if e.code in (401, 403) else "not answering")
+        return {503: "no model yet", 401: "key refused", 403: "key refused"}.get(e.code, "not answering")
     except (urllib.error.URLError, OSError, ValueError):
         return "not answering"
 
