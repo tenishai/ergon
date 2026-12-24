@@ -26,7 +26,19 @@ set's [serve] table, not left to the chat model: a repo outside `review_repos` i
 is a review past `max_open_reviews` or `max_reviews_per_day`. Those caps count only reviews
 started through this server, which records each run it starts in the set's state dir
 (`serve/reviews.jsonl`), because cabal records every request as the operator. `cancel` stops only
-a review run or a task in the set's own cabal, for one of the set's agents.
+a review run or a task in the set's own cabal, for one of the set's agents, or gives up a lost
+start_work send (`request:<id>`, below).
+
+Two more write (issue 51): `start_work` sends a brief to one wright (or group of wrights) in
+[serve] work_targets as a task of its own, with a token budget at or under max_work_budget that
+cabal's meter enforces, so it is refused while the set's meter is off; at most max_open_work of its
+tasks are open at once, counted from `serve/work.jsonl`, a send whose reply was lost included. Its
+request_id makes a retry find the first task instead of starting a second, and is refused for
+different work. A send whose reply was lost is looked up by its contextId; while cabal can't show
+its task it holds a place, which `cancel request:<id>` frees. `answer` replies to a task of one of the set's agents that stopped with a question,
+not a review seat's, and records who asked in `serve/answers.jsonl`. `setup_status` reads what a
+set has and lacks, with the next step for each gap; it never returns a secret, an absolute path or
+a source's raw error, only where a secret goes and whether it is there or works.
 
 Security: off loopback the server refuses to start without ERGON_SERVE_TOKEN or a sign-in
 (signin.py, ERGON_SERVE_OIDC_ISSUER). With either set, on loopback too, every request but /healthz
@@ -48,10 +60,12 @@ pages are `/work/auth/login`, `/work/auth/callback` and `/work/auth/logout`.
 """
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import logging
 import os
+import re
 import socket
 import ssl
 import threading
@@ -71,9 +85,10 @@ from typing import Any
 from . import work, workpage
 from .cabal_client import Cabal, CabalError
 from .signin import AUTH_PATHS, CALLBACK_PATH, LOGIN_PATH, LOGOUT_PATH, ProviderError, SignIn, SignInError
-from .config import LOOPBACK_HOSTS, Set
-from .k8s import SET_LABEL
+from .config import LOOPBACK_HOSTS, ConfigError, Set, is_wright
+from .k8s import SEAT_LABEL, SET_LABEL
 from .state import StateDir
+from .suite import claude_logged_in
 
 log = logging.getLogger(__name__)
 
@@ -96,6 +111,16 @@ REVIEW_CALLER = "cabal:reviews"
 #: A review run in one of these states counts against `max_open_reviews`.
 OPEN_RUN_STATES = ("queued", "running", "merging")
 CANCEL_REASON = "canceled from chat (ergon serve)"
+#: A task in one of these states no longer counts against `max_open_work`.
+ENDED_STATES = frozenset({"completed", "failed", "canceled", "rejected"})
+A2A_HEADERS = {"A2A-Version": "1.0"}
+#: A request id: what a client sends again on a retry, so the retry finds the first task.
+REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{8,64}$")
+TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+#: A refusal that may still have been acted on: a timeout, and a rate limit.
+MAYBE_ACTED = frozenset({408, 429})
+BRIEF_MAX = 20_000
+ANSWER_MAX = 8_000
 
 GROUPS = ("needs_you", "in_progress", "done_today")
 
@@ -288,6 +313,17 @@ class Housed:
     @property
     def review_log(self) -> Path:
         return self.state.root / "serve" / "reviews.jsonl"
+
+    @property
+    def answer_log(self) -> Path:
+        """The answers `answer` sent, one JSON line each, with who asked."""
+        return self.state.root / "serve" / "answers.jsonl"
+
+    @property
+    def work_log(self) -> Path:
+        """The tasks `start_work` sent, one JSON line each: a line with no task_id is written before
+        the send, so a reply lost in between is known about."""
+        return self.state.root / "serve" / "work.jsonl"
 
     def cabal(self) -> Cabal:
         """A client for the set's cabal with the operator login, read afresh each time, since
@@ -529,7 +565,8 @@ def list_workers(housed: list[Housed], github: GitHub, set: str | None = None) -
             groups = dict(h.cabal().get("/admin/groups").get("groups") or {})
         except (SourceError, CabalError) as e:
             block["errors"].append({"source": "cabal", "detail": str(e)})
-        out.append({"set": h.set.name, "groups": groups, "seats": block["seats"], "errors": block["errors"]})
+        out.append({"set": h.set.name, "work_targets": list(h.set.serve.work_targets), "groups": groups,
+                    "seats": block["seats"], "errors": block["errors"]})
     return {"sets": out}
 
 
@@ -559,10 +596,27 @@ def _started(h: Housed) -> list[dict[str, Any]]:
     return out
 
 
-def _record(h: Housed, row: dict[str, Any]) -> None:
-    h.review_log.parent.mkdir(parents=True, exist_ok=True)
-    with h.review_log.open("a") as f:
+def _record(h: Housed, row: dict[str, Any], path: Path | None = None) -> None:
+    path = path or h.review_log
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
         f.write(json.dumps(row) + "\n")
+
+
+def _rows(path: Path) -> list[dict[str, Any]]:
+    try:
+        lines = path.read_text().splitlines()
+    except FileNotFoundError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            out.append(row)
+    return out
 
 
 def request_review(housed: list[Housed], github: GitHub, pr: str, set: str | None = None,  # noqa: A002
@@ -626,8 +680,8 @@ def request_review(housed: list[Housed], github: GitHub, pr: str, set: str | Non
 
 def cancel(housed: list[Housed], github: GitHub, key: str, set: str | None = None,  # noqa: A002
            by: str = "operator") -> dict[str, Any]:
-    """Stop a PR's open review run (key owner/repo#N) or a running task (key: its task id).
-    Without `set`, a set whose cabal can't be read is skipped, as get_work does (issue 63)."""
+    """Stop a PR's open review run (key owner/repo#N) or a running task (key: its task id), or
+    give up a start_work send whose reply was lost (key request:<request_id>). Without `set`, a set whose cabal can't be read is skipped, as get_work does (issue 63)."""
     chosen = _pick(housed, set)
 
     def read(h: Housed, path: str, **query: Any) -> dict[str, Any] | None:
@@ -639,6 +693,8 @@ def cancel(housed: list[Housed], github: GitHub, key: str, set: str | None = Non
             log.info("cancel %s: skipping %s, its cabal can't be read: %s", key, h.set.name, e)
             return None
 
+    if key.startswith("request:"):
+        return _abandon(chosen, key.removeprefix("request:"), set, by)
     if "#" in key:
         repo, number = _pr_key(key)
         for h in chosen:
@@ -674,6 +730,429 @@ def cancel(housed: list[Housed], github: GitHub, key: str, set: str | None = Non
     raise ToolError(f"no running task {key!r} in {set or 'the sets this ergon serves'}")
 
 
+# -- start_work and answer (issue 51) --------------------------------------------------------
+
+def _abandon(chosen: list[Housed], rid: str, set: str | None, by: str) -> dict[str, Any]:  # noqa: A002
+    """Free the place of a start_work send whose reply was lost and whose task cabal can't show:
+    look it up once more by its contextId, and if it's still not there, record it abandoned. A
+    task it did start, still running, then runs on outside the cap; list_work still shows it."""
+    if not REQUEST_ID_RE.match(rid):
+        raise ToolError("a request key is request:<request_id>, as start_work's refusal names it")
+    for h in chosen:
+        with h.lock:
+            rows = _rows(h.work_log)
+            if not any(r.get("request_id") == rid for r in rows):
+                continue
+            if not _lost(rows, rid):
+                raise ToolError(f"request {rid} isn't a lost send in {h.set.name}: it has a task id, or was refused "
+                                "or abandoned; cancel a running task by its task id")
+            try:
+                tid = _find_lost(h, h.cabal(), rows, rid)
+            except (SourceError, CabalError) as e:
+                raise ToolError("the set's cabal didn't answer, so the send can't be checked; nothing changed") from e
+            if tid is not None:
+                return {"set": h.set.name, "key": f"request:{rid}", "task": tid,
+                        "note": "cabal has this send's task; it is counted by its task id now"}
+            _record(h, {"request_id": rid, "abandoned": True, "by": by, "at": datetime.now(UTC).isoformat()},
+                    h.work_log)
+            log.info("cancel: abandoned lost send %s in %s by %s", rid, h.set.name, by)
+            return {"set": h.set.name, "key": f"request:{rid}", "abandoned": True,
+                    "note": "its place is free; if it did start a task, that task runs on outside the cap"}
+    raise ToolError(f"no start_work send {rid!r} in {set or 'the sets this ergon serves'}")
+
+
+class Refused(ToolError):
+    """cabal answered that it didn't take the message: a JSON-RPC error, or a 4xx other than
+    MAYBE_ACTED. Anything else (no answer, a 5xx, a 200 with no task) may have started a task."""
+
+
+def _a2a(cabal: Cabal, target: str, params: dict[str, Any]) -> dict[str, Any]:
+    """An A2A SendMessage to `target` through cabal; the task it returns."""
+    body = {"jsonrpc": "2.0", "id": f"req-{os.urandom(4).hex()}", "method": "SendMessage", "params": params}
+    try:
+        reply = cabal.call("POST", f"/agents/{urllib.parse.quote(target, safe='')}/a2a", body=body,
+                           headers=A2A_HEADERS)
+    except CabalError as e:
+        if e.status and 400 <= e.status < 500 and e.status not in MAYBE_ACTED:
+            raise Refused(f"cabal refused it ({e.status})") from e
+        raise
+    if isinstance(reply, dict) and "error" in reply:
+        err = reply.get("error") or {}
+        raise Refused(f"cabal refused it: {err.get('message', 'error') if isinstance(err, dict) else 'error'}")
+    if not isinstance(reply, dict):
+        raise ToolError("cabal returned no task")
+    task = (reply.get("result") or {}).get("task") if isinstance(reply.get("result"), dict) else None
+    if not isinstance(task, dict) or not task.get("id"):
+        raise ToolError("cabal returned no task")
+    return task
+
+
+def _task_state(task: dict[str, Any]) -> str:
+    """`TASK_STATE_INPUT_REQUIRED` and `input_required` as `input-required`."""
+    raw = str((task.get("status") or {}).get("state", ""))
+    return raw.removeprefix("TASK_STATE_").lower().replace("_", "-")
+
+
+def _lost(rows: list[dict[str, Any]], rid: str) -> bool:
+    """Whether a send under `rid` may have reached cabal with no task id recorded: more pending
+    lines than refusals, no task id and no abandon line."""
+    mine = [r for r in rows if r.get("request_id") == rid]
+    if any(r.get("task_id") or r.get("abandoned") for r in mine):
+        return False
+    return sum(1 for r in mine if not r.get("refused")) > sum(1 for r in mine if r.get("refused"))
+
+
+def _context_id(request_id: str) -> str:
+    return f"ergon-serve-{request_id}"
+
+
+def _find_lost(h: Housed, cabal: Cabal, rows: list[dict[str, Any]], rid: str) -> str | None:
+    """The task a lost send started, looked up by its contextId on each agent it could have gone
+    to (a group's members). cabal 0.7.1 stores a task's contextId only once the task ends, so this
+    finds a lost send that started and has ended; one still running, or never started, isn't
+    found, and stays open. A found task gets its task id line. Raises CabalError if cabal can't
+    be asked."""
+    first = next((r for r in rows if r.get("request_id") == rid and "worker" in r), None)
+    if first is None:
+        return None
+    worker = str(first["worker"])
+    if worker.startswith("group:"):
+        agents = [str(a) for a in (cabal.get("/admin/groups").get("groups") or {}).get(worker.removeprefix("group:"), [])]
+    else:
+        agents = [worker]
+    for agent in agents:
+        body = {"jsonrpc": "2.0", "id": f"req-{os.urandom(4).hex()}", "method": "ListTasks",
+                "params": {"contextId": _context_id(rid)}}
+        reply = cabal.call("POST", f"/agents/{urllib.parse.quote(agent, safe='')}/a2a", body=body, headers=A2A_HEADERS)
+        tasks = ((reply or {}).get("result") or {}).get("tasks") if isinstance(reply, dict) else None
+        for task in tasks or []:
+            if isinstance(task, dict) and task.get("id"):
+                _record(h, {"request_id": rid, "worker": worker, "task_id": str(task["id"]), "found": "contextId",
+                            "at": datetime.now(UTC).isoformat()}, h.work_log)
+                log.info("start_work: found the task %s of lost send %s in %s", task["id"], rid, h.set.name)
+                return str(task["id"])
+    return None
+
+
+def _open_work(h: Housed, cabal: Cabal, rows: list[dict[str, Any]]) -> list[str]:
+    """The tasks this server started for the set that haven't ended, by task id, or by request id
+    for a send whose reply was lost: such a send is first looked up by its contextId (_find_lost),
+    and stays open while it can't be found, since it may be running, until `cancel` abandons it.
+    A task cabal can't find is counted open: the cap fails closed. A task seen ended gets an
+    `ended` line, and isn't asked about again. If cabal can't be asked, nothing is counted and
+    ToolError is raised, so nothing is sent."""
+    ended = {str(r["task_id"]) for r in rows if r.get("ended") and r.get("task_id")}
+    started = {str(r["request_id"]): str(r["task_id"]) for r in rows if r.get("task_id") and r.get("request_id")}
+    out = []
+    for rid in dict.fromkeys(str(r["request_id"]) for r in rows if r.get("request_id")):
+        tid = started.get(rid)
+        if tid is None and _lost(rows, rid):
+            try:
+                tid = _find_lost(h, cabal, rows, rid)
+            except CabalError as e:
+                raise ToolError("the set's cabal didn't answer, so the open tasks can't be counted; "
+                                "nothing was sent") from e
+            if tid is None:
+                out.append(f"request:{rid}")  # sent, reply lost, not found: it may be running
+                continue
+        if tid is None:
+            continue
+        if tid in ended:
+            continue
+        try:
+            conv = cabal.get(f"/admin/conversations/{urllib.parse.quote(tid, safe='')}").get("conversation") or {}
+        except CabalError as e:
+            if e.status != 404:
+                raise ToolError("the set's cabal didn't answer, so the open tasks can't be counted; "
+                                "nothing was sent") from e
+            conv = {}
+        if conv.get("state") in ENDED_STATES:
+            _record(h, {"request_id": rid, "task_id": tid, "ended": conv["state"],
+                        "at": datetime.now(UTC).isoformat()}, h.work_log)
+        else:
+            out.append(tid)
+    return out
+
+
+def _brief_sha(brief: str) -> str:
+    return hashlib.sha256(brief.encode()).hexdigest()
+
+
+def start_work(housed: list[Housed], github: GitHub, worker: str, brief: str, budget: int, request_id: str,
+               set: str | None = None, by: str = "operator") -> dict[str, Any]:  # noqa: A002
+    """Send a brief to one worker as a task of its own; returns its key at once."""
+    if not REQUEST_ID_RE.match(request_id):
+        raise ToolError("request_id must be 8 to 64 letters, digits, '.', '_' or '-'; make one up and "
+                        "send the same one again if you retry")
+    if not brief.strip() or len(brief) > BRIEF_MAX:
+        raise ToolError(f"brief must be 1 to {BRIEF_MAX} characters")
+    chosen = [h for h in _pick(housed, set) if worker in h.set.serve.work_targets]
+    if not chosen:
+        raise ToolError(f"{worker} isn't in [serve] work_targets of {set or 'any set this ergon serves'}; "
+                        "list_workers shows each set's work_targets, and a person adds them to the set file")
+    if len(chosen) > 1:
+        raise ToolError(f"{worker} is in more than one set ({', '.join(h.set.name for h in chosen)}); name one with set")
+    h = chosen[0]
+    if not h.set.meter:
+        raise ToolError(f"{h.set.name} has the token meter off, so a budget would not be enforced; nothing was "
+                        "sent. A person sets [cabal] meter = true in the set file")
+    cap = h.set.serve.max_work_budget
+    if isinstance(budget, bool) or not isinstance(budget, int) or not 1 <= budget <= cap:
+        raise ToolError(f"budget must be a whole number of tokens from 1 to {cap} ([serve] max_work_budget)")
+    cabal = h.cabal()
+    with h.lock:
+        rows = _rows(h.work_log)
+        mine = [r for r in rows if r.get("request_id") == request_id]
+        first = next((r for r in mine if "brief_sha" in r), None)
+        if first is not None and (first.get("worker"), first.get("budget"), first.get("brief_sha")) != \
+                (worker, budget, _brief_sha(brief)):
+            raise ToolError("this request_id was already used for a different worker, budget or brief; "
+                            "use a new request_id for new work")
+        if any(r.get("abandoned") for r in mine):
+            # Its send may have started a task that still runs: sending again could start a second.
+            raise ToolError("this request_id was abandoned with cancel; use a new request_id for new work")
+        done = next((r for r in mine if r.get("task_id")), None)
+        if done is not None:
+            return {"set": h.set.name, "key": done["task_id"], "worker": worker, "budget": budget,
+                    "note": "this request_id already started this task; nothing new was sent"}
+        if _lost(rows, request_id):
+            # Ask cabal first: a send that started and has ended is found by its contextId.
+            try:
+                found = _find_lost(h, cabal, rows, request_id)
+            except CabalError as e:
+                raise ToolError("a task was sent with this request_id but its reply was lost, and the set's "
+                                "cabal didn't answer to say whether it started; nothing was sent") from e
+            if found is not None:
+                return {"set": h.set.name, "key": found, "worker": worker, "budget": budget,
+                        "note": "this request_id already started this task (its reply was lost); nothing new was sent"}
+            raise ToolError("a task was sent with this request_id but its reply was lost, and cabal can't show "
+                            "its task yet (it may still be running); look for it with list_work, or cancel "
+                            f"request:{request_id} and send again with a new request_id")
+        opened = _open_work(h, cabal, rows)
+        if len(opened) >= h.set.serve.max_open_work:
+            lost = [o for o in opened if o.startswith("request:")]
+            hint = (f" {', '.join(lost)} {'is a send' if len(lost) == 1 else 'are sends'} whose reply was lost and "
+                    "whose task cabal can't show yet: if list_work shows no such task, `cancel` with that key frees "
+                    "its place" if lost else "")
+            raise ToolError(f"{h.set.name} has {len(opened)} tasks from chat still open, its [serve] max_open_work; "
+                            f"wait for one to end, or cancel one.{hint}")
+        target, metadata = worker, {"cabal_root_budget": budget, "ergon_serve_by": by,
+                                    "ergon_serve_request": request_id}
+        if worker.startswith("group:"):
+            group = worker.removeprefix("group:")
+            members = (cabal.get("/admin/groups").get("groups") or {}).get(group)
+            if not members:
+                raise ToolError(f"cabal has no group {group!r} in {h.set.name}")
+            # The set file was checked at load; cabal's live group may differ from it.
+            others = sorted({str(m) for m in members} - {a.name for a in h.set.agents if is_wright(a)})
+            if others:
+                raise ToolError(f"cabal's group {group!r} in {h.set.name} holds {', '.join(others)}, which "
+                                "the set file doesn't give as a wright; nothing was sent")
+            target, metadata["cabal_group"] = str(members[0]), group
+        now = datetime.now(UTC).isoformat()
+        _record(h, {"request_id": request_id, "worker": worker, "budget": budget, "brief_sha": _brief_sha(brief),
+                    "at": now, "by": by}, h.work_log)
+        message = {"messageId": f"m-{request_id}", "role": "ROLE_USER", "contextId": f"ergon-serve-{request_id}",
+                   "parts": [{"text": brief}]}
+        try:
+            task = _a2a(cabal, target, {"message": message, "configuration": {"returnImmediately": True},
+                                        "metadata": metadata})
+        except Refused as e:
+            _record(h, {"request_id": request_id, "refused": str(e)[:200], "at": now}, h.work_log)
+            raise
+        except (CabalError, ToolError) as e:
+            # No answer, a 5xx or a 200 with no task: the send may have started one.
+            log.info("start_work %s in %s: reply lost (%s)", worker, h.set.name, e)
+            raise ToolError(f"the send may have started a task, but cabal's reply was lost; retry this call with "
+                            f"the same request_id {request_id}, which finds the task, and not with a new one "
+                            f"(that could start a second). If list_work never shows it, cancel "
+                            f"request:{request_id}") from e
+        # Anything else (no answer, a 5xx, a 200 with no task) may have started one: the pending
+        # line stays, so a retry under this id is refused and the cap counts it.
+        _record(h, {"request_id": request_id, "worker": worker, "task_id": task["id"], "at": now, "by": by},
+                h.work_log)
+    log.info("start_work %s in %s by %s: task %s, budget %d", worker, h.set.name, by, task["id"], budget)
+    return {"set": h.set.name, "key": task["id"], "worker": worker, "budget": budget,
+            "note": "started; follow it with get_work. If it stops with a question, reply with answer"}
+
+
+def answer(housed: list[Housed], github: GitHub, key: str, text: str, set: str | None = None,  # noqa: A002
+           by: str = "operator") -> dict[str, Any]:
+    """Answer a task that stopped with a question; it goes back in its worker's queue."""
+    if not TASK_ID_RE.match(key) or "#" in key:
+        raise ToolError("key is a task id, as list_work shows for a question")
+    if not text.strip() or len(text) > ANSWER_MAX:
+        raise ToolError(f"text must be 1 to {ANSWER_MAX} characters")
+    for h in _pick(housed, set):
+        try:
+            cabal = h.cabal()
+            conv = cabal.get(f"/admin/conversations/{urllib.parse.quote(key, safe='')}").get("conversation")
+        except (SourceError, CabalError) as e:
+            if set is not None:
+                raise
+            log.info("answer %s: skipping %s, its cabal can't be read: %s", key, h.set.name, e)
+            continue
+        if not conv:
+            continue
+        who = str(conv.get("target_agent") or "")
+        if who not in {a.name for a in h.set.agents}:
+            raise ToolError(f"{key} belongs to {who or 'nobody'}, which isn't one of {h.set.name}'s agents")
+        if conv.get("caller_agent") == REVIEW_CALLER:
+            raise ToolError(f"{key} is a review seat's task; a review's questions are answered on its PR")
+        if conv.get("state") != "input-required":
+            raise ToolError(f"{key} is {conv.get('state')}, not waiting on a question; nothing was sent")
+        message = {"messageId": f"m-{os.urandom(6).hex()}", "role": "ROLE_USER", "taskId": key,
+                   "parts": [{"text": text}]}
+        try:
+            task = _a2a(cabal, who, {"message": message})
+        except Refused:
+            raise
+        except (CabalError, ToolError) as e:
+            # It may have landed: the task then isn't waiting any more, so a second answer is refused.
+            _record(h, {"task_id": key, "who": who, "at": datetime.now(UTC).isoformat(), "by": by,
+                        "reply_lost": True}, h.answer_log)
+            log.info("answer task %s in %s: reply lost (%s)", key, h.set.name, e)
+            raise ToolError(f"the answer may have reached {key}, but cabal's reply was lost; get_work shows "
+                            "whether the task took it (it's no longer waiting on a question if so), and an "
+                            "answer to a task that isn't waiting is refused, so trying again can't send it twice") from e
+        _record(h, {"task_id": key, "who": who, "at": datetime.now(UTC).isoformat(), "by": by}, h.answer_log)
+        log.info("answer task %s (%s) in %s by %s", key, who, h.set.name, by)
+        return {"set": h.set.name, "key": key, "who": who, "state": _task_state(task),
+                "note": "answered; the task goes back in the queue. Follow it with get_work"}
+    raise ToolError(f"no task {key!r} in {set or 'the sets this ergon serves'}")
+
+
+# -- setup_status --------------------------------------------------------------------------
+
+def _check(name: str, ok: bool | None, detail: str, next_step: str = "") -> dict[str, Any]:
+    out: dict[str, Any] = {"check": name, "ok": ok, "detail": detail}
+    if ok is not True and next_step:
+        out["next"] = next_step
+    return out
+
+
+def _github_check(github: GitHub) -> dict[str, Any]:
+    """Whether ergon serve's own GitHub token works, from /rate_limit: 401 for a bad token, and a
+    limit of 60 when none is sent."""
+    if not github.token:
+        return _check("github", False, "ergon serve has no GitHub token, so only public repos answer",
+                      "put a GitHub token in GH_TOKEN where ergon serve runs")
+    try:
+        limit = int(((github._get("/rate_limit").get("resources") or {}).get("core") or {}).get("limit", 0))
+    except SourceError as e:
+        if e.status in (401, 403):
+            return _check("github", False, "GitHub refused ergon serve's token",
+                          "replace the token in GH_TOKEN with one that works")
+        return _check("github", False, "GitHub didn't answer", "check that ergon serve can reach api.github.com")
+    except (TypeError, ValueError):
+        limit = 0
+    if limit <= 60:
+        return _check("github", False, "GitHub didn't accept ergon serve's token",
+                      "replace the token in GH_TOKEN with one that works")
+    return _check("github", True, "ergon serve's GitHub token works")
+
+
+def setup_status(housed: list[Housed], github: GitHub, set: str | None = None) -> dict[str, Any]:  # noqa: A002
+    """What a set has and lacks, read only, with the next step for each gap. It never returns a
+    secret's value, an absolute path or a source's raw error: files are named relative to the
+    set's state dir (`secrets/<file>`), and the set file by its name."""
+    chosen = _pick(housed, set)  # an unknown set is refused before the GitHub call
+    gh = _github_check(github)
+    out = []
+    for h in chosen:
+        s, cluster = h.set, h.in_cluster
+        set_file = s.path.name
+        checks = [gh]
+        try:
+            h.cabal().get("/admin/groups")
+            checks.append(_check("cabal", True, "the set's cabal answers"))
+        except (SourceError, CabalError):
+            checks.append(_check("cabal", False, "the set's cabal doesn't answer",
+                                 f"kubectl -n {s.deploy.namespace} get pods" if cluster and s.deploy
+                                 else f"start the set: ergon up {set_file}"))
+        secret = getattr(s, "github_token_secret", None)
+        if not secret:
+            checks.append(_check("review_token", False, "the set names no GitHub token for its reviews",
+                                 "set [cabal] github_token_secret to a file name, and put the token in that file"))
+        elif cluster:
+            checks.append(_check("review_token", None, f"in the Secret made from secrets/{secret}; "
+                                 "it can't be checked from here"))
+        else:
+            has = bool(h.state.read_secret(secret))
+            checks.append(_check("review_token", has, f"secrets/{secret} is {'there' if has else 'missing or empty'}",
+                                 f"put the reviewer account's GitHub token in secrets/{secret} in the set's state dir"))
+        sources = sorted({a.model.split("/", 1)[0] for a in s.agents if getattr(a, "model", None)})
+        claude = [a.name for a in s.agents if getattr(a, "engine", "") == "claude-code"]
+        if cluster:
+            checks.append(_check("model", None, ", ".join(sources + (["Claude Code login"] if claude else []))
+                                 + "; keys are in the cluster's Secrets and can't be checked from here"))
+        elif not sources and not claude:
+            checks.append(_check("model", False, "no agent names a model", "give each agent a model or engine"))
+        else:
+            parts, missing = [], []
+            for m in sources:
+                src = s.models.get(m)
+                if src is None or src.key_file is None:
+                    parts.append(f"{m}: no key needed")
+                elif src.key_file.is_file() and src.key_file.stat().st_size:
+                    parts.append(f"{m}: key there")
+                else:
+                    parts.append(f"{m}: key missing")
+                    missing.append(m)
+            logged_in: bool | None = True
+            if claude and cluster:
+                parts.append("Claude Code login: in the set's Secret; it can't be checked from here")
+            elif claude:
+                # As `ergon up` checks it: `claude auth status` finds a login in the config dir or,
+                # on a Mac, in the keychain, where a file check would miss it.
+                try:
+                    logged_in = claude_logged_in(h.state.claude_config)
+                except (ConfigError, OSError):
+                    logged_in = None
+                parts.append("Claude Code login: " + {True: "there", False: "missing",
+                                                      None: "can't be checked (claude didn't answer)"}[logged_in])
+            if missing:
+                step = f"put the key in the key_file of [models.{missing[0]}]"
+            elif claude and logged_in is False:
+                step = f"ergon login {set_file}"
+            else:
+                step = ""
+            checks.append(_check("model", None if logged_in is None and not step else not step, "; ".join(parts),
+                                 step))
+        watched = (s.cabal_review or {}).get("repos")
+        # `set` is the tool's argument here, so no set() call in this function.
+        repos = sorted({*s.serve.review_repos, *(watched if isinstance(watched, dict) else ())})
+        checks.append(_check("repos", bool(repos), ", ".join(repos) or "no repos",
+                             "add owner/name to [serve] review_repos and [cabal.review.repos] in the set file"))
+        wrights = [a.name for a in s.agents if is_wright(a)]
+        try:
+            seats = h.seats(datetime.now(UTC))
+        except SourceError:
+            checks.append(_check("workers", False, "the seats can't be listed", "check the set is up"))
+        else:
+            down = [x["seat"] for x in seats if not x.get("ready")]
+            detail = f"{len(seats)} seats running; wrights: {', '.join(wrights) or 'none'}"
+            if not seats:
+                step = (f"start the set: ergon up {set_file}" if not cluster
+                        else "run ergon render, then ergon apply, on the set file")
+            elif down:
+                detail += f"; not ready: {', '.join(down)}"
+                step = (f"kubectl -n {s.deploy.namespace} logs -l {SEAT_LABEL}={down[0]}" if cluster and s.deploy
+                        else f"read logs/{down[0]}.log in the set's state dir")
+            else:
+                step = ""
+            checks.append(_check("workers", bool(seats) and not down, detail, step))
+        targets = s.serve.work_targets
+        checks.append(_check("start_work", bool(targets) and s.meter,
+                             f"targets: {', '.join(targets) or 'none'}; meter {'on' if s.meter else 'off'}; "
+                             "a budget counts tokens, whatever the model costs",
+                             "set [cabal] meter = true" if not s.meter
+                             else "add a wright or group:<name> to [serve] work_targets"))
+        nxt = next((c["next"] for c in checks if c.get("next")), "nothing; the set is ready")
+        out.append({"set": s.name, "checks": checks, "next": nxt})
+    return {"sets": out}
+
+
 def _schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
     return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
 
@@ -686,21 +1165,40 @@ TOOLS: list[dict[str, Any]] = [
     {"name": "get_work", "description": "One work item by key: state, who has it, the PR and its checks, "
      "and each reviewer's reply (or the task's reply or question).",
      "inputSchema": _schema({"key": {"type": "string"}, "set": _SET}, ["key"])},
-    {"name": "list_workers", "description": "Groups and seats that can take work, each seat's status and what "
-     "it is working on.",
+    {"name": "list_workers", "description": "Each set's work_targets (the names and groups start_work may give "
+     "a task), its groups and seats, each seat's status and what it is working on.",
      "inputSchema": _schema({"set": _SET}, [])},
     {"name": "request_review", "description": "Ask the Fates to review a PR's current head. Returns the run "
      "id at once; follow it with get_work. Limited to the set's allowed repos and review caps.",
      "inputSchema": _schema({"pr": {"type": "string", "description": "owner/repo#N"}, "set": _SET}, ["pr"])},
     {"name": "cancel", "description": "Stop a PR's open review (key owner/repo#N) or a running task "
-     "(key: its id).",
+     "(key: its id), or free a lost start_work send (key request:<id>, as start_work names it).",
      "inputSchema": _schema({"key": {"type": "string"}, "set": _SET}, ["key"])},
+    {"name": "start_work", "description": "Give a worker a task. worker: a name from list_workers or "
+     "group:<name>. budget: most tokens (input+output) it may use, on any model. request_id: any new "
+     "id; reuse it only to retry.",
+     "inputSchema": _schema({"worker": {"type": "string"}, "brief": {"type": "string"},
+                             "budget": {"type": "integer"}, "request_id": {"type": "string"}, "set": _SET},
+                            ["worker", "brief", "budget", "request_id"])},
+    {"name": "answer", "description": "Answer a task's question. key: the task's key from list_work.",
+     "inputSchema": _schema({"key": {"type": "string"}, "text": {"type": "string"}, "set": _SET}, ["key", "text"])},
+    {"name": "setup_status", "description": "What is set up and what is missing, with the next step. "
+     "Never shows a secret.",
+     "inputSchema": _schema({"set": _SET}, [])},
 ]
 _FUNCS = {"list_work": list_work, "get_work": get_work, "list_workers": list_workers,
-          "request_review": request_review, "cancel": cancel}
+          "request_review": request_review, "cancel": cancel, "start_work": start_work, "answer": answer,
+          "setup_status": setup_status}
 _ARGS = {t["name"]: (set(t["inputSchema"]["properties"]), set(t["inputSchema"]["required"])) for t in TOOLS}
+_TYPES = {t["name"]: {k: v["type"] for k, v in t["inputSchema"]["properties"].items()} for t in TOOLS}
 #: The tools that act; they're told who asked, and record it.
-_WRITES = frozenset({"request_review", "cancel"})
+_WRITES = frozenset({"request_review", "cancel", "start_work", "answer"})
+
+
+def _typed(value: Any, kind: str) -> bool:
+    if kind == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    return isinstance(value, str)
 
 
 def call_tool(housed: list[Housed], github: GitHub, name: str, args: Any, by: str = "operator") -> tuple[str, bool]:
@@ -710,8 +1208,11 @@ def call_tool(housed: list[Housed], github: GitHub, name: str, args: Any, by: st
     if not isinstance(args, dict):
         return "arguments must be an object", True
     allowed, required = _ARGS[name]
-    if set(args) - allowed or required - set(args) or not all(isinstance(v, str) for v in args.values()):
-        return f"{name} takes string arguments {sorted(allowed)}, requires {sorted(required)}", True
+    types = _TYPES[name]
+    if set(args) - allowed or required - set(args) or not all(_typed(v, types[k]) for k, v in args.items()):
+        shown = ", ".join(f"{k} ({types[k]})" for k in sorted(allowed))
+        needs = f"; it requires {', '.join(sorted(required))}" if required else ""
+        return f"{name} takes {shown}{needs}", True
     try:
         extra = {"by": by} if name in _WRITES else {}
         return json.dumps(_FUNCS[name](housed, github, **args, **extra)), False

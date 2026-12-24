@@ -42,7 +42,7 @@ def test_serve_is_rendered_with_its_token_github_and_a_read_only_pod_role(tmp_pa
     assert env["HTTPS_PROXY"]["value"].startswith("http://egress-proxy.")
     mounts = {m["mountPath"]: m for m in c["volumeMounts"]}
     assert mounts["/data"]["readOnly"] is True
-    # ... but serve/ is writable: request_review records its runs there, and the caps count them.
+    # ... but serve/ is writable: request_review, start_work and answer record what they do there; the review and work caps count the first two.
     log = Housed(load(set_file(tmp_path, release, extra=SERVE_TABLE)), StateDir("fates", Path("/data"))).review_log
     w = mounts[str(log.parent)]
     assert w["subPath"] == "fates/serve" and not w.get("readOnly")

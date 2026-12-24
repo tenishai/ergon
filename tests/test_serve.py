@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from ergon import serve
+from ergon.config import ServeConfig
 from ergon.state import Holder, StateDir
 
 NOW = datetime.now(UTC).replace(microsecond=0)
@@ -134,7 +135,7 @@ AGENTS = ("temperance", "prudence", "wright-a", "wright-b")
 
 def make_set(name="wright", deploy=None):
     return SimpleNamespace(name=name, agents=tuple(SimpleNamespace(name=a) for a in AGENTS),
-                           deploy=deploy, cabal_port=7400)
+                           deploy=deploy, cabal_port=7400, serve=ServeConfig())
 
 
 def make_state(tmp_path, name, cabal_url, token="op-token"):
@@ -408,7 +409,8 @@ def test_mcp_initialize_list_and_call(world):
         assert http(base + "/mcp", {"jsonrpc": "2.0", "method": "notifications/initialized"}, auth) == (202, None)
         code, body = http(base + "/mcp", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, auth)
         assert [t["name"] for t in body["result"]["tools"]] == ["list_work", "get_work", "list_workers",
-                                                             "request_review", "cancel"]
+                                                             "request_review", "cancel", "start_work", "answer",
+                                                             "setup_status"]
         code, body = http(base + "/mcp", {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                                           "params": {"name": "list_work", "arguments": {}}}, auth)
         res = body["result"]

@@ -32,6 +32,16 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   table limits them: which repos (`review_repos`, none by default), how many reviews may be open at
   once (`max_open_reviews`, default 2) and how many may start per day (`max_reviews_per_day`,
   default 10). The server enforces the limits, not the chat model.
+- **`start_work`, `answer` and `setup_status`** MCP tools (issue 51). `start_work` gives a worker
+  named in the new `[serve] work_targets` (a wright, or `group:<name>`) a task of its own, with a
+  token budget that cabal's meter enforces; it's refused while the set's meter is off. A budget is
+  at most `max_work_budget` (default 200,000 tokens), and at most `max_open_work` (default 2) of
+  its tasks are open at once. A retry with the same `request_id` returns the first task. A send whose
+  reply was lost says so (retry with the same `request_id`, not a new one) and holds a place until cabal shows its task, looked up by its context id; `cancel`
+  with `request:<request_id>` frees the place of one that never started. `list_workers` shows each set's `work_targets`. `answer`
+  replies to a task of one of the set's agents that stopped with a question. `setup_status` says
+  what a set has and lacks (cabal, GitHub tokens, the model, repos, workers, start_work) with the
+  next step for each gap; it never returns a secret, only where one goes and whether it's there.
 - **`ergon render` runs `ergon serve`** beside a set whose set file has a `[serve]` table:
   `40-serve.yaml`, with a Service on port 8090, a ServiceAccount that may only get and list the set's pods,
   egress to cabal, the API server and `egress-proxy`, and its token from `[serve] token_secret`.

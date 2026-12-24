@@ -257,10 +257,19 @@ class ServeConfig:
     oidc_secret: str | None = None
     oidc_audiences: tuple[str, ...] = ()
     public_url: str | None = None
+    # Who `start_work` may send a task to (ergon issue 51): wright names, or group:<name> for a
+    # group of wrights; a Fate or the primus, or a group holding one, is refused. Empty allows none.
+    work_targets: tuple[str, ...] = ()
+    # The most tokens one task's budget may be (input + output, enforced by cabal's meter), and
+    # how many tasks started through `ergon serve` may be open at once.
+    max_work_budget: int = 200_000
+    max_open_work: int = 2
 
 
 _SERVE_KEYS = ("review_repos", "max_open_reviews", "max_reviews_per_day", "token_secret", "oidc_issuer",
-               "oidc_internal_url", "oidc_client_id", "oidc_secret", "oidc_audiences", "public_url")
+               "oidc_internal_url", "oidc_client_id", "oidc_secret", "oidc_audiences", "public_url",
+               "work_targets", "max_work_budget", "max_open_work")
+_WORK_TARGET = re.compile(r"^(group:)?[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 #: http(s)://host[:port][/path]: no user or password, no query or fragment, a port from 1 to 65535.
 _HTTP_URL = re.compile(r"https?://(?P<host>[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:(?P<port>\d{1,5}))?(/[^\s?#@]*)?")
 _OWNER_REPO = re.compile(r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")
@@ -279,7 +288,8 @@ def _serve_table(raw: dict) -> ServeConfig:
     if not isinstance(repos, list) or not all(isinstance(r, str) and _OWNER_REPO.match(r) for r in repos):
         raise ConfigError(f"[serve] review_repos must be a list of owner/name, got {repos!r}")
     caps = {}
-    for key, default in (("max_open_reviews", 2), ("max_reviews_per_day", 10)):
+    for key, default in (("max_open_reviews", 2), ("max_reviews_per_day", 10), ("max_work_budget", 200_000),
+                         ("max_open_work", 2)):
         v = table.get(key, default)
         if isinstance(v, bool) or not isinstance(v, int) or v < 0:
             raise ConfigError(f"[serve] {key} must be a whole number, 0 or more, got {v!r}")
@@ -315,10 +325,39 @@ def _serve_table(raw: dict) -> ServeConfig:
         missing = [k for k, v in (("oidc_secret", oidc_secret), ("public_url", urls["public_url"])) if not v]
         if missing:
             raise ConfigError(f"[serve] oidc_issuer also needs {' and '.join(missing)}")
+    targets = table.get("work_targets", [])
+    if not isinstance(targets, list) or not all(isinstance(x, str) and _WORK_TARGET.match(x) for x in targets):
+        raise ConfigError(f"[serve] work_targets must be a list of agent names or group:<name>, got {targets!r}")
     return ServeConfig(tuple(sorted(set(repos))), caps["max_open_reviews"], caps["max_reviews_per_day"],
                        declared=True, token_secret=token, oidc_issuer=urls["oidc_issuer"],
                        oidc_internal_url=urls["oidc_internal_url"], oidc_client_id=client_id, oidc_secret=oidc_secret,
-                       oidc_audiences=tuple(dict.fromkeys(audiences)), public_url=urls["public_url"])
+                       oidc_audiences=tuple(dict.fromkeys(audiences)), public_url=urls["public_url"],
+                       work_targets=tuple(sorted(set(targets))), max_work_budget=caps["max_work_budget"],
+                       max_open_work=caps["max_open_work"])
+
+
+def is_wright(agent: Agent) -> bool:
+    """An agent that takes work: not a Fate seat (its tasks come from cabal's review runs) and
+    not ergon's primus archetype (its work comes from `ergon run`). The one test for "a wright"."""
+    return not agent.fate and Path(agent.bundle).resolve() != archetype_dir("primus").resolve()
+
+
+def check_work_targets(targets: tuple[str, ...], agents: tuple[Agent, ...]) -> None:
+    """Each [serve] work_targets entry names a wright, or a group of wrights only (is_wright)."""
+    wrights = {a.name for a in agents if is_wright(a)}
+    groups: dict[str, set[str]] = {}
+    for a in agents:
+        if a.group:
+            groups.setdefault(a.group, set()).add(a.name)
+    for target in targets:
+        group = target.removeprefix("group:")
+        members = groups.get(group, set()) if target.startswith("group:") else {target}
+        if not members or not members <= {a.name for a in agents}:
+            raise ConfigError(f"[serve] work_targets: {target!r} isn't one of this set's agents or groups")
+        if not members <= wrights:
+            # A Fate's tasks come from cabal's review runs; chat asks for a review with request_review.
+            raise ConfigError(f"[serve] work_targets: {target!r} is or holds a Fate seat or the primus; "
+                              "only wrights take work")
 
 
 @dataclass(frozen=True)
@@ -739,6 +778,7 @@ def load(path: str | Path, bind_all: bool = False) -> Set:
         raise ConfigError(f"[[schedule]] needs [cabal] operator_token_ttl_s of at least {SCHEDULE_MIN_TTL_S} "
                           f"(8 days): a start can be a week away, and cabal refuses one after the login "
                           f"expires; got {s.operator_token_ttl_s}")
+    check_work_targets(s.serve.work_targets, s.agents)
     if cc_path and not s.has_claude_code:
         raise ConfigError(f"{path}: [claude_code] config is set but no agent has engine = \"claude-code\"")
     ports = s.ports()
