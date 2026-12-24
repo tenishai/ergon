@@ -76,7 +76,9 @@ plan, and you never ask for or pass a token: tokens are entered on the plan's pa
 say they approved, call plan_status and report what it says. Once developers are installed, work is
 given to them with ergon's own tools (list_workers, then start_work with a brief and a token budget),
 not these; each task is held to its budget (on Claude Code, for the calls it sends through cabal's
-meter), and a few run at once."""
+meter), and a few run at once. The developers can clone and push, but have no GitHub token: they can't
+read a private repo's issues or open a pull request. Put the issue's text in the brief (ask the person
+for it), and tell them to open the pull request from the branch the developer pushes."""
 
 
 def _schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
@@ -188,7 +190,9 @@ def home_page(helper: Helper, who: str | None) -> bytes:
                      f"health check to {E(st['repos'][0] if st['repos'] else 'our repo')}&rdquo;. Each task gets a token budget, at most "
                      f"{sv.max_work_budget:,}, and cabal stops it when the budget is spent (on Claude Code, for the calls it sends through cabal's meter); "
                      f"at most {sv.max_open_work} tasks from Chat are open at once. Follow them on the "
-                     "<a href='/work'>Work page</a>.</p>")
+                     "<a href='/work'>Work page</a>.</p>"
+                     "<p>A developer pushes a branch; you open the pull request from it. It can't read a private "
+                     "repo's issues, so paste the issue's text into your request.</p>")
     else:
         body = "<p>ergon is not installed. Ask in Chat, for example &ldquo;can we set up ergon?&rdquo;</p>"
     if st["open_plan"]:

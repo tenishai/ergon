@@ -132,7 +132,8 @@ done
 
 ## 7. Ask for a review
 
-Open a small PR in one of your watched repos and add the `ready-for-review` label. Within a
+Open a small PR in one of your watched repos and add the `ready-for-review` label (a new repo doesn't
+have it; create it once, under Issues, Labels). Within a
 minute cabal picks it up and runs the round: Constance checks the diff's claims are consistent, Temperance checks what it
 adds is true, and Prudence reviews it (running its tests in a sandboxed pod) and posts
 her review on the PR as your reviewer account. A round takes from a few minutes to half an hour.

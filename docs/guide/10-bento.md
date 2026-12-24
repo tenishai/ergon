@@ -34,6 +34,11 @@ setup helper has a third, `ergon-setup`, which bento makes). It shares bento's k
 and, if you like, its model. kobo's sidebar has a **Work** link to ergon's Work page, and Chat gets
 ergon's tools: see what's in progress, ask for a review, give a developer work.
 
+The developers have the repo's deploy key and no GitHub token, so they clone and push, and that's
+all. Paste an issue's text into your request, because they can't read a private repo's issues. When
+the developer has pushed its branch, open the pull request yourself and label it `ready-for-review`. A
+new repo doesn't have that label; create it once, under Issues, Labels.
+
 To put the reviewers in by hand instead, on your Claude login, follow
 [11 First install](11-first-install.md).
 

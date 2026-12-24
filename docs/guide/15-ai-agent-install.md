@@ -92,13 +92,16 @@ covers the rest.
 
 ## 4. Using it
 
-- **A review:** label a pull request `ready-for-review`. In a bento, Prudence posts the verdict on
+- **A review:** label a pull request `ready-for-review`. A new repo doesn't have that label: have the
+  person create it once (Issues, Labels, or `gh label create ready-for-review`). In a bento, Prudence posts the verdict on
   GitHub. On their machine she posts it only if the set was made with posting on.
 - **Seeing the work:** in a bento, Chat's ergon tools (`ergon serve`) show the work in flight and
   what needs the person. On their machine, `ergon status`.
 - **Code written, in a bento:** ask a developer through Chat's ergon tools: `list_workers`, then
   `start_work` with the worker (`group:developers` picks a free one), a brief, a token budget and
-  a `request_id` you make up. Each task is held to its budget by cabal's token meter, which the
+  a `request_id` you make up. The developers have a deploy key and no GitHub token: put an issue's
+  text in the brief, since they can't read a private repo's issues, and have the person open the pull
+  request from the branch the developer pushes. Each task is held to its budget by cabal's token meter, which the
   helper turns on for a set with developers. At most 200,000 tokens per task, and 2 tasks from
   Chat open at once (`[serve] max_work_budget` and `max_open_work`). Follow it with `get_work`
   or on the Work page. On Claude Code the developers still run on the person's own Claude login:
