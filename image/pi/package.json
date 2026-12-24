@@ -1,8 +1,11 @@
 {
   "name": "ergon-wright-pi",
   "private": true,
-  "description": "pi, the wright seats' coder engine (daedalus engines/pi.py), pinned with its whole dependency tree by package-lock.json. Change the version here, then run `npm install --package-lock-only --ignore-scripts` in this folder.",
+  "description": "pi, the wright seats' coder engine (daedalus engines/pi.py), pinned with its whole dependency tree by package-lock.json. Change the version here, then run `npm install --package-lock-only --ignore-scripts` in this folder. `overrides` lifts a pinned dependency past a security fix pi hasn't taken yet; drop each entry once pi's own pin reaches it.",
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.11.0"
+  },
+  "overrides": {
+    "semver": "7.8.6"
   }
 }
