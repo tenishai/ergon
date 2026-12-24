@@ -95,7 +95,9 @@ is never accepted by the other.
 ## What approving does
 
 1. **Install with a token:** the token is checked against GitHub's `GET /user`, which gives the
-   login Prudence posts as. It goes into Secret `<set>-github` (key `token`) and is never written to
+   login Prudence posts as, and against each repo of the plan. A token that can't see a repo, or a
+   classic one with no `repo` scope, is refused with the reason: nothing is stored, and the plan stays
+   open. A good one goes into Secret `<set>-github` (key `token`) and is never written to
    disk.
 2. **Developers asked for:** the push key was made when the plan was proposed, one ed25519 key per
    set, kept for later plans. The page shows its public half.
