@@ -11,16 +11,23 @@ You need nothing from the people who build ergon; everything below is public.
 | A bento | [In a bento](#2-in-a-bento-ask-the-setup-helper): you propose, they approve on a page. Offers the box's own model or their Claude login |
 | Only their own machine, and Claude Code | [On their machine](#3-on-their-machine) |
 
-Check for a bento with `kubectl -n ergon-setup get deploy ergon-setup`. If it answers, use the bento.
+Check for a bento with `docker exec bento kubectl -n ergon-setup get deploy ergon-setup`. If it answers, use the bento.
 
 If they want only local models and have no bento, tell them so plainly: `ergon init` writes agents
 that run on Claude Code, and the bento is the way to run ergon on a local model today.
 
 ## 2. In a bento: ask the setup helper
 
-The bento runs a setup helper with an MCP server. Chat (Open WebUI) is already connected to it. To
-reach it from Claude Code instead, add it as an HTTP MCP server at
-`http://<the bento's address>/work/setup/mcp`, with the bearer token from the bento's settings.
+The bento runs a setup helper with an MCP server, and bento connects Chat (Open WebUI) to it. To
+use Claude Code instead, on the bento's own machine, on a box with no sign-in:
+
+```sh
+claude mcp add --transport http ergon-setup http://127.0.0.1:8080/work/setup/mcp \
+  --header "Authorization: Bearer $(docker exec bento kubectl -n ergon-setup get secret ergon-setup-keys -o jsonpath='{.data.token}' | base64 -d)"
+```
+
+The helper answers on that address only from the box's own machine. On a box with sign-in there's
+no token for Claude Code yet, so the person asks in Chat.
 
 1. Call `setup_status`. Don't guess what's installed.
 2. Ask the person which repos, how many developers (a couple means 2), and which engine: **the box's
@@ -31,7 +38,7 @@ reach it from Claude Code instead, add it as an HTTP MCP server at
    they didn't say; the page asks for it.
 4. Give them the exact link it returns, and say in one sentence what the plan does. Then wait.
 5. On the page they enter a GitHub token. With no sign-in on the box, they also need the one-time
-   code from `kubectl -n ergon-setup logs deploy/ergon-setup`. **Never ask for the token in chat,
+   code from `docker exec bento kubectl -n ergon-setup logs deploy/ergon-setup`. **Never ask for the token in chat,
    and never handle it.** If they paste one into chat anyway, tell them to revoke it and make a new
    one.
 6. When they say it's approved, call `plan_status` and report its steps.
@@ -41,7 +48,7 @@ The page also shows two things for the person to do:
 - **The push key**, if they asked for developers. They add it to each repo as a deploy key with
   write access (repo Settings, Deploy keys).
 - **On Claude Code**, one sign-in per seat:
-  `kubectl -n ergon exec -it deploy/<seat> -- claude auth login`. Add `--console` to bill an
+  `docker exec -it bento kubectl -n ergon exec -it deploy/<seat> -- claude auth login`. Add `--console` to bill an
   Anthropic API account instead of a Claude subscription. The sign-in is theirs to do; you can't
   do it for them.
 
