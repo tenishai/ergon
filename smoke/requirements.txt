@@ -5,6 +5,6 @@
 # names one set of bytes.
 tenish-techne[vectors,security]==0.20.0
 tenish-cabal[memory]==0.7.1
-tenish-daedalus[techne,a2a,claude-code]==0.18.0
-tenish-kobo==0.3.86
+tenish-daedalus[techne,a2a,claude-code]==0.19.1
+tenish-kobo==0.3.137
 joserfc==1.8.0

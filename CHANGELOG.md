@@ -56,6 +56,9 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Changed
 
+- ergon pins daedalus 0.19.1 (was 0.18.0) and kobo 0.3.137 (was 0.3.86) (issue 89). No set or bundle
+  change is needed. An agent on a LiteLLM model can now open tools on demand (`tools.defer_over` in its
+  bundle), which is off unless you set it.
 - The wright image's pi is 1.11.0, up from 1.10.0 (PR 56, with minimatch
   11.0.13); a pi wright on it passed a live task.
 - A rendered Claude Code Fate's config dir is scrubbed of anything Claude Code would load: down to
