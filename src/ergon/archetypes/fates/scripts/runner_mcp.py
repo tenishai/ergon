@@ -7,7 +7,8 @@ variables under its own prefix, so one server process serves one seat:
 
   <P>_RUNNER        JSON list, the command prefix for scripts/runner-exec, e.g.
                     ["sudo", "-n", "-u", "runner", "/opt/ergon-fates/runner-exec"].
-                    Commands then run as a user with no credentials (issue 211).
+                    Commands then run as a user with no credentials (issue 211). Set to anything
+                    else, run() refuses every command; the same goes for <P>_COMMANDS.
   <P>_LOCAL_RUNNER  "1": with no <P>_RUNNER, run runner-exec from this repo as the seat's own
                     user, in a scratch workspace. Not a boundary: the command can read
                     whatever the seat can. For a launcher with no separate runner.
@@ -64,11 +65,21 @@ class Runner:
         return os.environ.get(f"{self.p}_{name}", "").strip()
 
     def _json_list(self, name: str) -> list[str]:
+        """The setting as a list, [] when it is unset or can't be read (unusable() tells them apart)."""
         try:
             value = json.loads(self.env(name) or "[]")
         except ValueError:
             return []
-        return [str(a) for a in value] if isinstance(value, list) else []
+        return value if isinstance(value, list) and all(isinstance(a, str) for a in value) else []
+
+    def unusable(self) -> str | None:
+        """The name of a list setting that is set and isn't a JSON list of strings, or None. Left
+        alone, a mistyped <P>_RUNNER would run commands as the seat's own user, and a mistyped
+        <P>_COMMANDS would allow any program."""
+        for name in ("RUNNER", "COMMANDS"):
+            if not self._json_list(name) and "".join(self.env(name).split()) not in ("", "[]"):
+                return f"{self.p}_{name}"
+        return None
 
     def separate(self) -> list[str]:
         """The prefix for a runner that is another user (<P>_RUNNER), or []."""
@@ -135,6 +146,8 @@ class Runner:
         return None
 
     def run(self, argv: list[str], cwd: str = ".", timeout: int = 300, workspace: str = "") -> str:
+        if bad := self.unusable():
+            return f"Not run: {bad} must be a JSON list of strings, so no command may run."
         prefix = self.prefix()
         if not prefix:
             return "Not run: this seat has no runner (no separate user, and no local one), so no command may run."

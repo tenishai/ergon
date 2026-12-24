@@ -113,7 +113,9 @@ they all run as the operator's Unix user, so anything that user can read (the Gi
 Claude Code login) is in reach of a prompt injection in a diff, unless `[fates] runner` names a user
 that holds none of it. Give the token only the repos and permissions above, with an expiry. The Fates
 image has such a user. On Kubernetes, with `runner = "pod"`, each Fate's runner pod has no network and no
-credentials, and each seat sees only its own part of the volume (see [08](08-ergon-on-kubernetes.md)).
+credentials, and each seat sees only its own part of the volume (see
+[08](08-ergon-on-kubernetes.md)). With no network, Prudence can't install a project's packages: she
+runs the tests that need none, and says in her review what she only traced by hand.
 
 ## The Fates image
 

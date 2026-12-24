@@ -4,7 +4,7 @@ These are the three review seats, Prudence, Temperance and Constance, as daedalu
 plus the scripts cabal's review engine runs to prepare each seat's workspace. A set file
 runs them with `[fates] agents = "builtin"`, or with no `agents` key at all (ergon issue 178).
 
-Copied from tenishai/agents at main, commit e816ea43b48c3b4bc59cf7b3a0bd98ab8525b64e
+Copied from tenishai/agents at main, commit 8236dade7c625706a4fe7c0c96ac8fd1ffda0692
 (after v0.1.4), and licensed with the rest of ergon (see LICENSE at the repository root).
 
 - Only the files the daedalus path loads are here. The Claude Code seat (`launch.sh`,

@@ -12,6 +12,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   as the `runner` user, as Prudence's already did. On Kubernetes with `[fates] runner = "pod"`, each of
   the three gets its own runner pod, `runner-<seat>`, with no network, no token and gVisor. A set with no
   `runner`, such as one `ergon init` writes for `ergon up`, still runs them as your own user, on a scratch copy.
+- **A Fate's mistyped `<SEAT>_RUNNER` or `<SEAT>_COMMANDS` refuses every command** (agents pull request 329).
+  Before, the seat ran its checks as its own user, or could run any program.
 
 ### Added
 
