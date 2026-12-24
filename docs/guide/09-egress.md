@@ -26,8 +26,8 @@ only". That is the proxies' job.
 **Smokescreen** is an HTTP CONNECT proxy that checks the hostname of each connection against an
 allowlist (its ACL). A pod that may use it gets `HTTPS_PROXY`, `HTTP_PROXY` (both cases) set to
 `http://<proxy>.<namespace>.svc.cluster.local:4750` (its proxy, below), and `NO_PROXY` set to in-cluster
-names (`.svc`, `.cluster.local`, `localhost`, `127.0.0.1`) plus the set's model gateway
-addresses, which are reached directly. A client asks its proxy to `CONNECT api.github.com:443`;
+names (`.svc`, `.cluster.local`, `localhost`, `127.0.0.1`) plus the set's model gateways'
+addresses and hostnames, which are reached directly. A client asks its proxy to `CONNECT api.github.com:443`;
 Smokescreen allows it if the host is on the list and otherwise answers `407`. TLS runs end to
 end through the tunnel, so a proxy sees the hostname, never the content.
 
@@ -39,19 +39,27 @@ so it can't be used to reach the cluster's or the house network's internal servi
 
 | Pod | cabal | Seats | Model gateway | Proxy (internet) | Other |
 |---|---|---|---|---|---|
-| cabal | | its seats' ports | | yes: GitHub for the review engine | |
+| cabal | | its seats' ports | with `[cabal] meter = true`, each metered seat's | yes: GitHub for the review engine, and the two Claude hosts when it meters a Claude Code seat | |
 | render Job | | | | yes: GitHub, when `[fates] agents` names a release tag to clone (the built-in Fates need none) | |
 | register Job | its port | | | | |
-| Constance, Temperance (gateway) | its port | | yes, by IP | no | |
-| Prudence (gateway) | its port | | yes, by IP | yes: GitHub, to read the PR and post her review | the API server, with `runner = "pod"` |
+| Constance, Temperance (gateway) | its port | | yes, unless metered | no | |
+| Prudence (gateway) | its port | | yes, unless metered | yes: GitHub, to read the PR and post her review | the API server, with `runner = "pod"` |
 | Constance, Temperance (Claude Code) | its port | | none | yes: only `api.anthropic.com`, `platform.claude.com` | |
 | Prudence (Claude Code) | its port | | none | yes: GitHub, and the two Claude hosts | the API server, with `runner = "pod"` |
-| A wright (pi) | its port | | yes, by IP | yes: GitHub, plus `ssh.github.com` with a push key | |
+| A wright (pi) | its port | | yes, unless metered | yes: GitHub, plus `ssh.github.com` with a push key | |
 | A wright (Claude Code) | its port | | none | yes: GitHub, plus `ssh.github.com` with a push key, and the two Claude hosts | |
 | Prudence's runner pod | nothing | | | nothing | its namespace denies all traffic |
 
-"By IP" means `ergon render` resolves the gateway's `api_base` host and writes one `/32` rule
-per address with its port. A gateway that moves to a new address needs a render and apply.
+A gateway written by IP or hostname is reached by IP: `ergon render` resolves the gateway's `api_base` host and writes one
+`/32` rule per address with its port, and a gateway that moves to a new address needs a render and
+apply. A gateway that is a Service in the cluster (`http://<service>.<namespace>.svc[.cluster.local]:<port>/...`)
+is reached by a rule on its namespace and port instead, since a rule on a cluster IP never matches;
+it must be in another namespace than the set's, with the gateway pod's own port written.
+
+"Unless metered": with `[cabal] meter = true`, a seat on a gateway has no rule of its own to it.
+Its calls go to cabal's meter, and cabal reaches the gateway, so a task's token budget can't be
+bypassed. A Claude Code seat keeps its proxy to the Claude hosts, which its login needs, so it
+could reach the Claude API around the meter.
 
 ## The allowlists
 
@@ -62,9 +70,9 @@ only the ones a set's pods use. Each has its own ConfigMap (`acl.yaml`, one `def
 
 | Proxy | Clients | Hosts |
 |---|---|---|
-| `egress-proxy` | cabal, the render Job, `ergon serve`, Prudence on a gateway, the pi wrights | GitHub: `[deploy] proxy_allow`, plus `ssh.github.com` when a pi wright has `ssh_key` |
+| `egress-proxy` | cabal (unless it meters a Claude Code seat), the render Job, `ergon serve`, Prudence on a gateway, the pi wrights | GitHub: `[deploy] proxy_allow`, plus `ssh.github.com` when a pi wright has `ssh_key` |
 | `egress-proxy-claude` | a Fate on Claude Code other than Prudence | `api.anthropic.com` (the API) and `platform.claude.com` (Claude sign-in and token refresh) |
-| `egress-proxy-github-claude` | Prudence on Claude Code, the Claude Code wrights | both, plus `ssh.github.com` when a Claude Code wright has `ssh_key` |
+| `egress-proxy-github-claude` | Prudence on Claude Code, the Claude Code wrights, and cabal when it meters a Claude Code seat | both, plus `ssh.github.com` when a Claude Code wright has `ssh_key` |
 
 `[deploy] proxy_allow` defaults to `github.com`, `api.github.com` and `codeload.github.com`. A
 wright with `ssh_key` uses git over SSH on port 443, through its proxy with `nc -X connect`.
@@ -104,7 +112,8 @@ What we've seen refused so far, and why it is fine to leave refused:
   its bundle's server `env`, or it connects directly and is refused. Prudence's bundle does this
   for her GitHub tools; without it she couldn't post reviews.
 - **Prudence and the wrights on Claude Code reach both lists.** One `HTTPS_PROXY` serves both
-  GitHub and Claude Code, so their proxy allows both.
+  GitHub and Claude Code, so their proxy allows both. So does cabal's when it meters a Claude Code
+  seat: it needs GitHub for reviews and the Claude API for the seat's calls.
 - **The hostname is the only check.** A pod allowed `api.github.com` can make any GitHub API call
   its token permits. The token's own scope is what limits it.
 - **DNS is open.** Every pod can query kube-dns, which forwards upstream, so a pod can still leak

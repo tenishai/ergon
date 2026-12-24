@@ -24,17 +24,21 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
 - cabal, and one Deployment and Service per seat in the profile. A seat's pod mounts only its
   own Secrets and accepts connections only from cabal (an ingress NetworkPolicy);
 - egress (05-egress.yaml): denied for every pod but DNS, then opened per role. Seats reach cabal
-  and their model gateway; Prudence also her proxy and the API server; a wright and a Claude
-  Code seat also their proxy; cabal the seats and its proxy; the render Job its proxy. A proxy
-  (Smokescreen) is the only
-  way to the internet, one per allowlist (ergon issue 46): `egress-proxy` allows only [deploy]
-  proxy_allow, plus ssh.github.com when a pi wright has a push key, for cabal, the render Job,
-  serve, Prudence on a gateway and the pi wrights; `egress-proxy-claude` only CLAUDE_HOSTS, for a
-  Claude Code Fate other than Prudence; `egress-proxy-github-claude` both, plus ssh.github.com when
-  a Claude Code wright has a push key, for Prudence and the wrights on Claude Code (ergon
-  issue 45). Each proxy and each wright carry a hash of their ConfigMap, so a change rolls them
+  and their model gateway (with the meter, cabal reaches the gateway instead); Prudence also her proxy and the API server; a wright and a Claude
+  Code seat also their proxy; cabal the seats and its proxy (and, with the meter, the metered
+  seats' gateways); the render Job its proxy. A proxy (Smokescreen) is the only way to the
+  internet, one per allowlist (ergon issue 46): `egress-proxy` allows only [deploy] proxy_allow,
+  plus ssh.github.com when a pi wright has a push key, for cabal (unless it meters a Claude Code
+  seat), the render Job, serve, Prudence on a gateway and the pi wrights; `egress-proxy-claude`
+  only CLAUDE_HOSTS, for a Claude Code Fate other than Prudence; `egress-proxy-github-claude`
+  both, plus ssh.github.com when a Claude Code wright has a push key, for Prudence and the wrights
+  on Claude Code, and for cabal when it meters a Claude Code seat (ergon issue 45). Each proxy and each wright carry a hash of their ConfigMap, so a change rolls them
   (Smokescreen reads its ACL only at start). DNS to kube-dns stays open to every pod, and kube-dns
   forwards upstream, so a pod can still leak data in DNS queries;
+- with `[cabal] meter = true`: each Claude Code seat and each seat with a model reaches its model
+  through cabal's meter, with its own key from `<set>-meter-<seat>` (made once by `ergon apply`);
+  cabal's start adds each seat's key hash to its identity.toml, and cabal may reach those seats'
+  gateways and, for Claude Code, the Claude API through `egress-proxy-github-claude`;
 - with `[fates] runner = "pod"`: Prudence's ServiceAccount, the `<namespace>-runners` namespace
   (deny-all networking), RBAC that lets her create pods there but get, delete and exec only
   `runner-prudence` (RBAC can't limit create by name), an admission policy holding every pod
@@ -52,6 +56,7 @@ import json
 import logging
 import posixpath
 import re
+import shlex
 import socket
 import tomllib
 from urllib.parse import urlsplit
@@ -61,7 +66,7 @@ from . import githooks
 from .config import BIND_ALL, DEFAULT_DISPATCH_TIMEOUT_S, Agent, ConfigError, Set, bundle_spec
 from .fates import DEFAULT_MODELS, RUNNER_POD_CLIENT, SEATS, bundle_dir
 from .state import StateDir
-from .suite import ISSUER, _toml_value, agent_audience, identity_toml, toml_key, toml_tables
+from .suite import ANTHROPIC_API, ISSUER, _toml_value, agent_audience, identity_toml, toml_key, toml_tables
 
 log = logging.getLogger(__name__)
 
@@ -87,7 +92,7 @@ PROXY = "egress-proxy"
 #: different allowlists without a certificate per pod. Instead each allowlist gets its own proxy
 #: (ergon issue 46): GitHub for cabal, the render Job, serve, Prudence on a gateway and the pi
 #: wrights; Claude for a Claude Code Fate other than Prudence; both for Prudence and the wrights
-#: on Claude Code.
+#: on Claude Code, and for cabal when it meters a Claude Code seat (proxy_of).
 #: Only a proxy with clients is rendered.
 PROXY_CLAUDE = f"{PROXY}-claude"
 PROXY_BOTH = f"{PROXY}-github-claude"
@@ -127,6 +132,9 @@ def secret_names(s: Set, chosen: list[Agent]) -> dict[str, str]:
     if s.serve.declared and s.serve.oidc_issuer:
         out[serve_oidc_secret(s)] = f"client-secret: ergon serve's sign-in client secret (secrets/{s.serve.oidc_secret})"
         out[serve_session_secret(s)] = "key: signs the Work page's cookies (made once, never replaced)"
+    for a in chosen:
+        if metered(s, a):
+            out[meter_secret(s, a)] = f"key: {a.name}'s key to cabal's token meter (made once, never replaced)"
     return out
 
 
@@ -156,6 +164,32 @@ def provider_service(url: str) -> tuple[str, int] | None:
     if not m or not 1 <= int(m["port"]) <= 65535:
         return None
     return m["ns"], int(m["port"])
+def meter_secret(s: Set, a: Agent) -> str:
+    return f"{s.name}-meter-{a.name}"
+
+
+def metered(s: Set, a: Agent) -> bool:
+    """Whether a seat's model calls go through cabal's meter, as under `ergon up`
+    (Suite.metered): a Claude Code seat, or one with a model."""
+    return s.meter and (a.engine == "claude-code" or a.model is not None)
+
+
+#: <service>.<namespace>.svc[.cluster.local]: a Service in the cluster, by name.
+_SVC_HOST = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?\.(?P<ns>[a-z0-9]([-a-z0-9]*[a-z0-9])?)\.svc(\.cluster\.local)?")
+
+
+def _peer(kind: str, peer: str) -> dict:
+    """A network rule's peer: an address block, or every pod in a namespace."""
+    if kind == "ns":
+        return {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": peer}}}
+    return {"ipBlock": {"cidr": peer}}
+
+
+#: A metered seat's key, from its Secret; the seat's base URL names it as $(ERGON_METER_KEY), which
+#: Kubernetes fills from this variable, so it must come first in the seat's env.
+METER_KEY_VAR = "ERGON_METER_KEY"
+#: Where a pi wright's models.json holds the meter key until its seat fills it in at start.
+METER_KEY_MARK = "@ERGON_METER_KEY@"
 
 
 def ssh_secret(s: Set, a: Agent) -> str:
@@ -167,8 +201,6 @@ def _check(s: Set, chosen: list[Agent]) -> None:
         raise ConfigError(f"{s.path}: `ergon render` needs a [deploy] table (at least image = \"...\")")
     if not chosen:
         raise ConfigError(f"{s.path}: the profile picks no agents")
-    if s.meter:
-        raise ConfigError("[cabal] meter: `ergon render` doesn't render the token meter yet")
     if s.fates is None or not s.fate_seats():
         # The render Job runs `ergon fates`, which refuses a set with no Fate, so a wrights-only
         # set would apply a Job that always fails.
@@ -445,7 +477,38 @@ class Render:
             review["prepare_command"] = ["sh", "-c", _SCRUB_REVIEW, "scrub", seat_dir,
                                          *review["prepare_command"]]
         return identity_toml(self.s, BIND_ALL, f"# Rendered by `ergon render` for set {self.s.name}.\n",
-                             review, groups)
+                             review, groups, self.meter_table() if self.s.meter else None)
+
+    # --- the token meter (tenishai/cabal issue 394) ------------------------------------------
+    def metered_seats(self) -> list[Agent]:
+        return [a for a in self.chosen if metered(self.s, a)]
+
+    def meter_table(self) -> dict:
+        """cabal's [meter] without its agents: their keys exist only in the cluster (`ergon apply`
+        makes them), so cabal's start appends each agent's table with its key's SHA-256."""
+        table: dict = {"enabled": True}
+        if self.s.meter_task_budget is not None:
+            table["task_budget"] = self.s.meter_task_budget
+        if self.s.meter_root_budget is not None:
+            table["root_budget"] = self.s.meter_root_budget
+        return table
+
+    def meter_upstream(self, a: Agent) -> str:
+        return ANTHROPIC_API if a.engine == "claude-code" else self.s.models[a.model_source or ""].api_base or ""
+
+    def meter_base(self) -> str:
+        return f"{self.cabal_url}/meter/$({METER_KEY_VAR})"
+
+    def meter_steps(self, identity: str) -> list[str]:
+        """Shell steps for cabal's start: one [meter.agents] table per metered seat, from its key
+        (CABAL_METER_KEY_<n>), which is hashed here and never written down."""
+        steps = []
+        for n, a in enumerate(self.metered_seats()):
+            head = f"[meter.agents.{toml_key(a.name)}]"
+            up = f"upstream = {_toml_value(self.meter_upstream(a), 'a meter upstream')}"
+            steps.append(f"printf '%s\\n%s\\nkey_sha256 = \"%s\"\\n' {shlex.quote(head)} {shlex.quote(up)} "
+                         f"\"$(printf %s \"$CABAL_METER_KEY_{n}\" | sha256sum | cut -c1-64)\" >> {identity}")
+        return steps
 
     def cabal(self) -> list[dict]:
         s, home = self.s, str(self.state.cabal_home)
@@ -457,8 +520,12 @@ class Render:
             var = (s.cabal_review or {}).get("github_token_env", "CABAL_GITHUB_TOKEN")
             env.append(_secret_env(var, self.github, "token"))
         env += self.proxy_env("cabal")
-        cmd = (f"mkdir -p {home} && cp /config/identity.toml {home}/identity.toml && rm -f {home}/bootstrap_code "
-               f"&& exec cbl daemon up --host {BIND_ALL} --port {s.cabal_port} --config {home}/identity.toml")
+        for n, a in enumerate(self.metered_seats()):
+            env.append(_secret_env(f"CABAL_METER_KEY_{n}", meter_secret(s, a), "key"))
+        steps = [f"mkdir -p {home}", f"cp /config/identity.toml {home}/identity.toml", f"rm -f {home}/bootstrap_code",
+                 *self.meter_steps(f"{home}/identity.toml"),
+                 f"exec cbl daemon up --host {BIND_ALL} --port {s.cabal_port} --config {home}/identity.toml"]
+        cmd = " && ".join(steps)
         labels = {"app": "cabal", SET_LABEL: s.name}
         return [
             {"apiVersion": "v1", "kind": "ConfigMap", "metadata": _meta(self.config, self.ns),
@@ -544,7 +611,9 @@ class Render:
 
     def seat_env(self, a: Agent) -> list[dict]:
         s = self.s
-        env = [{"name": "TECHNE_HOME", "value": str(self.state.home(a.name))},
+        meter = metered(s, a)
+        env = [_secret_env(METER_KEY_VAR, meter_secret(s, a), "key")] if meter else []
+        env += [{"name": "TECHNE_HOME", "value": str(self.state.home(a.name))},
                {"name": "ERGON_SET", "value": s.name},
                {"name": "ERGON_AGENT", "value": a.name},
                {"name": "ERGON_GROUP", "value": a.group or ""},
@@ -559,12 +628,16 @@ class Render:
             # (childenv.NEVER).
             env += [{"name": "CLAUDE_CONFIG_DIR", "value": str(claude_dir(self.state, a.name))},
                     {"name": CLAUDE_QUIET, "value": "1"}]
+            if meter:
+                # Through cabal's meter, which forwards each call unchanged, login included.
+                env.append({"name": "ANTHROPIC_BASE_URL", "value": self.meter_base()})
         src = s.models.get(a.model_source or "")
         if a.model and src:
             model_id = a.model.split("/", 1)[1]
+            base = self.meter_base() if meter else src.api_base
             env += [{"name": "ERGON_MODEL", "value": f"openai/{model_id}"},
-                    {"name": "ERGON_MODEL_API_BASE", "value": src.api_base},
-                    {"name": "OPENAI_API_BASE", "value": src.api_base}]
+                    {"name": "ERGON_MODEL_API_BASE", "value": base},
+                    {"name": "OPENAI_API_BASE", "value": base}]
             if src.key_file:
                 env += [_secret_env(v, f"{s.name}-model-{src.name}", "key") for v in MODEL_KEY_VARS]
         if a.name in self.proxy_clients():
@@ -572,10 +645,13 @@ class Render:
         return env
 
     # --- egress: denied by default (ergon render design, "Seats and isolation") ----------
-    def _gateways(self) -> dict[str, list[tuple[str, int]]]:
-        """Each chosen seat's model gateway as (ip/32, port). A hostname is resolved now, at
-        render time, and the addresses are written into the policy."""
-        out: dict[str, list[tuple[str, int]]] = {}
+    def _gateways(self) -> dict[str, list[tuple[str, str, int]]]:
+        """Each chosen seat's model gateway as (kind, peer, port): ("ip", "<ip>/32", port), or
+        ("ns", "<namespace>", port) for a Service in the cluster. A Service is matched by its
+        namespace, not its cluster IP: a network rule sees the address after it is rewritten to
+        the pod's, so a rule on the cluster IP never matches (k3s). Any other hostname is resolved
+        now, at render time, and the addresses are written into the policy."""
+        out: dict[str, list[tuple[str, str, int]]] = {}
         for a in self.chosen:
             src = self.s.models.get(a.model_source or "")
             if not (a.model and src):
@@ -583,6 +659,16 @@ class Render:
             u = urlsplit(src.api_base)
             port = u.port or (443 if u.scheme == "https" else 80)
             host = u.hostname or ""
+            svc = _SVC_HOST.fullmatch(host)
+            if svc:
+                if u.port is None:
+                    raise ConfigError(f"[models.{src.name}] api_base names a Service; write its port, and make it "
+                                      "the gateway pod's own port, since the network rule matches the pod's")
+                if svc["ns"] == self.ns:
+                    raise ConfigError(f"[models.{src.name}] api_base names a Service in the set's own namespace; "
+                                      "the gateway must run in another one")
+                out[a.name] = [("ns", svc["ns"], port)]
+                continue
             try:
                 addrs = [str(ipaddress.IPv4Address(host))]
             except ValueError:
@@ -593,12 +679,25 @@ class Render:
                                       "the egress policy needs its address") from e
                 log.warning("[models.%s] api_base %s resolved to %s at render time; render again if it moves",
                             src.name, host, ", ".join(addrs))
-            out[a.name] = [(f"{ip}/32", port) for ip in addrs]
+            out[a.name] = [("ip", f"{ip}/32", port) for ip in addrs]
         return out
 
+    def gateway_hosts(self) -> list[str]:
+        """The gateways' hosts as written, for NO_PROXY: a client that matches NO_PROXY by name
+        would otherwise send a call to a named gateway through the egress proxy, which refuses
+        private addresses."""
+        return sorted({urlsplit(self.s.models[a.model_source].api_base).hostname or ""
+                       for a in self.chosen if a.name in self.gateways} - {""})
+
+    def direct_gateways(self, a: Agent) -> list[tuple[str, str, int]]:
+        """The gateway a seat may reach itself: none for a metered seat, whose calls must go
+        through cabal's meter, so its budget can't be bypassed by calling the gateway directly."""
+        return [] if metered(self.s, a) else self.gateways.get(a.name, [])
+
     def proxy_clients(self) -> list[str]:
-        """The pods (by app label) that reach the internet, all through a proxy: cabal and
-        the render Job (GitHub), `ergon serve` (GitHub, for PR state and heads), Prudence
+        """The pods (by app label) that reach the internet, all through a proxy: cabal (GitHub,
+        and CLAUDE_HOSTS as well when it meters a Claude Code seat), the render Job (GitHub),
+        `ergon serve` (GitHub, for PR state and heads), Prudence
         (GitHub, to post and read), every wright (GitHub, to clone and push), and every Claude
         Code seat (CLAUDE_HOSTS; Prudence and the wrights GitHub as well), each listed once.
         proxy_of says which proxy each uses."""
@@ -611,6 +710,9 @@ class Render:
         a = next((a for a in self.chosen if a.name == client), None)
         github = a is None or a.fate == "prudence" or not a.fate  # cabal, the render Job, serve
         claude = a is not None and a.engine == "claude-code"
+        if client == "cabal":
+            # The meter forwards a Claude Code seat's calls to the Claude API.
+            claude = any(m.engine == "claude-code" for m in self.metered_seats())
         return PROXY_BOTH if github and claude else PROXY_CLAUDE if claude else PROXY
 
     def proxies(self) -> dict[str, list[str]]:
@@ -623,7 +725,9 @@ class Render:
     def proxy_env(self, client: str) -> list[dict]:
         url = f"http://{self.proxy_of(client)}.{self.ns}.svc.cluster.local:{PROXY_PORT}"
         no_proxy = ",".join([".svc", ".cluster.local", "localhost", "127.0.0.1",
-                             *sorted({ip.split("/")[0] for g in self.gateways.values() for ip, _ in g})])
+                             *sorted({peer.split("/")[0] for g in self.gateways.values()
+                                      for kind, peer, _ in g if kind == "ip"}),
+                             *(h for h in self.gateway_hosts() if not h.endswith((".svc", ".cluster.local")))])
         return [{"name": n, "value": url} for n in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")] + \
                [{"name": n, "value": no_proxy} for n in ("NO_PROXY", "no_proxy")]
 
@@ -650,15 +754,19 @@ class Render:
                                        "ports": [{"port": 53, "protocol": "UDP"}, {"port": 53, "protocol": "TCP"}]}]),
             policy("cabal-egress", {"matchLabels": {"app": "cabal"}},
                    egress=[{"to": [{"podSelector": {"matchExpressions": [{"key": SEAT_LABEL, "operator": "Exists"}]}}],
-                            "ports": seat_ports}, to_proxy("cabal")]),
+                            "ports": seat_ports}, to_proxy("cabal"),
+                           # The meter forwards a metered seat's calls to its model gateway.
+                           *({"to": [_peer(kind, peer)], "ports": [{"port": port}]}
+                             for kind, peer, port in sorted({g for m in self.metered_seats()
+                                                             for g in self.gateways.get(m.name, [])}))]),
             policy(f"{self.job}-egress", {"matchLabels": {"app": self.job}}, egress=[to_proxy(self.job)]),
             policy(f"{self.register}-egress", {"matchLabels": {"app": self.register}},
                    egress=[{"to": [app("cabal")], "ports": [{"port": s.cabal_port}]}]),
         ]
         for a in self.chosen:
             rules: list[dict] = [{"to": [app("cabal")], "ports": [{"port": s.cabal_port}]}]
-            for cidr, port in self.gateways.get(a.name, []):
-                rules.append({"to": [{"ipBlock": {"cidr": cidr}}], "ports": [{"port": port}]})
+            for kind, peer, port in self.direct_gateways(a):
+                rules.append({"to": [_peer(kind, peer)], "ports": [{"port": port}]})
             if a.name in self.proxy_clients():
                 rules.append(to_proxy(a.name))
             if self.runner_pod and a.fate == "prudence" and self.deploy.api_server:
@@ -804,8 +912,9 @@ class Render:
         """A wright's bundle as its seat runs it: the host's files, with what only the pod
         knows rewritten. The a2a transport binds every interface (the seat's ingress policy
         admits only cabal). Under pi, the agent dir and working dir move into the seat's home,
-        pi talks to the set's gateway through a generated models.json, and the gateway key
-        is passed to pi by name. Under Claude Code, the working dir moves into the home, and
+        pi talks to the set's gateway through a generated models.json (to cabal's meter instead,
+        with the seat's meter key filled in at start, when the set has the meter), and the gateway
+        key is passed to pi by name. Under Claude Code, the working dir moves into the home, and
         the model is the bundle's own (the seat's Claude login, never a gateway). With a push key, an ssh config and GitHub's pinned host keys
         send git over SSH through the seat's proxy (proxy_of)."""
         import yaml  # as in dump()
@@ -824,8 +933,10 @@ class Render:
             pi.update(provider="gateway", agent_dir=f"{home}/pi-agent", cwd=f"{home}/work")
             pi["env"] = list(dict.fromkeys([*(pi.get("env") or []), "OPENAI_API_KEY"]))
             # pi reads apiKey "$NAME" from its environment; the seat holds the key as OPENAI_API_KEY.
+            # Metered, the seat writes its own key over METER_KEY_MARK at start (wright_seat).
+            base = f"{self.cabal_url}/meter/{METER_KEY_MARK}" if metered(self.s, a) else src.api_base
             files["models.json"] = json.dumps({"providers": {"gateway": {
-                "api": "openai-completions", "baseUrl": src.api_base, "apiKey": "$OPENAI_API_KEY",
+                "api": "openai-completions", "baseUrl": base, "apiKey": "$OPENAI_API_KEY",
                 "models": [{"id": model_id, "name": model_id}]}}}, indent=2) + "\n"
         elif a.engine == "claude-code":
             spec["engine"]["claude_code"]["cwd"] = f"{home}/work"
@@ -859,7 +970,11 @@ class Render:
                  f"mkdir -p {home}/bundle {home}/work" + (f" {home}/pi-agent" if a.engine == "pi" else ""),
                  f"for f in {BUNDLE_MOUNT}/*; do case \"${{f##*/}}\" in {'|'.join(RENDERED)}) ;; "
                  f"*) cp \"$f\" {home}/bundle/ ;; esac; done"]
-        if "models.json" in files:
+        if "models.json" in files and metered(s, a):
+            # The key is letters, digits, '-' and '_' (token_urlsafe), so it is safe in sed.
+            steps.append(f"(umask 077 && sed \"s|{METER_KEY_MARK}|${METER_KEY_VAR}|\" {BUNDLE_MOUNT}/models.json "
+                         f"> {home}/pi-agent/models.json)")
+        elif "models.json" in files:
             steps.append(f"cp {BUNDLE_MOUNT}/models.json {home}/pi-agent/models.json")
         steps.append(f"cp {BUNDLE_MOUNT}/gitconfig {home}/.gitconfig")
         steps.append(f"mkdir -p {home}/git-hooks && for n in {' '.join(githooks.NAMES)}; do "

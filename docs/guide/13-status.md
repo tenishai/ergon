@@ -62,7 +62,8 @@ repos. What stands in the way:
 - **Per-seat identities** under `ergon up`: today every agent is the operator's Unix user
   (ergon issue 26).
 - **agentgateway as the Fates' model gateway**, in place of LiteLLM. Deferred: bento's
-  agentgateway has no Claude route yet, and render reaches a gateway only by IP.
+  agentgateway has no Claude route yet. (Render now reaches a gateway that is a Service in the cluster by its
+  namespace and port, as well as one written by IP or hostname.)
 
 ## Open issues worth knowing
 

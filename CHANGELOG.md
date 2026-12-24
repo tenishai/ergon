@@ -18,6 +18,15 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   holds cluster rights; `ergon apply --namespaced-only` puts in the rest, so a namespaced
   ServiceAccount can apply a set.
 - Guide page 15: installing and using ergon for someone, written for an AI agent.
+- **`ergon render` renders the token meter** (`[cabal] meter = true`; the rest of issue 45). Each
+  Claude Code seat and each seat with a model sends its calls through cabal's meter, with a key
+  `ergon apply` makes once per seat (`<set>-meter-<seat>`). cabal hashes the keys at start, so no
+  key or hash is in a rendered file. A metered seat on a gateway has no network rule of its own to
+  the gateway, so a budget on a task, from `ergon run` or `start_work`, holds for it; a Claude Code
+  seat keeps its way to the Claude API for its login, so it could bypass the meter. A gateway
+  written as a hostname is put in `NO_PROXY`, and one that is a Service in another namespace is
+  reached by a rule on that namespace and port. cabal may reach the metered seats' gateways, and when
+  it meters a Claude Code seat it moves to `egress-proxy-github-claude` to reach the Claude API.
 - **A rendered wright can run on Claude Code**, on the operator's Claude login, as a rendered Fate
   can (issue 45). Give it `engine = "claude-code"`, no `model`, and an `engine.claude_code` table in
   its bundle. Its working dir moves into its home, its config dir is scrubbed to the login on each
@@ -98,7 +107,7 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   reach only the two Claude hosts and no longer GitHub. `egress-proxy` keeps the GitHub list for cabal, the render
   Job, `ergon serve`, Prudence on a gateway and the pi wrights; `egress-proxy-claude` serves Constance and
   Temperance on Claude Code, and `egress-proxy-github-claude` Prudence and the wrights on Claude Code
-  (issues 45 and 46).
+  (issues 45 and 46), and cabal when it meters a Claude Code seat (see the meter entry above).
 
 - `ergon serve`'s `cancel` without `set` skips a set whose cabal can't be read, as `get_work`
   does, instead of stopping there (issue 63).

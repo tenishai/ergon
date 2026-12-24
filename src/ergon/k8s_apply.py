@@ -36,6 +36,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import shlex
 import subprocess
 import sys
@@ -44,8 +45,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .config import Set
-from .k8s import (Render, dump, secret_names, seats, serve_oidc_secret, serve_secret, serve_session_secret,
-                  split, ssh_secret)
+from .k8s import (Render, dump, meter_secret, secret_names, seats, serve_oidc_secret, serve_secret,
+                  serve_session_secret, split, ssh_secret)
 from .state import StateDir
 from .work import describe
 
@@ -152,6 +153,23 @@ def secret_has(k: Kubectl, ns: str, name: str, key: str) -> bool:
     if r.returncode != 0:
         raise ApplyError(f"can't read secret {name} in {ns}: {_text(r.stderr)[-300:]}", EX_TEMPFAIL)
     return _text(r.stdout) == "yes"
+
+
+#: What a meter key may hold: secrets.token_urlsafe's alphabet, safe in a URL path and in sed.
+METER_KEY_RE = re.compile(r"[A-Za-z0-9_-]{16,256}")
+
+
+def meter_key_ok(k: Kubectl, ns: str, name: str, key: str) -> bool:
+    """Whether an existing meter Secret's key is one a seat can use. The value is read into
+    memory to check it and is never printed or put in an error."""
+    r = k.run("-n", ns, "get", f"secret/{name}", "-o", f"jsonpath={{.data.{key}}}")
+    if r.returncode != 0:
+        raise ApplyError(f"can't read secret {name} in {ns}: {_text(r.stderr)[-300:]}", EX_TEMPFAIL)
+    try:
+        value = base64.b64decode(_text(r.stdout), validate=True).decode("ascii")
+    except (ValueError, UnicodeDecodeError):
+        return False
+    return bool(METER_KEY_RE.fullmatch(value))
 
 
 def _text(b: bytes | str | None) -> str:
@@ -342,6 +360,7 @@ def secret_values(s: Set, r: Render) -> dict[str, tuple[str, bytes | None]]:
     state = StateDir(s.name)
     out: dict[str, tuple[str, bytes | None]] = {}
     ssh_keys = {ssh_secret(s, a): a.ssh_key for a in r.chosen if a.ssh_key and not a.fate}
+    meter_keys = {meter_secret(s, a) for a in r.metered_seats()}
     for name in secret_names(s, r.chosen):
         if name == f"{s.name}-cabal":
             out[name] = ("master-key", None)  # made once in apply_secrets
@@ -350,6 +369,8 @@ def secret_values(s: Set, r: Render) -> dict[str, tuple[str, bytes | None]]:
         elif name == serve_oidc_secret(s):
             v = state.read_secret(s.serve.oidc_secret or "")
             out[name] = ("client-secret", v.strip().encode() if v and v.strip() else None)
+        elif name in meter_keys:
+            out[name] = ("key", None)  # made once in apply_secrets
         elif name == f"{s.name}-github":
             v = state.read_secret(_github_file(s))
             out[name] = ("token", v.strip().encode() if v else None)
@@ -376,9 +397,21 @@ def put_secret(k: Kubectl, ns: str, name: str, key: str, value: bytes) -> None:
 
 
 def apply_secrets(k: Kubectl, s: Set, r: Render) -> None:
+    meter_keys = {meter_secret(s, a) for a in r.metered_seats()}
     for name, (key, value) in secret_values(s, r).items():
         found = exists(k, r.ns, f"secret/{name}")
-        if name in (f"{s.name}-cabal", serve_session_secret(s)):
+        if name in meter_keys:
+            if found:
+                if not meter_key_ok(k, r.ns, name, key):
+                    raise ApplyError(f"secret {name} holds no meter key of 16 to 256 letters, digits, '-' and '_' "
+                                     "(a seat writes it into a URL and its pi models.json); delete it and apply "
+                                     "again, and ergon makes a new one", 78)
+                print(f"ergon: secret {name}: kept (a meter key is never replaced)")
+            else:
+                # Letters, digits, '-' and '_': a seat writes it into a URL and its pi models.json.
+                put_secret(k, r.ns, name, key, secrets.token_urlsafe(32).encode())
+                print(f"ergon: secret {name}: made a new meter key")
+        elif name in (f"{s.name}-cabal", serve_session_secret(s)):
             cabal_key = name == f"{s.name}-cabal"
             what = "cabal's master key" if cabal_key else "the Work page's session key"
             if found and not cabal_key and not secret_has(k, r.ns, name, key):

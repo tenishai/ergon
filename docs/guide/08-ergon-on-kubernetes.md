@@ -33,7 +33,9 @@ Each seat runs on one of two model sources:
 
 - **A model gateway.** The seat names `model = "<source>/<id>"`, and the set has a
   `[models.<source>]` table with `api_base` and `key_file`. The Fates run on daedalus's LiteLLM
-  engine and wrights on pi, each with the gateway key as a Secret. Spend is per token, on the key.
+  engine and wrights on pi, each with the gateway key as a Secret. Spend is per token, on the key. With `[cabal] meter = true`,
+  each seat also has its own meter key, and its calls go through cabal. cabal meters only the seats
+  of the profile last rendered, so render a set with Fates and wrights with `--profile all`.
 - **Claude Code, on the operator's Claude login (Fates from PR 185, wrights from issue 45).** The
   seat says `engine = "claude-code"` and names no `model`. Spend counts against the plan's usage
   limits instead. See [Claude Code seats](#claude-code-seats).
@@ -66,7 +68,8 @@ ERGON_KUBECTL="docker exec -i <k3s container> kubectl" \
 - It creates the Secrets from their sources on this host: the GitHub token from the set's secrets
   dir, each model key from its `key_file` and each wright's push key, passed to kubectl on stdin
   and never printed. A Secret whose source isn't on this host but already exists is kept. cabal's
-  master key is made once, and so is the Work page's session key with a sign-in.
+  master key is made once, and so is the Work page's session key with a sign-in, and each seat's meter key with
+  `[cabal] meter = true` (`<set>-meter-<seat>`).
 - If the set is running and something would change, it refuses while tasks run (exit 75):
   `--drain` stops cabal taking new work and waits, `--force` goes ahead and the tasks fail.
 - Files go in name order, network policies before the workloads they cover. A Job runs again only
@@ -108,7 +111,8 @@ this way in a cluster yet.
 - **Network.** Constance and Temperance on Claude Code go through their own proxy,
   `egress-proxy-claude`, which allows only `api.anthropic.com` and `platform.claude.com`, so they
   can't reach GitHub. Prudence and the wrights on Claude Code go through `egress-proxy-github-claude`,
-  which allows both lists, since they also use GitHub (issue 46; [09 Egress](09-egress.md)).
+  which allows both lists, since they also use GitHub (issue 46; [09 Egress](09-egress.md)). So
+  does cabal when it meters a Claude Code seat, since the meter forwards that seat's calls.
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` turns off auto-update, telemetry and error reports.
 - **Model.** A Claude Code model id, by default the seat's own (`claude-sonnet-5-5` for Constance
   and Temperance, `claude-opus-5-5` for Prudence). `[fates] models` can change it; a gateway route
