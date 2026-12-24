@@ -51,7 +51,7 @@ from .setup import (
     OPEN,
     Helper,
     SetupError,
-    describe,
+    plan_text,
 )
 from .signin import ProviderError, SignIn, SignInError
 
@@ -199,7 +199,7 @@ def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: b
     if p is None:
         return None
     inst = data.get("installed")
-    body = f"<p><strong>{E(describe(p, inst))}</strong></p><p class=note>State: {E(p['state'])}.</p>"
+    body = f"<p><strong>{E(plan_text(p, inst))}</strong></p><p class=note>State: {E(p['state'])}.</p>"
     if error:
         body += f"<p class=bad>{E(error)}</p>"
     if p.get("push_key"):

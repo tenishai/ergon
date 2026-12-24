@@ -36,6 +36,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -243,6 +244,11 @@ def _engine_text(engine: str | None) -> str:
     return {"box": "the box's own model", "claude": "Claude Code on your own login"}.get(engine or "", "a model you pick on the page")
 
 
+def plan_text(plan: dict[str, Any], installed: dict[str, Any] | None) -> str:
+    """The plan's sentence: as it was approved, or, while it waits, against what's installed now."""
+    return plan.get("this_plan") or describe(plan, installed)
+
+
 def describe(plan: dict[str, Any], installed: dict[str, Any] | None) -> str:
     """The plan in one sentence: what will change."""
     a, n, repos = plan["action"], plan.get("developers") or 0, plan.get("repos") or []
@@ -394,7 +400,7 @@ class Helper:
         p = data["plans"].get(plan_id) if isinstance(plan_id, str) and _PLAN_ID.fullmatch(plan_id) else None
         if p is None:
             raise SetupError(f"no such plan; the plans are: {', '.join(data['plans']) or 'none'}")
-        out = {"plan_id": p["id"], "state": p["state"], "this_plan": describe(p, data.get("installed")),
+        out = {"plan_id": p["id"], "state": p["state"], "this_plan": plan_text(p, data.get("installed")),
                "approve_at": self.link(p["id"])}
         if p["steps"]:
             out["steps"] = [f"{s['step']}: {s['result']}" for s in p["steps"]]
@@ -447,7 +453,9 @@ class Helper:
                 p["delete_data"] = bool(delete_data)
             if p["action"] == "install_ergon" and not token:
                 raise SetupError("the GitHub token is needed: the Fates read pull requests and post their reviews with it")
-            p.update(state=APPROVED, approved_by=by, approved=self.store.clock())
+            # The sentence as it stands now, kept: once carried out, the install it counts from moves on.
+            p.update(state=APPROVED, approved_by=by, approved=self.store.clock(),
+                     this_plan=describe(p, data.get("installed")))
             if login:
                 p["github_login"] = login
             self.store.write(data)
@@ -683,6 +691,11 @@ class Helper:
         if delete_data:  # the values themselves, in sero (OpenBao), not only the Secrets made from them
             for path in made["sero_paths"]:
                 self._sero_forget(path)
+            # And the helper's own copies: a push key's public half left here would be reused by
+            # the next install, whose private half sero no longer has.
+            shutil.rmtree(set_secrets(self.s).parent, ignore_errors=True)
+            shutil.rmtree(self.s.state / "rendered", ignore_errors=True)
+            self.set_file().unlink(missing_ok=True)
         with self.store.lock:
             data = self.store.read()
             m = _made(data)

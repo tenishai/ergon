@@ -643,6 +643,50 @@ def test_delete_data_with_sero_deletes_the_values_in_sero_too(tmp_path):
     assert not [c for c in calls if c[0] == "DELETE"]
 
 
+def _sero_helper(tmp_path, sent):
+    token_file = tmp_path / "sero-token"
+    token_file.write_text("t")
+    return setup.Helper(settings(tmp_path, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
+                                 sero_namespace="ergon"), setup.Store(tmp_path / "state", Clock()), runner=Runner(),
+                        background=False, github=lambda token: {"login": "x"}, probe=lambda url: "ready",
+                        http=lambda url, body, tok, method: sent.append((method, url.rsplit("/", 1)[1], body)) or 200)
+
+
+def _stored_keys(sent):
+    return [b["values"]["key"] for m, route, b in sent if route == "secrets" and m != "DELETE"
+            and b["path"].endswith("/deploy-key")]
+
+
+def test_reinstall_after_removing_with_data_makes_a_new_push_key_and_stores_it(tmp_path):
+    sent: list = []
+    h = _sero_helper(tmp_path, sent)
+    first = h.propose("install_ergon", ["acme/shop"], 1)
+    assert h.approve(first["plan_id"], "pat@example", engine="box", github_token=TOKEN)["state"] == setup.DONE
+    assert h.approve(h.propose("remove_ergon")["plan_id"], "pat@example", delete_data=True)["state"] == setup.DONE
+    assert not setup.set_secrets(h.s).exists() and not h.set_file().exists()
+    assert not (h.s.state / "rendered").exists()
+    sent.clear()
+    again = h.propose("install_ergon", ["acme/shop"], 1)
+    plans = h.store.read()["plans"]
+    assert plans[again["plan_id"]]["push_key"] != plans[first["plan_id"]]["push_key"]  # a new key, whose private half goes to sero
+    assert h.approve(again["plan_id"], "pat@example", engine="box", github_token=TOKEN)["state"] == setup.DONE
+    assert len(_stored_keys(sent)) == 1
+
+
+def test_reinstall_after_removing_and_keeping_data_keeps_the_push_key(tmp_path):
+    sent: list = []
+    h = _sero_helper(tmp_path, sent)
+    first = h.propose("install_ergon", ["acme/shop"], 1)
+    assert h.approve(first["plan_id"], "pat@example", engine="box", github_token=TOKEN)["state"] == setup.DONE
+    assert h.approve(h.propose("remove_ergon")["plan_id"], "pat@example")["state"] == setup.DONE
+    sent.clear()
+    again = h.propose("install_ergon", ["acme/shop"], 1)
+    plans = h.store.read()["plans"]
+    assert plans[again["plan_id"]]["push_key"] == plans[first["plan_id"]]["push_key"]  # sero still holds its private half
+    assert h.approve(again["plan_id"], "pat@example", engine="box", github_token=TOKEN)["state"] == setup.DONE
+    assert ("sync", "ergon-ssh-developer-1") in [(r, b.get("name")) for _, r, b in sent]
+
+
 def test_no_plan_is_proposed_or_approved_while_another_runs(tmp_path):
     gate, started = threading.Event(), threading.Event()
 
@@ -783,3 +827,19 @@ def test_the_box_model_check_sends_the_key_as_bentos_door_wants(tmp_path, key, h
         assert setup.Helper(s, setup.Store(tmp_path / "state", Clock())).model_state() == want
     finally:
         srv.shutdown()
+
+
+def test_a_finished_plan_keeps_the_sentence_it_was_approved_with(tmp_path):
+    h, _ = rendering_helper(tmp_path)
+    first = h.propose("install_ergon", ["acme/shop"], 2)["plan_id"]
+    h.approve(first, "a@b", github_token=TOKEN, engine="box")
+    add = h.propose("add_developers", None, 1)["plan_id"]
+    assert h.approve(add, "a@b")["state"] == setup.DONE
+    drop = h.propose("remove_developers", None, 1)["plan_id"]
+    assert h.approve(drop, "a@b")["state"] == setup.DONE
+    assert h.plan_status(add)["this_plan"].endswith("making 3.")
+    assert h.plan_status(drop)["this_plan"] == "Removes 1 developer, leaving 2."
+    gone = h.propose("remove_ergon")["plan_id"]
+    assert h.approve(gone, "a@b")["state"] == setup.DONE
+    assert h.plan_status(gone)["this_plan"].startswith("Removes ergon and its 2 developers.")
+    assert "making 3." in setup_serve.plan_page(h, add, None, False).decode()

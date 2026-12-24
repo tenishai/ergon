@@ -103,6 +103,8 @@ WINDOW = timedelta(days=7)
 REVIEWS_LIMIT = 100
 #: The most of one reply `get_work` returns.
 REPLY_MAX = 4000
+TITLE_MAX = 80  # a task's title: its brief's first line, cut
+TASK_ENDED = ("completed", "failed", "canceled", "rejected")
 MCP_BODY_MAX = 1_000_000
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26")
 SA_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
@@ -147,7 +149,10 @@ def _reply_text(result: Any) -> str:
     """The text of an A2A task's status message, as cabal stores a conversation's result."""
     if not isinstance(result, dict):
         return ""
-    parts = ((result.get("status") or {}).get("message") or {}).get("parts") or []
+    message = (result.get("status") or {}).get("message") or {}
+    if str(message.get("role", "")).lower() in ("role_user", "user"):
+        return ""  # a task not yet started still carries the brief it was sent, not a reply
+    parts = message.get("parts") or []
     return "\n".join(str(p["text"]) for p in parts if isinstance(p, dict) and p.get("text"))
 
 
@@ -386,12 +391,43 @@ def _group_of(item: dict[str, Any], today: datetime) -> str | None:
         closed = _when(gh.get("closed_at"))
         return "done_today" if closed and closed >= today else None
     state = review.get("state") if item["kind"] == "pr" else item["state"]
+    if item["kind"] == "task" and state in TASK_ENDED:
+        since = _when(item.get("since"))
+        return "done_today" if since and since >= today else None
     if state in ("merged", "unmerged", "canceled"):
         since = _when(item.get("since"))
         return "done_today" if since and since >= today else None
     if state in ("approved", "failed", "question"):
         return "needs_you"
     return "in_progress"
+
+
+def _chat_tasks(h: Housed, cabal: Any, open_ids: set[Any], today: datetime,
+                errors: list[dict[str, str]]) -> tuple[dict[str, str], list[dict[str, Any]]]:
+    """The tasks start_work gave in this set: each one's title (from its brief), and the items
+    for those started today that have ended, their state read from cabal."""
+    try:
+        rows = _rows(h.work_log)
+    except OSError:
+        return {}, []
+    titles = {r["task_id"]: str(r.get("title") or "") for r in rows if r.get("task_id")}
+    if cabal is None:
+        return titles, []
+    ended = []
+    for r in rows:
+        tid, at = r.get("task_id"), _when(r.get("at"))
+        if not tid or tid in open_ids or at is None or at < today:
+            continue
+        try:
+            conv = cabal.get(f"/admin/conversations/{urllib.parse.quote(str(tid), safe='')}").get("conversation") or {}
+        except CabalError as e:
+            errors.append({"source": "cabal", "detail": str(e)})
+            break
+        if conv.get("state") in TASK_ENDED:
+            ended.append({"key": tid, "kind": "task", "title": titles[tid], "state": conv["state"],
+                          "who": conv.get("target_agent"), "waiting_on": [],
+                          "since": conv.get("updated_at") or r.get("at"), "github": None, "review": None})
+    return titles, ended
 
 
 def build_set(h: Housed, github: GitHub, now: datetime | None = None) -> dict[str, Any]:
@@ -408,6 +444,7 @@ def build_set(h: Housed, github: GitHub, now: datetime | None = None) -> dict[st
 
     items: list[dict[str, Any]] = []
     running: list[dict[str, Any]] = []
+    cabal: Any = None
     try:
         cabal = h.cabal()
         runs = cabal.get("/reviews", limit=REVIEWS_LIMIT).get("runs", [])
@@ -416,6 +453,7 @@ def build_set(h: Housed, github: GitHub, now: datetime | None = None) -> dict[st
     except (SourceError, CabalError) as e:
         errors.append({"source": "cabal", "detail": str(e)})
         runs, running, questions = [], [], []  # all or nothing: a part read before the failure is dropped too
+        cabal = None
 
     seen: set[tuple[str, int]] = set()
     step_of: dict[str, str] = {}  # a review seat's task id -> the item key
@@ -435,14 +473,18 @@ def build_set(h: Housed, github: GitHub, now: datetime | None = None) -> dict[st
                 step_of[st["task_id"]] = item["key"]
         items.append(item)
 
+    titles, ended = _chat_tasks(h, cabal, {t.get("task_id") for t in running} | {q.get("task_id") for q in questions},
+                                today, errors)
+    items.extend(ended)
     for q in questions:
-        items.append({"key": q.get("task_id"), "kind": "task", "title": "", "state": "question",
+        items.append({"key": q.get("task_id"), "kind": "task", "title": titles.get(q.get("task_id"), ""), "state": "question",
                       "who": q.get("target_agent"), "waiting_on": ["your answer"], "since": q.get("updated_at"),
                       "question": _cut(str(q.get("result_snippet") or ""), 500), "github": None, "review": None})
     for t in running:
         if t.get("task_id") in step_of or t.get("caller_agent") == REVIEW_CALLER:
             continue
-        items.append({"key": t.get("task_id"), "kind": "task", "title": "", "state": t.get("state", "working"),
+        items.append({"key": t.get("task_id"), "kind": "task", "title": titles.get(t.get("task_id"), ""),
+                      "state": t.get("state", "working"),
                       "who": t.get("target_agent"), "waiting_on": [], "since": t.get("started_at"),
                       "github": None, "review": None})
 
@@ -969,8 +1011,8 @@ def start_work(housed: list[Housed], github: GitHub, worker: str, brief: str, bu
                             f"the same request_id {request_id}, which finds the task, and not with a new one "
                             f"(that could start a second). If list_work never shows it, cancel "
                             f"request:{request_id}") from e
-        _record(h, {"request_id": request_id, "worker": worker, "task_id": task["id"], "at": now, "by": by},
-                h.work_log)
+        _record(h, {"request_id": request_id, "worker": worker, "task_id": task["id"], "at": now, "by": by,
+                    "title": _cut(brief.strip().splitlines()[0], TITLE_MAX)}, h.work_log)
     log.info("start_work %s in %s by %s: task %s, budget %d", worker, h.set.name, by, task["id"], budget)
     return {"set": h.set.name, "key": task["id"], "worker": worker, "budget": budget,
             "note": "started; follow it with get_work. If it stops with a question, reply with answer"}
@@ -1159,7 +1201,8 @@ def _schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
 
 _SET = {"type": "string", "description": "one set's name; all sets when left out"}
 TOOLS: list[dict[str, Any]] = [
-    {"name": "list_work", "description": "Work in flight, grouped as needs_you, in_progress and done_today. "
+    {"name": "list_work", "description": "Work in flight, grouped as needs_you, in_progress and done_today "
+     "(reviews, and the tasks start_work gave, that ended today). "
      "A PR item's key is owner/repo#N; a task's key is its id.",
      "inputSchema": _schema({"set": _SET}, [])},
     {"name": "get_work", "description": "One work item by key: state, who has it, the PR and its checks, "
@@ -1178,7 +1221,12 @@ TOOLS: list[dict[str, Any]] = [
      "group:<name>. budget: most tokens (input+output) it may use, on any model. request_id: any new "
      "id; reuse it only to retry.",
      "inputSchema": _schema({"worker": {"type": "string"}, "brief": {"type": "string"},
-                             "budget": {"type": "integer"}, "request_id": {"type": "string"}, "set": _SET},
+                             "budget": {"type": "integer"}, "request_id": {"type": "string", "minLength": 8, "maxLength": 64,
+                                                            "pattern": REQUEST_ID_RE.pattern,
+                                                            "description": "one you make up, 8 to 64 letters, digits, "
+                                                                           "'.', '_' or '-'; the same one again finds "
+                                                                           "the task instead of starting another"},
+                             "set": _SET},
                             ["worker", "brief", "budget", "request_id"])},
     {"name": "answer", "description": "Answer a task's question. key: the task's key from list_work.",
      "inputSchema": _schema({"key": {"type": "string"}, "text": {"type": "string"}, "set": _SET}, ["key", "text"])},

@@ -93,7 +93,9 @@ and push-key Secrets with it (never the volume).
 `remove_ergon` deletes what that record names, in both namespaces. It never deletes the namespaces,
 the helper's own Role and binding, or bento's `<set>-serve` Secret. It deletes the volume and the
 recorded Secrets only when the person ticks "delete data" on the page; with sero it also deletes
-the values it stored there (`DELETE /api/service/secrets` on each path, every version). A plan that
+the values it stored there (`DELETE /api/service/secrets` on each path, every version). It also
+deletes the helper's own copies: the set's secrets dir (the push key's halves among them), the set
+file and the rendered files, so the next install makes a new push key. A plan that
 failed part way can still be removed: removal is allowed whenever anything was written or applied,
 and after a failed apply the record says what the set file now holds.
 
