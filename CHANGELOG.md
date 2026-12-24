@@ -46,13 +46,10 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   read the key only at start. That restart counts as a change: with tasks running, apply is refused
   (exit 75) and names what would restart, `--drain` waits for them, and `--force` goes ahead. Each
   Deployment restarts at most once, and a drained cabal is drained again after it restarts.
-- **What an existing rendered set sees after upgrading, without the meter** (rendered on the
-  previous main and on this change, then diffed). A gateway written as an IP renders as before. One
-  written as a hostname is now in `NO_PROXY` on every pod that has a proxy, so those pods roll once
-  on the next apply. One that names a Service (`<svc>.<ns>.svc[.cluster.local]`) is reached by a
-  rule on its namespace and port instead of on the address it resolved to (a Service's cluster IP,
-  which a network rule never matches on k3s), and that address leaves `NO_PROXY`; such an
-  `api_base` needs an explicit port and a namespace other than the set's, or render refuses it.
+- **Render handles a model gateway written as a name.** A hostname is put in `NO_PROXY` on every pod
+  that has a proxy. A Service (`<svc>.<ns>.svc[.cluster.local]`) is reached by a rule on its namespace
+  and port, not on its cluster IP, which a network rule never matches on k3s. Such an `api_base` needs
+  an explicit port and a namespace other than the set's, or render refuses it.
 - **A rendered wright can run on Claude Code**, on the operator's Claude login, as a rendered Fate
   can (issue 45). Give it `engine = "claude-code"`, no `model`, and an `engine.claude_code` table in
   its bundle. Its working dir moves into its home, its config dir is scrubbed to the login on each
@@ -151,11 +148,7 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   ConfigMap: every agent, and no schedules, push-key file names, `tiers` or model key paths. An
   agent given by a host `bundle` path is written as `archetype = "wright"`, or as `"primus"` when
   the bundle is ergon's primus archetype, so serve tells wrights apart as the host does. The
-  render Job's copy leaves
-  `work_targets` out. The first `ergon apply` after upgrading a set with `[serve]` adds
-  `serve.toml`, so the ConfigMap changes: `ergon serve` rolls and the Jobs run again, and for a
-  set with `work_targets` the Fate seats roll too. Like any change, it's refused with exit 75
-  while tasks run, until `--drain` or `--force`.
+  render Job's copy leaves `work_targets` out.
 - The setup helper's check of the box's model sends the box's key. bento's model door checks the
   key first and answers 401 without it, which the helper took as "ready", so `setup_status` said
   ready on a box with no model. A refused key now reads "key refused".
