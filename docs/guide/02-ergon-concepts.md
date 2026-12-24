@@ -68,6 +68,8 @@ Both read the same set file, but render takes less of it. It needs a `[deploy]` 
 | `fates/` | The Fates' source (`agents-builtin`, or a release checkout) and the rendered Fate bundles |
 | `runs/` | Job records for `ergon run`: the brief, waits, questions, answers, wakes |
 | `worktrees.db` | Receipts for the git worktrees ergon made |
+| `serve/` | What `ergon serve` started, and who asked |
+| `git-hooks/` | The loader that runs a repo's own commit checks for the wrights |
 
 Delete a set's state directory and the set starts from nothing: new keys, an empty cabal, agents
 with no memory.

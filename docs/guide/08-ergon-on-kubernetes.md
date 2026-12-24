@@ -2,17 +2,15 @@
 
 `ergon render` turns a set file into Kubernetes manifests, and `ergon apply` puts them into a
 cluster. The target is **standalone ergon**: cabal and a pod per seat in a k3s cluster, with no
-kobo. We run it in a k3s container built on bento's recipe (a privileged `rancher/k3s` container),
-and in bento's own k3s beside bento's suite. We chose k3s over kind because k3s needs no kind
-tooling installed.
+kobo. It runs in k3s, on its own or as a container, and in a bento's own k3s beside bento's suite.
 
-This page is current to ergon main `4e12432`.
 The `ergon render` and `ergon apply` paragraphs of [the reference](../reference.md#commands) are the full specification.
 
 ## Render
 
 ```sh
 ergon render <set file> -o rendered/ [--profile fates|wrights|all]
+ergon render <set file> --cluster-scoped [--profile ...]   # only what needs cluster rights
 ```
 
 `--profile` (or `ERGON_PROFILE`) picks the seats: `fates` (every `[[agent]]` with `fate =`),
@@ -27,7 +25,7 @@ The set file needs a `[deploy]` table:
 | `namespace` | the set name | Where it all goes; the Fates' runner pods go in `<namespace>-runners` |
 | `storage` | `5Gi` | The set's one volume |
 | `proxy_image`, `proxy_allow` | Smokescreen v1.0.1, the three GitHub hosts | The image every egress proxy runs, and the GitHub proxy's allowlist; see [09 Egress](09-egress.md) |
-| `api_server` | read from the cluster | The API server as pods reach it, `<ip>:<port>`, for `[fates] runner = "pod"`. Left out, render and apply read it from the cluster's `kubernetes` EndpointSlice |
+| `api_server` | read from the cluster | The API server as pods reach it, `<ip>:<port>`, for `[fates] runner = "pod"` and for `[serve]`. Left out, render and apply read it from the cluster's `kubernetes` EndpointSlice |
 
 Each seat runs on one of two model sources:
 
@@ -36,7 +34,7 @@ Each seat runs on one of two model sources:
   engine and wrights on pi, each with the gateway key as a Secret. Spend is per token, on the key. With `[cabal] meter = true`,
   each seat also has its own meter key, and its calls go through cabal. cabal meters only the seats
   of the profile last rendered, so render a set with Fates and wrights with `--profile all`.
-- **Claude Code, on the operator's Claude login (Fates from PR 185, wrights from issue 45).** The
+- **Claude Code, on the operator's Claude login.** The
   seat says `engine = "claude-code"` and names no `model`. Spend counts against the plan's usage
   limits instead. See [Claude Code seats](#claude-code-seats).
 
@@ -60,7 +58,7 @@ The files name the Secrets they need but never hold a value, so they are safe to
 
 ```sh
 ERGON_KUBECTL="docker exec -i <k3s container> kubectl" \
-  ergon apply <set file> rendered/ [--profile ...] [--drain | --force] [--timeout S] [--no-wait]
+  ergon apply <set file> rendered/ [--profile ...] [--drain | --force] [--timeout S] [--no-wait] [--namespaced-only]
 ```
 
 - It refuses a directory that isn't exactly what `ergon render` writes for the set now, so render
@@ -89,7 +87,7 @@ ERGON_KUBECTL="docker exec -i <k3s container> kubectl" \
   fails the apply at once.
 - With Claude Code seats, it ends by checking the login (below).
 
-**cabal and the seats restart themselves when their config changes** (ergon PR 190). Each carries a
+**cabal and the seats restart themselves when their config changes**. Each carries a
 hash of what it reads at start: cabal's `identity.toml`; for a Fate seat, the set file and the
 image the render Job runs; and for `ergon serve`, `serve.toml` and the image. Apply waits for
 the render Job before it puts the seats in. Under
@@ -106,10 +104,10 @@ and Constance had theirs). A wright hasn't run this way in a cluster yet.
 - **One login per seat.** Each Claude Code seat has its own config directory, `claude/` in its
   own home, as `CLAUDE_CONFIG_DIR`. Seats don't share one: a seat reads untrusted pull requests and
   can run commands, so a shared, writable directory would let it read the others' credential or
-  plant the `CLAUDE.md`, settings and hooks they load (Prudence's review of PR 185). A seat can
+  plant the `CLAUDE.md`, settings and hooks they load. A seat can
   still write its own directory, since Claude Code rewrites its login there, so a review that took
-  over a seat could plant those files for its own later reviews. Two scrubs stop that (ergon issue
-  47): when the seat starts, its init step removes everything in the directory but the login
+  over a seat could plant those files for its own later reviews. Two scrubs stop that: when the
+  seat starts, its init step removes everything in the directory but the login
   (`.credentials.json`, `.claude.json`, its `.claude.json.backup*` copies and the `backups/`
   directory); and before each review, cabal's prepare step removes what Claude Code loads
   (`CLAUDE.md`, `settings.json`, `hooks/`, `plugins/`, `skills/` and the like) and leaves the
@@ -124,7 +122,7 @@ and Constance had theirs). A wright hasn't run this way in a cluster yet.
 - **Network.** Constance and Temperance on Claude Code go through their own proxy,
   `egress-proxy-claude`, which allows only `api.anthropic.com` and `platform.claude.com`, so they
   can't reach GitHub. Prudence and the wrights on Claude Code go through `egress-proxy-github-claude`,
-  which allows both lists, since they also use GitHub (issue 46; [09 Egress](09-egress.md)). So
+  which allows both lists, since they also use GitHub ([09 Egress](09-egress.md)). So
   does cabal when it meters a Claude Code seat, since the meter forwards that seat's calls.
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` turns off auto-update, telemetry and error reports.
 - **Model.** A Claude Code model id, by default the seat's own (`claude-sonnet-5-5` for Constance
@@ -159,15 +157,14 @@ on 2026-12-22.
 | Pod Security | The set's namespace, and the runners namespace when `[fates] runner = "pod"`, enforce the `restricted` Pod Security Standard: non-root, no privilege escalation, all capabilities dropped, a seccomp profile |
 | The Fates' runners | A fresh pod per Fate and review in `<namespace>-runners`, named `runner-<seat>`, so no pull request's code runs in a pod that holds a model key or the GitHub token. A set pinned to agents v0.1.4 or older is the exception: only Prudence uses her pod, and Constance's and Temperance's checks run in their own pods, though they get the same rights. The namespace allows no network at all. The pod runs under gVisor (`runtimeClassName: gvisor`), and the client checks it reports a gVisor kernel before the checkout goes in. An admission policy holds every pod there to the rendered template: its image, one container, no token, no env, read-only root, emptyDir only, and at most 2 hours |
 
-The cluster needs a `gvisor` RuntimeClass for the runner pods. bento has had it since bento PR 29;
+The cluster needs a `gvisor` RuntimeClass for the runner pods. bento has it;
 on a cluster without it the runner pod is refused at creation, and the Fates can run no commands.
 
 ## Wright seats
 
 A wright seat (an `[[agent]]` with a `bundle` and no `fate`) renders with:
 
-- `engine = "pi"` on a gateway key, or `engine = "claude-code"` on the operator's Claude login
-  (issue 45). The bundle needs the matching `engine.pi` or `engine.claude_code` table. Under
+- `engine = "pi"` on a gateway key, or `engine = "claude-code"` on the operator's Claude login. The bundle needs the matching `engine.pi` or `engine.claude_code` table. Under
   Claude Code the render moves its working dir into the seat's home and keeps the bundle's model,
   and the seat signs in once like a Fate ([Claude Code seats](#claude-code-seats));
 - `[deploy] wright_image`, the `-dev` image with toolchain packs (node, python, go, git-ssh) and pi;
@@ -178,7 +175,7 @@ A wright seat (an `[[agent]]` with a `bundle` and no `fate`) renders with:
   GitHub's host keys pinned. The seat copies the key at start, so `ergon apply` restarts it
   when the key is replaced.
 
-Tested on our scratch k3s: a pi wright cloned a scratch repo over SSH, made a change with tests and
+Tested on k3s: a pi wright cloned a scratch repo over SSH, made a change with tests and
 pushed a branch. A Claude Code wright is checked by render tests only so far, not in a cluster.
 
 ## The image

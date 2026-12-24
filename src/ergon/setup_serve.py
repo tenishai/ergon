@@ -45,10 +45,12 @@ from typing import Any
 from .config import LOOPBACK_HOSTS, ServeConfig
 from .setup import (
     ACTIONS,
+    APPROVED,
     DONE,
     ENGINES,
     FAILED,
     OPEN,
+    RUNNING,
     Helper,
     SetupError,
     plan_text,
@@ -74,7 +76,9 @@ plan, and you never ask for or pass a token: tokens are entered on the plan's pa
 say they approved, call plan_status and report what it says. Once developers are installed, work is
 given to them with ergon's own tools (list_workers, then start_work with a brief and a token budget),
 not these; each task is held to its budget (on Claude Code, for the calls it sends through cabal's
-meter), and a few run at once."""
+meter), and a few run at once. The developers can clone and push, but have no GitHub token: they can't
+read a private repo's issues or open a pull request. Put the issue's text in the brief (ask the person
+for it), and tell them to open the pull request from the branch the developer pushes."""
 
 
 def _schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
@@ -158,6 +162,7 @@ CSS = ("body{font:15px/1.5 system-ui,sans-serif;max-width:46rem;margin:2rem auto
        "pre{padding:.6rem;white-space:pre-wrap;word-break:break-all}"
        "label{display:block;margin:.8rem 0 .2rem;font-weight:600}input[type=text],input[type=password],"
        "input[type=number]{width:100%;padding:.4rem;box-sizing:border-box}"
+       "input[type=radio]+label,input[type=checkbox]+label{display:inline}"
        "button{margin-top:1rem;padding:.5rem 1.2rem;font-size:1rem}"
        ".note{color:#555;font-size:.9rem}.bad{color:#a00}.ok{color:#060}")
 CSS_HASH = base64.b64encode(hashlib.sha256(CSS.encode()).digest()).decode()
@@ -166,8 +171,10 @@ CSP = (f"default-src 'none'; style-src 'sha256-{CSS_HASH}'; form-action 'self'; 
 E = html.escape
 
 
-def page(title: str, body: str) -> bytes:
-    return (f"<!doctype html><html><head><meta charset=utf-8><title>{E(title)}</title>"
+def page(title: str, body: str, reload: str = "") -> bytes:
+    """`reload`: a path the browser opens every 5 seconds, for a plan still at work."""
+    again = f"<meta http-equiv=refresh content='5;url={E(reload)}'>" if reload else ""
+    return (f"<!doctype html><html><head><meta charset=utf-8>{again}<title>{E(title)}</title>"
             f"<meta name=viewport content='width=device-width'><style>{CSS}</style></head>"
             f"<body><h1>{E(title)}</h1>{body}</body></html>").encode()
 
@@ -183,7 +190,9 @@ def home_page(helper: Helper, who: str | None) -> bytes:
                      f"health check to {E(st['repos'][0] if st['repos'] else 'our repo')}&rdquo;. Each task gets a token budget, at most "
                      f"{sv.max_work_budget:,}, and cabal stops it when the budget is spent (on Claude Code, for the calls it sends through cabal's meter); "
                      f"at most {sv.max_open_work} tasks from Chat are open at once. Follow them on the "
-                     "<a href='/work'>Work page</a>.</p>")
+                     "<a href='/work'>Work page</a>.</p>"
+                     "<p>A developer pushes a branch; you open the pull request from it. It can't read a private "
+                     "repo's issues, so paste the issue's text into your request.</p>")
     else:
         body = "<p>ergon is not installed. Ask in Chat, for example &ldquo;can we set up ergon?&rdquo;</p>"
     if st["open_plan"]:
@@ -212,10 +221,12 @@ def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: b
             body += f"<pre>{E(s['detail'])}</pre>"
     if p["state"] == DONE and p.get("sign_in"):
         body += ("<p>Each Claude Code worker needs signing in once. On the machine that runs bento:</p><pre>"
-                 + "\n".join(E(f"kubectl -n {helper.s.set_name} exec -it deploy/{n} -- claude auth login")
+                 + "\n".join(E(f"docker exec -it bento kubectl -n {helper.s.set_name} exec -it deploy/{n} -- claude auth login")
                              for n in p["sign_in"]) + "</pre>")
     if p["state"] == FAILED:
         body += "<p class=bad>This plan stopped. Ask in Chat for a new one.</p>"
+    if p["state"] in (APPROVED, RUNNING):  # no form here, so a reload loses nothing typed
+        return page(f"Plan {plan_id}", body + "<p>This page updates by itself.</p>", f"{PREFIX}/plans/{plan_id}")
     if p["state"] not in OPEN:
         return page(f"Plan {plan_id}", body)
     fields = ""
@@ -247,6 +258,9 @@ def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: b
                    "(fine-grained works only for an organization's repos the account is a member of)"
                    + ("" if req else ", if it changed") + "</label>"
                    f"<input type=password id=token name=github_token autocomplete=off{req}>"
+                   "<p class=note>The token's account posts the reviews. GitHub lets nobody approve their own pull "
+                   "request, so on ones that account opened, the verdict is a comment. For real approvals, use a "
+                   "second account's token.</p>"
                    "<p class=note>Entered here only, never in chat. It goes to the set's Secret" + (" through sero" if helper.s.sero_url else "") + ", and is never written to disk.</p>")
     if p["action"] == "remove_ergon":
         fields += ("<p><input type=checkbox id=del name=delete_data value=1> <label for=del>Also delete ergon's data: "

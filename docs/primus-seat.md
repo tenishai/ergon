@@ -1,4 +1,6 @@
-# The primus seat: a design spike (ergon issue 48)
+# The primus seat: a design spike 
+
+Issue and pull request numbers here are from the project's earlier, private tracker.
 
 Status: accepted 2026-12-06 (the legatus, coord 1560). The decisions are in the section "Decisions" at the end, and the text below follows them. No code. Every claim cites code at origin/main of
 the repo named: cabal 8069b5a, daedalus b46ad0c, agents 859e3a1, ergon 3c1e32e, liminal at its

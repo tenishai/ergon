@@ -69,7 +69,7 @@ class Fates:
     tag: str = BUILTIN
     repo: str = DEFAULT_REPO
     python: str | None = None  # the interpreter for the Fates' tool servers; None: ergon's own
-    post: bool = False  # Prudence posts reviews as prudence-tenishai
+    post: bool = False  # Prudence posts reviews as the reviewer account
     models: tuple[tuple[str, str], ...] = ()
     # The command prefix the Fates run PR code through as a user with no credentials
     # (agents issues 208 and 266), e.g. sudo -n -u runner /opt/ergon-fates/runner-exec. None:

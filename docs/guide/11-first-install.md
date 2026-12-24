@@ -4,7 +4,8 @@ This walks you from nothing to a review posted on one of your pull requests. The
 Constance and Prudence) run in your own bento's k3s, on your own Claude subscription, and review the
 repos you choose.
 
-It needs an ergon release that includes PRs 185 and 190 (both merged 2026-12-22).
+You need ergon 0.3.0 or later. To let bento do all of this for you instead, ask for ergon in Chat
+([10](10-bento.md#ergon-in-a-bento)).
 
 ## What you need
 
@@ -18,19 +19,15 @@ It needs an ergon release that includes PRs 185 and 190 (both merged 2026-12-22)
 ## Two decisions before you start
 
 **1. Which GitHub account posts the reviews?** Prudence posts her review on the PR as a GitHub
-account, and cabal uses the same account's token to watch your repos for the review label. Choose
-one:
+account, and cabal uses the same account's token to watch your repos for the review label. Make a
+GitHub account for it, add it to your repos, and make its token.
 
-- **The shared reviewer account, `prudence-tenishai`,** with a token of your own. Ask for a
-  token on that account made for you alone (classic, with `repo` scope), so yours can be revoked
-  without touching anyone else's.
-- **Your own bot account.** Make a GitHub account for it, add it to your repos, and make its token.
-
-Either way, make a **classic token with `repo` scope**. A fine-grained token works only when the
-repos belong to an organization the reviewer account is a member of (then give it **pull
-requests** and **issues** read and write, and **contents** read): GitHub gives no fine-grained
-token to an account that is only a collaborator. Give it an expiry. A review can't approve a PR
-that the same account opened, so don't use the account you open PRs with.
+Make a **classic token with `repo` scope**. A fine-grained token works only when the repos belong to
+an organization the reviewer account is a member of (then give it **pull requests** and **issues**
+read and write, and **contents** read): GitHub gives no fine-grained token to an account that is only
+a collaborator. Give it an expiry. GitHub lets
+nobody approve their own PR: with the token of the account you open PRs with, the verdict on those is
+a comment, not an approval. Use a second account if you want approvals.
 
 **2. Which repos do the Fates watch?** List them as `owner/name`. They review a PR in one of these
 repos when someone adds the review label. They never merge.
@@ -43,8 +40,7 @@ docker compose up -d
 ```
 
 Wait until `docker ps` shows `bento` as `healthy` (about 4 minutes the first time). The Fates'
-runner pods need the gVisor sandbox, which bento has from commit `4cd1e40` (bento PR 29) on. Check yours
-has it:
+runner pods need the gVisor sandbox, which bento has. Check yours has it:
 
 ```sh
 docker exec bento kubectl get runtimeclass gvisor
@@ -60,7 +56,7 @@ python3 -m venv ~/.ergon-venv
 export PATH="$HOME/.ergon-venv/bin:$PATH"
 ```
 
-`<version>` is the release tag, such as `v0.2.0`. Use the same version for the image in step 4.
+`<version>` is the release tag, such as `v0.3.0`. Use the same version for the image in step 4.
 
 ## 3. Store the reviewer token
 
@@ -94,9 +90,7 @@ ergon check ~/.config/ergon/fates/ergon.toml
 ```
 
 For a set with a `[deploy]` table, `ergon check` reads the set file and its model key files, and
-leaves out the local port test, since the ports belong to pods in the cluster. On ergon 0.2.0 it
-still tests the ports on this machine and can fail on one that's taken; skip it there, since
-`ergon render` checks the set file in the next step.
+leaves out the local port test, since the ports belong to pods in the cluster.
 
 ## 5. Render and apply
 
@@ -139,7 +133,8 @@ done
 
 ## 7. Ask for a review
 
-Open a small PR in one of your watched repos and add the `ready-for-review` label. Within a
+Open a small PR in one of your watched repos and add the `ready-for-review` label (a new repo doesn't
+have it; create it once, under Issues, Labels). Within a
 minute cabal picks it up and runs the round: Constance checks the diff's claims are consistent, Temperance checks what it
 adds is true, and Prudence reviews it (running its tests in a sandboxed pod) and posts
 her review on the PR as your reviewer account. A round takes from a few minutes to half an hour.

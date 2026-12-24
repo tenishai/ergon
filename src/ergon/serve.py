@@ -1243,8 +1243,10 @@ TOOLS: list[dict[str, Any]] = [
      "(key: its id), or free a lost start_work send (key request:<id>, as start_work names it).",
      "inputSchema": _schema({"key": {"type": "string"}, "set": _SET}, ["key"])},
     {"name": "start_work", "description": "Give a worker a task. worker: a name from list_workers or "
-     "group:<name>. budget: most tokens (input+output) it may use, on any model. request_id: any new "
-     "id; reuse it only to retry.",
+     "group:<name>. budget: most tokens (input+output) it may use, on any model, up to the set's "
+     "max_work_budget. request_id: any new id, 8 to 64 letters, digits, _ . or -; reuse it only to retry. "
+     "Refused while the set's token meter is off. Put everything the worker needs in the brief, such as an "
+     "issue's text: it may have no GitHub access beyond clone and push.",
      "inputSchema": _schema({"worker": {"type": "string"}, "brief": {"type": "string"},
                              "budget": {"type": "integer"}, "request_id": {"type": "string", "minLength": 8, "maxLength": 64,
                                                             "pattern": REQUEST_ID_RE.pattern,

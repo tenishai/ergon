@@ -20,10 +20,11 @@ in one volume.
 - Docker (or Podman).
 - A Claude subscription (Pro or Max). The Fates run on Claude Code. You log the container
   in once.
-- A GitHub token on the reviewer account, `prudence-tenishai`. A maintainer makes one per
-  person while logged in as that account: classic with `repo` scope, or, for an organization's repos
+- A GitHub token on the account that posts the reviews: one you make for it and add to your
+  repos, since GitHub lets nobody approve their own pull request. Make it while logged in as that
+  account: classic with `repo` scope, or, for an organization's repos
   the account is a member of, fine-grained with:
-  - **Repositories:** the tenishai repos you want reviewed. Add `tenishai/agents` only if
+  - **Repositories:** the repos you want reviewed. Add `tenishai/agents` only if
     `FATES_AGENTS` names one of its releases (it is cloned, and it is private).
   - **Permissions:** **Pull requests: read and write**, **Issues: read and write** (the
     engine removes the label once it has taken a pull request), **Contents: read**.
@@ -97,8 +98,8 @@ seats share that one user, so code run for one could read or change another's co
 older, only Prudence's do.
 
 The Fates themselves still share the first user, so don't lean on this alone: give the token
-only the repositories and permissions above, and an expiry. Separate identities per agent are
-ergon issue 26.
+only the repositories and permissions above, and an expiry. For separate identities, use
+`ergon render`, which gives each agent its own pod.
 
 ## Where things are kept
 
@@ -119,8 +120,7 @@ Upgrading the image keeps all of this; the volume is the state.
 ## Not yet
 
 - **Local models:** the Fates run on Claude Code only. A model behind LiteLLM needs a way
-  to pass the time and context limits through ergon to the Fates (tenishai/agents PR 205
-  adds them to the Fates themselves).
+  to pass the time and context limits through ergon to the Fates.
 - **Shared memory:** each Fate remembers its own reviews. Sharing lessons between Fates, and
-  up to a house archivist, waits on ergon's 6b test (issue 19); since ergon stopped starting
-  liminal, a set has no shared store of its own, and tenishai/ergon issue #1 has the open question.
+  up to a house archivist, isn't built: a set has no shared store of its own
+  ([issue 1](https://github.com/tenishai/ergon/issues/1)).

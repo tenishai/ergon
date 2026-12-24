@@ -14,7 +14,7 @@ merge off. Settings come from the environment, so nobody edits a set file:
     FATES_POLL     seconds between the engine's checks for the label (default 60, at least 30)
     FATES_AGENTS   "builtin" (the image's default): the Fates ergon ships; or a
                    tenishai/agents release tag, which is cloned
-    GH_TOKEN       a token on the reviewer account (prudence-tenishai); written to the set's
+    GH_TOKEN       a token on the reviewer account; written to the set's
                    secrets at mode 600, used to clone an agents release if FATES_AGENTS names
                    one, and removed from the environment before ergon up starts
 

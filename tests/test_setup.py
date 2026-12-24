@@ -788,12 +788,21 @@ def test_no_plan_is_proposed_or_approved_while_another_runs(tmp_path):
     h = setup.Helper(settings(tmp_path), setup.Store(tmp_path / "state", Clock()), runner=Blocking(),
                      github=lambda token: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
     h.approve(h.propose("install_ergon", ["acme/shop"], 2)["plan_id"], "a@b", github_token=TOKEN, engine="claude")
+    done = next(iter(h.store.read()["plans"]))
+    text = setup_serve.plan_page(h, done, None, True).decode()
+    assert "http-equiv=refresh" not in text
+    assert "docker exec -it bento kubectl -n ergon exec -it deploy/prudence -- claude auth login" in text
     waiting = h.propose("add_developers", None, 1)["plan_id"]
+    assert "http-equiv=refresh" not in setup_serve.plan_page(h, waiting, None, True).decode()  # it has a form
     h.background = True
     started.clear()
     h.approve(h.propose("add_developers", None, 2)["plan_id"], "a@b")
     assert started.wait(10)
     try:
+        running = next(
+            k for k, p in h.store.read()["plans"].items() if p["state"] == setup.RUNNING)
+        text = setup_serve.plan_page(h, running, None, True).decode()
+        assert f"<meta http-equiv=refresh content='5;url=/work/setup/plans/{running}'>" in text and "<form" not in text
         with pytest.raises(setup.SetupError, match="being carried out"):
             h.propose("add_developers", None, 2)
         with pytest.raises(setup.SetupError, match="can't be approved"):

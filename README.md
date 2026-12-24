@@ -29,8 +29,8 @@ handful of [daedalus](https://github.com/tenishai/daedalus) agents.
 - **Talks to your chat client.** `ergon serve` is an MCP server: from Claude Code or any other
   MCP client you can see the work in flight and what needs you, ask for a review or cancel one,
   give a wright a task with a token budget, answer a worker's question, and check what setup
-  still lacks, within limits the set file sets. On Kubernetes, `ergon render` runs it beside a set that has a
-  `[serve]` table.
+  still lacks, within limits the set file sets. On Kubernetes, `ergon render` runs it beside a set
+  that has a `[serve]` table.
 
 ## The agents
 
@@ -85,6 +85,7 @@ ergon init --bento ghcr.io/tenishai/ergon:<version> --watch you/your-repo --revi
 
 | | |
 |---|---|
+| [In a bento](https://github.com/tenishai/ergon/blob/main/docs/guide/10-bento.md) | Set ergon up by asking for it in Chat |
 | [Guide](https://github.com/tenishai/ergon/blob/main/docs/guide/README.md) | The moving parts, the set file, reviews, jobs, Kubernetes, bento |
 | [Command reference](https://github.com/tenishai/ergon/blob/main/docs/reference.md) | Every command, flag, file and exit code |
 | [Design](https://github.com/tenishai/ergon/blob/main/docs/design.md) | Why ergon is shaped the way it is |
