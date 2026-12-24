@@ -37,8 +37,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   token budget that cabal's meter enforces; it's refused while the set's meter is off. A budget is
   at most `max_work_budget` (default 200,000 tokens), and at most `max_open_work` (default 2) of
   its tasks are open at once. A retry with the same `request_id` returns the first task. A send whose
-  reply was lost holds a place until cabal shows its task, looked up by its context id; `cancel`
-  with `request:<request_id>` frees the place of one that never started. `answer`
+  reply was lost says so (retry with the same `request_id`, not a new one) and holds a place until cabal shows its task, looked up by its context id; `cancel`
+  with `request:<request_id>` frees the place of one that never started. `list_workers` shows each set's `work_targets`. `answer`
   replies to a task of one of the set's agents that stopped with a question. `setup_status` says
   what a set has and lacks (cabal, GitHub tokens, the model, repos, workers, start_work) with the
   next step for each gap; it never returns a secret, only where one goes and whether it's there.

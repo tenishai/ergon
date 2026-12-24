@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from ergon import serve
+from ergon.config import ServeConfig
 from ergon.state import Holder, StateDir
 
 NOW = datetime.now(UTC).replace(microsecond=0)
@@ -134,7 +135,7 @@ AGENTS = ("temperance", "prudence", "wright-a", "wright-b")
 
 def make_set(name="wright", deploy=None):
     return SimpleNamespace(name=name, agents=tuple(SimpleNamespace(name=a) for a in AGENTS),
-                           deploy=deploy, cabal_port=7400)
+                           deploy=deploy, cabal_port=7400, serve=ServeConfig())
 
 
 def make_state(tmp_path, name, cabal_url, token="op-token"):

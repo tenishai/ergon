@@ -427,6 +427,54 @@ def test_setup_status_and_a_groups_members_use_the_same_wright_test(w, tmp_path)
     assert err and "lead" in out and not w.cabal.sends
 
 
+def test_an_answer_whose_reply_is_lost_says_it_may_have_landed(w):
+    w.cabal.create_then_fail = False
+    tid = start(w)[0]["key"]
+    w.cabal.tasks[tid]["state"] = "input-required"
+    w.cabal.refuse = (503, {"detail": "busy"})
+    out, err = call(w, "answer", key=tid, text="use main")
+    assert err and "may have reached" in out and "can't send it twice" in out
+    rows = [json.loads(x) for x in w.h.answer_log.read_text().splitlines()]
+    assert rows[-1]["reply_lost"] is True and rows[-1]["by"] == "ana@example.com"
+
+
+def test_list_workers_shows_who_start_work_may_send_to(w):
+    out, err = call(w, "list_workers", set="dev")
+    assert not err and out["sets"][0]["work_targets"] == ["group:devs", "wright-a"]
+
+
+@pytest.mark.parametrize("reply", [(500, {"detail": "boom"}), (200, {"result": {}})])
+def test_a_lost_send_says_it_may_have_started_and_to_retry_with_the_same_id(w, reply):
+    w.cabal.refuse = reply
+    out, err = start(w, "req-0001")
+    assert err and "may have started" in out and "same request_id req-0001" in out and "not with a new one" in out
+
+
+def test_setup_status_refuses_an_unknown_set_before_asking_github(w):
+    class Counting(GH):
+        calls = 0
+
+        def _get(self, path):
+            Counting.calls += 1
+            return super()._get(path)
+    out, err = serve.call_tool(w.housed, Counting(token="x"), "setup_status", {"set": "nope"}, by="ana@example.com")
+    assert err and Counting.calls == 0
+
+
+@pytest.mark.parametrize("answer,shown,step", [(True, "there", False), (False, "missing", True),
+                                               (ConfigError("no claude"), "can't be checked", False)])
+def test_setup_status_asks_claude_for_the_login_as_ergon_up_does(w, monkeypatch, answer, shown, step):
+    def logged_in(cfg):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    monkeypatch.setattr(serve, "claude_logged_in", logged_in)
+    w.h.set.agents = (SimpleNamespace(name="wright-a", group=None, fate=None, model=None, engine="claude-code",
+                                      bundle=Path("/nowhere/b")),)
+    model = next(c for c in serve.setup_status(w.housed, GH())["sets"][0]["checks"] if c["check"] == "model")
+    assert f"Claude Code login: {shown}" in model["detail"] and ("ergon login" in model.get("next", "")) is step
+
+
 # -- findings from the full reads ---------------------------------------------------------------
 
 def test_a_reply_with_no_task_keeps_the_pending_line(w):
