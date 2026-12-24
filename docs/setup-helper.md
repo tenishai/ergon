@@ -82,9 +82,15 @@ and push-key Secrets with it (never the volume).
 
 `remove_ergon` deletes what that record names, in both namespaces. It never deletes the namespaces,
 the helper's own Role and binding, or bento's `<set>-serve` Secret. It deletes the volume and the
-recorded Secrets only when the person ticks "delete data" on the page. A plan that failed part way
-can still be removed: removal is allowed whenever anything was written or applied, and after a
-failed apply the record says what the set file now holds.
+recorded Secrets only when the person ticks "delete data" on the page; with sero it also deletes
+the values it stored there (`DELETE /api/service/secrets` on each path, every version). A plan that
+failed part way can still be removed: removal is allowed whenever anything was written or applied,
+and after a failed apply the record says what the set file now holds.
+
+One plan runs at a time. While one is approved or running, a new plan can't be proposed or
+approved, and a plan checks its limits again against the record when it starts, so two plans can't
+add past the limit or remove more developers than there are. A plan left running by a helper that
+stopped is marked failed when the helper starts again.
 
 When a step fails, `plan_status` gives the model the helper's own sentence and the step that
 failed. The command's raw output goes to the plan's page and the helper's log only, after anything
@@ -117,7 +123,7 @@ All of them come from the environment.
 | `ERGON_SETUP_SET` | `ergon` | The set's name, which is also its namespace. |
 | `ERGON_SETUP_IMAGE` | | ergon's image, with a tag. |
 | `ERGON_SETUP_WRIGHT_IMAGE` | image + `-dev` | The developers' image. |
-| `ERGON_SETUP_API_SERVER` | | The API server's `<ipv4>:<port>` as pods reach it. Every plan writes the current value into the set file, so a changed address is picked up by the next plan. Without it, apply needs read rights on EndpointSlices in `default`. |
+| `ERGON_SETUP_API_SERVER` | | The API server's `<ipv4>:<port>` as pods reach it. Every plan writes the current value into the set file, so a changed address is picked up by the next plan. Without it, each plan reads it from the `kubernetes` EndpointSlices in `default` when it's approved, which needs read rights there; if that fails, the plan stops before anything is stored. |
 | `ERGON_SETUP_MAX_WORKERS` | `4` | The most developers the box runs in all. A plan may add only up to this, less those already installed. `setup_status` gives it as `most_developers`. |
 | `ERGON_SETUP_MODEL_BASE`, `_MODEL_ID`, `_MODEL_KEY_FILE` | | The box's own model: an OpenAI-style base URL as pods reach it, the model id, and a file holding its key. All three must be set to offer the `box` engine. The base URL's host must resolve inside the cluster. |
 | `ERGON_SETUP_STORAGE` | `5Gi` | The set's volume size. |

@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 import subprocess
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -536,3 +537,119 @@ def test_pages_send_a_same_origin_referrer_policy(served):
     _, base, _ = served
     status, headers, _ = call(f"{base}/work/setup")
     assert status == 200 and headers.get("Referrer-Policy") == "same-origin"
+
+
+def test_without_an_api_server_nothing_is_stored_or_run(tmp_path):
+    runner = Runner()
+    h = setup.Helper(settings(tmp_path, api_server=""), setup.Store(tmp_path / "state", Clock()), runner=runner,
+                     github=lambda token: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
+    pid = h.propose("install_ergon", ["acme/shop"])["plan_id"]
+    with pytest.raises(setup.SetupError, match="API server's address"):
+        h.approve(pid, "a@b", github_token=TOKEN, engine="claude")
+    # Only the attempt to read it: no token stored, nothing rendered or applied.
+    assert [c[0][1:3] for c in runner.calls] == [["get", "endpointslices"]]
+    assert h.plan_status(pid)["state"] == setup.WAITING
+
+
+def test_without_the_setting_the_api_server_is_read_from_the_cluster_for_each_plan(tmp_path):
+    class Slices(Runner):
+        addr = "10.43.0.1"
+
+        def __call__(self, argv, stdin, env=None):
+            if argv[1:3] == ["get", "endpointslices"]:
+                self.calls.append((argv, stdin, env))
+                body = {"items": [{"addressType": "IPv4", "endpoints": [{"addresses": [self.addr]}],
+                                   "ports": [{"port": 6443}]}]}
+                return subprocess.CompletedProcess(argv, 0, json.dumps(body).encode(), b"")
+            return super().__call__(argv, stdin, env)
+
+    runner = Slices()
+    h = setup.Helper(settings(tmp_path, api_server=""), setup.Store(tmp_path / "state", Clock()), runner=runner,
+                     github=lambda token: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
+    assert h.approve(h.propose("install_ergon", ["acme/shop"])["plan_id"], "a@b", github_token=TOKEN,
+                     engine="claude")["state"] == setup.DONE
+    assert 'api_server = "10.43.0.1:6443"' in h.set_file().read_text()
+    runner.addr = "10.43.7.7"  # the box got a new address
+    h.approve(h.propose("change_repos", ["acme/other"])["plan_id"], "a@b")
+    assert 'api_server = "10.43.7.7:6443"' in h.set_file().read_text()
+
+
+def test_delete_data_with_sero_deletes_the_values_in_sero_too(tmp_path):
+    token_file = tmp_path / "sero-token"
+    token_file.write_text("t")
+    calls = []
+    h = setup.Helper(settings(tmp_path, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
+                              sero_namespace="ergon"), setup.Store(tmp_path / "state", Clock()), runner=Runner(),
+                     background=False, github=lambda token: {"login": "x"}, probe=lambda url: "ready",
+                     http=lambda url, body, tok, method: calls.append((method, url.rsplit("/", 1)[1],
+                                                                       body.get("path"), body.get("name"))) or 200)
+    h.approve(h.propose("install_ergon", ["acme/shop"], 1)["plan_id"], "pat@example", engine="box", github_token=TOKEN)
+    calls.clear()
+    h.approve(h.propose("remove_ergon")["plan_id"], "pat@example", delete_data=True)
+    assert ("DELETE", "secrets", "apps/ergon/ergon-github", None) in calls
+    assert ("DELETE", "secrets", "apps/ergon/deploy-key", None) in calls
+    assert ("DELETE", "sync", None, "ergon-ssh-developer-1") in calls
+    calls.clear()
+    h.approve(h.propose("install_ergon", ["acme/shop"])["plan_id"], "pat@example", engine="box", github_token=TOKEN)
+    calls.clear()
+    h.approve(h.propose("remove_ergon")["plan_id"], "pat@example")  # data kept: nothing deleted in sero
+    assert not [c for c in calls if c[0] == "DELETE"]
+
+
+def test_no_plan_is_proposed_or_approved_while_another_runs(tmp_path):
+    gate, started = threading.Event(), threading.Event()
+
+    class Blocking(Runner):
+        def __call__(self, argv, stdin, env=None):
+            if argv[3:4] == ["apply"]:
+                started.set()
+                gate.wait(10)
+            return super().__call__(argv, stdin, env)
+
+    h = setup.Helper(settings(tmp_path), setup.Store(tmp_path / "state", Clock()), runner=Blocking(),
+                     github=lambda token: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
+    h.approve(h.propose("install_ergon", ["acme/shop"], 2)["plan_id"], "a@b", github_token=TOKEN, engine="claude")
+    waiting = h.propose("add_developers", None, 1)["plan_id"]
+    h.background = True
+    started.clear()
+    h.approve(h.propose("add_developers", None, 2)["plan_id"], "a@b")
+    assert started.wait(10)
+    try:
+        with pytest.raises(setup.SetupError, match="being carried out"):
+            h.propose("add_developers", None, 2)
+        with pytest.raises(setup.SetupError, match="can't be approved"):
+            h.approve(waiting, "a@b")  # replaced by the running one
+    finally:
+        gate.set()
+    for _ in range(100):
+        if h.status()["developers"] == 4:
+            break
+        time.sleep(0.05)
+    assert h.status()["developers"] == 4
+
+
+def test_a_plan_that_no_longer_fits_the_record_stops(helper):
+    helper.approve(helper.propose("install_ergon", ["acme/shop"], 2)["plan_id"], "a@b", github_token=TOKEN, engine="claude")
+    pid = helper.propose("add_developers", None, 2)["plan_id"]  # fits: 2 + 2 = 4
+    with helper.store.lock:  # the record moved on since (another way in, or a restart)
+        data = helper.store.read()
+        data["installed"]["developers"] = 3
+        helper.store.write(data)
+    got = helper.approve(pid, "a@b")
+    assert got["state"] == setup.FAILED and "no longer fits" in got["steps"][-1]
+    assert helper.status()["developers"] == 3
+
+
+def test_a_restart_fails_a_plan_left_running_so_it_blocks_nothing(tmp_path):
+    store = setup.Store(tmp_path / "state", Clock())
+    h = setup.Helper(settings(tmp_path), store, runner=Runner(), github=lambda token: {"login": "x"},
+                     background=False, probe=lambda url: "ready")
+    pid = h.propose("install_ergon", ["acme/shop"])["plan_id"]
+    with store.lock:
+        data = store.read()
+        data["plans"][pid]["state"] = setup.RUNNING
+        store.write(data)
+    again = setup.Helper(settings(tmp_path), store, runner=Runner(), github=lambda token: {"login": "x"},
+                         background=False, probe=lambda url: "ready")
+    assert again.plan_status(pid)["state"] == setup.FAILED
+    again.propose("install_ergon", ["acme/shop"])  # not blocked

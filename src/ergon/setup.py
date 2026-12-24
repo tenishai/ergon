@@ -170,11 +170,14 @@ def scrub(text: str, known: tuple[str, ...] = ()) -> str:
 def _no_made() -> dict[str, list]:
     """What the helper put in the cluster, by name, so removal deletes exactly that: objects from
     each render, Secrets ergon apply or the helper made directly, and Secrets synced through sero."""
-    return {"objects": [], "secrets": [], "sero": []}
+    return {"objects": [], "secrets": [], "sero": [], "sero_paths": []}
 
 
 def _made(data: dict[str, Any]) -> dict[str, list]:
-    return data.setdefault("made", _no_made())
+    made = data.setdefault("made", _no_made())
+    for k, v in _no_made().items():
+        made.setdefault(k, v)
+    return made
 
 
 def _key(d: dict[str, Any]) -> tuple[str, str, str]:
@@ -257,8 +260,24 @@ class Helper:
         self.background = background
         self.busy = threading.Lock()  # one change at a time
         self._applying = False
+        self._api = ""
         self._handling: tuple[str, ...] = ()  # secret values in this plan, scrubbed from any output
         self._acting = ""  # acting_email for sero, for the plan being carried out
+        self._interrupted()
+
+    def _interrupted(self) -> None:
+        """A plan left approved or running by a helper that stopped can't finish now. Mark it failed,
+        or it would block every later plan."""
+        with self.store.lock:
+            data = self.store.read()
+            stuck = [q for q in data["plans"].values() if q["state"] in (APPROVED, RUNNING)]
+            for q in stuck:
+                q["state"] = FAILED
+                q["steps"].append({"step": "stopped", "result": "the helper restarted before this plan finished; "
+                                   "check setup_status, then ask for a new plan", "at": self.store.clock()})
+            if stuck:
+                self.store.write(data)
+                log.warning("marked %d interrupted plan(s) failed", len(stuck))
 
     def model_state(self) -> str:
         """Whether the box's own model answers: "ready", "no model yet" (bento's pass-through says
@@ -327,6 +346,8 @@ class Helper:
                 raise SetupError(f"there are only {have} developers")
             if action == "change_repos" and not repos:
                 raise SetupError("repos is needed: the repos ergon should work on, as owner/name")
+            if any(q["state"] in (APPROVED, RUNNING) for q in data["plans"].values()):
+                raise SetupError("a plan is being carried out now; propose again when plan_status says it's done")
             for p in data["plans"].values():
                 if p["state"] in OPEN:
                     p["state"] = REPLACED
@@ -363,11 +384,22 @@ class Helper:
     def approve(self, plan_id: str, by: str, *, repos: Any = None, developers: Any = None,
                 engine: Any = None, github_token: str = "", delete_data: bool = False) -> dict[str, Any]:
         """A signed-in person approved the plan on its page, filling in what it left open."""
+        token = (github_token or "").strip()
+        # The API server's address, fresh for each plan (a box's address can change), found before
+        # anything is stored, so a plan that can't render stops here.
+        api_server = self.api_server()
+        login = None
+        if token:  # GitHub is asked before taking the lock, so reads don't wait on it
+            if any(c.isspace() for c in token) or len(token) > 400:
+                raise SetupError("that doesn't look like a GitHub token")
+            login = self.github_user(token).get("login")  # SetupError when GitHub refuses it
         with self.store.lock:
             data = self.store.read()
             p = data["plans"].get(plan_id)
             if p is None or p["state"] not in OPEN:
                 raise SetupError(f"plan {plan_id} can't be approved: it is {p['state'] if p else 'unknown'}")
+            if any(q["state"] in (APPROVED, RUNNING) for q in data["plans"].values()):
+                raise SetupError("another plan is being carried out; approve this one when it's done")
             inst = data.get("installed")
             if p["action"] in ("install_ergon", "add_developers", "change_repos") and not p["repos"]:
                 p["repos"] = self._repos(repos) or []
@@ -391,20 +423,14 @@ class Helper:
                     raise SetupError("this box has no ergon image set, so nothing can be installed")
             if p["action"] == "remove_ergon":
                 p["delete_data"] = bool(delete_data)
-            token = (github_token or "").strip()
             if p["action"] == "install_ergon" and not token:
                 raise SetupError("the GitHub token is needed: the Fates read pull requests and post their reviews with it")
-            login = None
-            if token:
-                if any(c.isspace() for c in token) or len(token) > 400:
-                    raise SetupError("that doesn't look like a GitHub token")
-                login = self.github_user(token).get("login")  # SetupError when GitHub refuses it
             p.update(state=APPROVED, approved_by=by, approved=self.store.clock())
             if login:
                 p["github_login"] = login
             self.store.write(data)
         log.info("plan %s approved by %s", plan_id, by)
-        job = threading.Thread(target=self.carry_out, args=(plan_id, token), daemon=True,
+        job = threading.Thread(target=self.carry_out, args=(plan_id, token, api_server), daemon=True,
                                name=f"plan-{plan_id}")
         if self.background:
             job.start()
@@ -432,7 +458,25 @@ class Helper:
                 data["installed"] = installed
             self.store.write(data)
 
-    def carry_out(self, plan_id: str, token: str = "") -> None:
+    def api_server(self) -> str:
+        """ERGON_SETUP_API_SERVER, or else read from the cluster as `ergon render` would."""
+        if self.s.api_server:
+            return self.s.api_server
+        from .k8s_apply import ApplyError, cluster_api_server
+
+        helper = self
+
+        class _K:  # cluster_api_server's kubectl, through the helper's runner
+            def run(self, *args: str, stdin: bytes | None = None, check: bool = False):
+                return helper.run(["kubectl", *args], stdin)
+        try:
+            return cluster_api_server(_K())  # type: ignore[arg-type]
+        except ApplyError as e:
+            raise SetupError("the helper can't find the API server's address: bento sets "
+                             "ERGON_SETUP_API_SERVER, or give the helper read on EndpointSlices in default",
+                             str(e)) from None
+
+    def carry_out(self, plan_id: str, token: str = "", api_server: str = "") -> None:
         with self.busy:
             data = self.store.read()
             p = data["plans"][plan_id]
@@ -440,6 +484,7 @@ class Helper:
             self._finish(plan_id, RUNNING)
             self._applying = False
             self._handling = (token,) if token else ()
+            self._api = api_server or self.s.api_server
             after = None
             try:
                 by = str(p.get("approved_by") or "")
@@ -447,7 +492,17 @@ class Helper:
                 if self.s.sero_url and not self._acting:
                     raise SetupError("sero needs a person's email for each write, and this approver has none: "
                                      "set ERGON_SETUP_SERO_PERSON, or approve while signed in")
-                after = self._target(p, inst)
+                made_any = any(_made(data).values())
+                if p["action"] == "install_ergon" and inst:
+                    raise SetupError("ergon was installed since this plan was made; ask for a new plan")
+                if p["action"] not in ("install_ergon", "remove_ergon") and not inst:
+                    raise SetupError("ergon isn't installed any more; ask for a new plan")
+                if p["action"] == "remove_ergon" and not (inst or made_any or self.set_file().exists()):
+                    raise SetupError("nothing of ergon is left to remove")
+                after = self._target(p, inst)  # from the record now, not when the plan was proposed
+                if not 0 <= after.get("developers", 0) <= self.s.max_workers:
+                    raise SetupError(f"this box runs at most {self.s.max_workers} developers and has "
+                                     f"{(inst or {}).get('developers', 0)}, so this plan no longer fits")
                 if p["action"] == "remove_ergon":
                     self._remove(plan_id, bool(p.get("delete_data")))
                     self._finish(plan_id, DONE, None)
@@ -507,7 +562,7 @@ class Helper:
     def _apply(self, plan_id: str, inst: dict[str, Any], login: str | None) -> None:
         path = self.set_file()
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(set_text(self.s, inst, login))
+        path.write_text(set_text(dataclasses.replace(self.s, api_server=self._api or self.s.api_server), inst, login))
         self._step(plan_id, "set file", f"written ({inst['developers']} developers, {len(inst['repos'])} repos)")
         out = self.s.state / "rendered"
         self._ergon_step(plan_id, ["render", str(path), "--profile", "all", "-o", str(out)], "render")
@@ -549,9 +604,12 @@ class Helper:
 
     def _apply_secrets(self, path: Path) -> set[str]:
         """The Secrets `ergon apply` makes for this set file (never <set>-serve, which is bento's)."""
-        from .config import load
-        s = load(path, bind_all=True)
-        return set(secret_names(s, Render(s, "all").chosen)) - {serve_secret(s)}
+        from .config import ConfigError, load
+        try:
+            s = load(path, bind_all=True)
+            return set(secret_names(s, Render(s, "all").chosen)) - {serve_secret(s)}
+        except ConfigError as e:
+            raise SetupError("the set file the helper wrote doesn't render", str(e)) from None
 
     def _prune(self, plan_id: str, old: dict[tuple, dict], objects: list[dict], wanted: set[str]) -> None:
         """After an apply: delete what an earlier render made and this one doesn't (a dropped
@@ -596,12 +654,15 @@ class Helper:
             objects = [d for d in objects if d["kind"] != "PersistentVolumeClaim"]
         direct = [n for n in made["secrets"] if n not in made["sero"]]  # sero's go with their ExternalSecret
         self._delete(objects, direct if delete_data else [], made["sero"] if delete_data else [])
+        if delete_data:  # the values themselves, in sero (OpenBao), not only the Secrets made from them
+            for path in made["sero_paths"]:
+                self._sero_forget(path)
         with self.store.lock:
             data = self.store.read()
             m = _made(data)
             m["objects"] = [] if delete_data else [d for d in m["objects"] if d["kind"] == "PersistentVolumeClaim"]
             if delete_data:
-                m["secrets"], m["sero"] = [], []
+                m["secrets"], m["sero"], m["sero_paths"] = [], [], []
             self.store.write(data)
         self._step(plan_id, "remove", "done" + (", data deleted" if delete_data else ", data kept"))
 
@@ -669,6 +730,12 @@ class Helper:
     def _sero_put(self, path: str, values: dict[str, str], acting: str) -> None:
         self._sero("secrets", {"acting_email": acting, "namespace": self.s.sero_namespace, "path": path,
                                "values": values, "apply": True})
+        self._record("sero_paths", path)
+
+    def _sero_forget(self, path: str) -> None:
+        """Delete a path in sero outright, every version (DELETE /api/service/secrets)."""
+        self._sero("secrets", {"acting_email": self._acting, "namespace": self.s.sero_namespace, "path": path,
+                               "apply": True}, "DELETE")
 
     def _sero_sync(self, name: str, path: str, acting: str) -> None:
         self._sero("sync", {"acting_email": acting, "namespace": self.s.sero_namespace, "app": self.s.set_name,
