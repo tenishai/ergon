@@ -1,4 +1,6 @@
 """`ergon render` with a [serve] table: `ergon serve` beside the set (the MCP design's step 4)."""
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -185,7 +187,7 @@ def test_apply_fills_the_client_secret_and_makes_the_session_key_once(tmp_path, 
 
         def _answer(self, args, stdin):
             if any(str(a).startswith("go-template=") for a in args):
-                assert "{{if index .data \"key\"}}yes{{end}}" in args[-1]
+                assert args[-1] == k8s_apply.secret_has_template("key")
                 return 0, "yes" if self.has else ""
             return super()._answer(args, stdin)
 
@@ -197,6 +199,22 @@ def test_apply_fills_the_client_secret_and_makes_the_session_key_once(tmp_path, 
     with pytest.raises(k8s_apply.ApplyError, match="holds no 'key'") as e:
         k8s_apply.apply_secrets(k, s, r)
     assert e.value.code == 78
+
+
+def test_the_secret_check_template_survives_a_secret_with_no_data():
+    # `index` on a Secret with no data at all fails ("index of untyped nil", exit 1), which apply
+    # would report as a temporary failure; the outer `if .data` makes it print nothing instead.
+    assert k8s_apply.secret_has_template("key") == \
+        'go-template={{if .data}}{{if index .data "key"}}yes{{end}}{{end}}'
+
+
+@pytest.mark.skipif(not shutil.which("kubectl"), reason="kubectl isn't installed")
+@pytest.mark.parametrize("literals,out", [([], ""), (["--from-literal=key=v"], "yes"), (["--from-literal=other=v"], "")])
+def test_the_secret_check_template_as_kubectl_runs_it(literals, out):
+    # kubectl renders a go-template client-side for a dry run, so no cluster is needed.
+    r = subprocess.run(["kubectl", "create", "secret", "generic", "x", *literals, "--dry-run=client",
+                        "-o", k8s_apply.secret_has_template("key")], capture_output=True, text=True)
+    assert (r.returncode, r.stdout) == (0, out), r.stderr
 
 
 @pytest.mark.parametrize("table,match", [

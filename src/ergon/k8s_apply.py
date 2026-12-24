@@ -136,12 +136,18 @@ def exists(k: Kubectl, ns: str, obj: str) -> bool:
     return bool(_text(r.stdout))
 
 
+def secret_has_template(key: str) -> str:
+    """The go-template secret_has asks kubectl for: "yes" when the Secret's data holds `key`."""
+    return f'go-template={{{{if .data}}}}{{{{if index .data "{key}"}}}}yes{{{{end}}}}{{{{end}}}}'
+
+
 def secret_has(k: Kubectl, ns: str, name: str, key: str) -> bool:
     """Whether Secret `name` holds a non-empty `key`. The template prints only "yes", so the
     value never reaches ergon."""
     if not re.fullmatch(r"[A-Za-z0-9._-]+", key):
         raise ValueError(f"not a Secret key: {key!r}")
-    r = k.run("-n", ns, "get", f"secret/{name}", "-o", f"go-template={{{{if index .data \"{key}\"}}}}yes{{{{end}}}}")
+    # The outer `if .data`: on a Secret with no data at all, `index` on nil fails (exit 1).
+    r = k.run("-n", ns, "get", f"secret/{name}", "-o", secret_has_template(key))
     if r.returncode != 0:
         raise ApplyError(f"can't read secret {name} in {ns}: {_text(r.stderr)[-300:]}", EX_TEMPFAIL)
     return _text(r.stdout) == "yes"

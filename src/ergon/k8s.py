@@ -143,8 +143,9 @@ def serve_session_secret(s: Set) -> str:
 
 
 #: http://<service>.<namespace>.svc[.cluster.local]:<port>[/path]: the provider as a Service. http
-#: only (the pod has no CA for an https one), and the port written out: the network rule matches
-#: the provider pod's port, so it must be that, not a Service port that maps to another.
+#: only (the image trusts only public CAs, not a box's private certificate), and the port written
+#: out: the network rule matches the provider pod's port, so it must be that, not a Service port
+#: that maps to another.
 _SVC_URL = re.compile(r"http://[a-z0-9]([-a-z0-9]*[a-z0-9])?\.(?P<ns>[a-z0-9]([-a-z0-9]*[a-z0-9])?)\.svc"
                       r"(\.cluster\.local)?:(?P<port>\d{1,5})(/[^\s?#@]*)?")
 
