@@ -5,6 +5,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ## Unreleased
 
+## 0.3.0 (2026-12-24)
+
 ### Security
 
 - **Temperance and Constance no longer run a pull request's code as the user holding the keys**. Their
@@ -30,7 +32,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   On a box with sign-in, the set's `ergon serve` gets the same sign-in, so Chat's tools and the
   Work page take the person's own token. A GitHub token is checked against every repo of the plan before
   it is stored: one that can't see a repo, or a classic one with no `repo` scope (`public_repo` is
-  enough for a public repo), is refused with the reason. See `docs/setup-helper.md`.
+  enough for a public repo), is refused with the reason. On a box with no sign-in the page asks for a
+  one-time code, and shows the command that prints it. See `docs/setup-helper.md`.
 - `ergon render --cluster-scoped` prints only a set's namespaces and admission policy, for whoever
   holds cluster rights; `ergon apply --namespaced-only` puts in the rest, so a namespaced
   ServiceAccount can apply a set.
@@ -110,6 +113,11 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 - The Fates' tool servers start with ergon's own Python unless `[fates] python` names another. A bare
   `python3` often lacks the `mcp` package, which left a seat with no command tool.
+- ergon pins cabal 0.9.0 (was 0.7.1) and techne 0.22.0 (was 0.20.0). A set can cap a pull request's review
+  rounds with `[cabal.review.rounds] max`. cabal won't merge a pull request whose closing keyword names no
+  open issue (`check_closing`, on by default). Prudence gets every pre-pass report. cabal won't start if a
+  repo's `concordance_seat` isn't one of its `seats`. It updates its database when it first starts, so back up
+  `~/.ergon/<set>` before you upgrade a set you want to keep.
 - ergon pins daedalus 0.19.1 (was 0.18.0) and kobo 0.3.137 (was 0.3.86). No set or bundle
   change is needed. An agent on a LiteLLM model can now open tools on demand (`tools.defer_over` in its
   bundle), which is off unless you set it.

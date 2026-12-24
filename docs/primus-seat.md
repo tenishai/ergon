@@ -1,4 +1,4 @@
-# The primus seat: a design spike 
+# The primus seat: a design spike
 
 Issue and pull request numbers here are from the project's earlier, private tracker.
 

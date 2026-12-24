@@ -5,14 +5,14 @@ This page runs a set under `ergon up`, the processes-on-one-machine shape. For K
 
 ## Install
 
-ergon (the distribution is `tenish-ergon`) pins the whole suite (cabal 0.7.1,
-techne 0.20.0, daedalus 0.19.1, kobo 0.3.137), and the suite comes from PyPI:
+ergon (the distribution is `tenish-ergon`) pins the whole suite (cabal 0.9.0,
+techne 0.22.0, daedalus 0.19.1, kobo 0.3.137). All of it comes from PyPI:
 
 ```sh
-uv tool install git+https://github.com/tenishai/ergon
+uv tool install tenish-ergon
 ```
 
-From a clone, `uv tool install ./ergon` does the same. To install a specific commit into an existing venv, the distribution name matters:
+From a clone, `uv tool install ./ergon` does the same. To install one commit into an existing venv:
 
 ```sh
 <venv>/bin/python -m pip install --no-deps --force-reinstall \

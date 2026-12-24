@@ -64,7 +64,7 @@ the review. Push again and add the label again for another round.
 | `FATES_LABEL` | `ready-for-review` | The label that starts a round. Only someone with write access to the repo can start one with it. |
 | `FATES_POST` | `1` | `0` runs the round and posts nothing; the reviews stay in the volume. Use it to try the Fates out first. cabal then takes Prudence's verdict from her reply (LGTM passes; anything else asks for changes) instead of looking for her posted review. Read her review with `docker exec fates fates cbl task <task id>`. |
 | `FATES_POLL` | `60` | Seconds between the engine's checks for the label, at least 30. A labelled pull request can wait this long before its round starts. |
-| `FATES_AGENTS` | `builtin` | `builtin` runs the Fates ergon ships. A tenishai/agents release tag, e.g. `v0.1.4`, clones and runs that release instead. |
+| `FATES_AGENTS` | `builtin` | `builtin` runs the Fates ergon ships. A tenishai/agents release tag, e.g. `v0.1.5`, clones and runs that release instead. |
 | `GH_TOKEN` | required for `up` | The token above. The entrypoint writes it into the volume's secrets at mode 600 and removes it from the environment before ergon starts. |
 
 The set file the entrypoint writes is at `/data/fates.toml`. It's rewritten at every start

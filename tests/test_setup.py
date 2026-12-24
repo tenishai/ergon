@@ -464,6 +464,18 @@ def test_the_code_from_the_log_approves_once(helper, caplog):
         server.server_close()
 
 
+def test_the_page_shows_how_to_read_the_code_only_when_it_asks_for_one(helper, caplog):
+    pid = helper.propose("install_ergon", ["acme/shop"])["plan_id"]
+    shown = f"<pre>{setup_serve.E(setup_serve.CODE_COMMAND)}</pre>"
+    assert shown in setup_serve.plan_page(helper, pid, None, True).decode()
+    assert shown not in setup_serve.plan_page(helper, pid, "form-token", False).decode()
+    # What the command greps for is in the line that carries the code.
+    caplog.clear()
+    code = setup_serve.Code()
+    assert "grep 'page is'" in setup_serve.CODE_COMMAND
+    assert [m.endswith(code.value) for m in caplog.messages if "page is" in m] == [True]
+
+
 def test_pages_escape_and_send_a_strict_csp(served):
     helper, base, _ = served
     helper.store.write({"installed": None, "plans": {"pabcdefgh": {

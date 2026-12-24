@@ -123,6 +123,21 @@ fates_memory() {
   esac
 }
 
+# fates_own_settings <label> <engine> [post]: on Claude Code a seat loads the user settings of
+# CLAUDE_CONFIG_DIR, by default ~/.claude: that person's hooks, which can stop a review or put
+# text from their other sessions into it (issue 325). Where that folder is theirs, say so, and
+# with post=1 exit 2, since that text could end up in a public review. No ~/.claude, as in a
+# fresh container, means there is nothing of anyone's to load.
+fates_own_settings() {
+  [[ "$2" == claude-code && -d "$HOME/.claude" ]] || return 0
+  local dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+  [[ -d "$dir" && "$(cd "$dir" && pwd -P)" == "$(cd "$HOME/.claude" && pwd -P)" ]] || return 0
+  echo "$1: this run loads your own Claude Code settings and hooks, from $HOME/.claude. Give the reviewers their own folder:" >&2
+  echo "$1:   CLAUDE_CONFIG_DIR=~/.fates-claude claude     # once: sign in, then quit" >&2
+  echo "$1:   then set CLAUDE_CONFIG_DIR=~/.fates-claude on this command" >&2
+  [[ "${3:-}" != 1 ]] || { echo "$1: not posting a review made with your own settings; nothing was run" >&2; exit 2; }
+}
+
 # fates_need_metadata <label>: exits 2 unless daedalus can take run --metadata, which the
 # seats' bundles need to name their per-task workspace (tenishai/daedalus PR 248,
 # tenishai/agents#171).

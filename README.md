@@ -49,7 +49,7 @@ You can also bring your own agent as a daedalus bundle. The guide covers [the wr
 You need Python 3.12 or later and [uv](https://docs.astral.sh/uv/).
 
 ```sh
-uv tool install git+https://github.com/tenishai/ergon
+uv tool install tenish-ergon
 ```
 
 ## Quick start

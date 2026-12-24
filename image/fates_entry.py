@@ -74,7 +74,7 @@ def settings(env: dict[str, str]) -> dict:
         raise Refused(f"FATES_POLL must be a whole number of seconds, at least 30, not {poll!r}")
     agents = env.get("FATES_AGENTS") or env.get("FATES_AGENTS_DEFAULT", "")
     if not TAG.match(agents):
-        raise Refused(f"FATES_AGENTS must be builtin or a tenishai/agents release tag like v0.1.4, not {agents!r}")
+        raise Refused(f"FATES_AGENTS must be builtin or a tenishai/agents release tag like v0.1.5, not {agents!r}")
     return {"repos": sorted(set(repos)), "label": label, "post": post == "1", "poll": int(poll),
             "agents": agents}
 

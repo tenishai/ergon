@@ -99,7 +99,8 @@ back. With `--no-wait` it can't wait for the Job, and it says the seats may need
 A Fate or a wright with `engine = "claude-code"` runs Claude Code on the operator's Claude
 subscription instead of a gateway key. The Fates have been tested this way in a bento's k3s: after
 one sign-in per seat, a full round passed, with Prudence's runner pod on gVisor (before Temperance
-and Constance had theirs). A wright hasn't run this way in a cluster yet.
+and Constance had theirs). A wright has too: signed in the same way, it fixed a bug in a small
+Python repo and pushed the branch.
 
 - **One login per seat.** Each Claude Code seat has its own config directory, `claude/` in its
   own home, as `CLAUDE_CONFIG_DIR`. Seats don't share one: a seat reads untrusted pull requests and
@@ -175,8 +176,8 @@ A wright seat (an `[[agent]]` with a `bundle` and no `fate`) renders with:
   GitHub's host keys pinned. The seat copies the key at start, so `ergon apply` restarts it
   when the key is replaced.
 
-Tested on k3s: a pi wright cloned a scratch repo over SSH, made a change with tests and
-pushed a branch. A Claude Code wright is checked by render tests only so far, not in a cluster.
+Tested in a bento's k3s, with a pi wright and with a Claude Code wright: each cloned a small repo
+over SSH, made a change with a test and pushed a branch.
 
 ## The image
 

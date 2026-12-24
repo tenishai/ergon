@@ -12,7 +12,7 @@ Problems we have actually hit, and what fixed them.
 | An agent shows busy but nothing happens | Its daedalus process is wedged | `pgrep -P <daedalus pid>`: no child process means wedged, not working. Cancel the task, then restart |
 | `up` refuses: config dir not logged in | A claude-code set needs its own login | `ergon login <set file>` |
 | `up` refuses: Fates not rendered for agents vX | `[fates]` changed, or never rendered | `ergon fates <set file>` |
-| `pip install "ergon @ git+..."` fails with no matching distribution | The distribution is `tenish-ergon` | `pip install "tenish-ergon @ git+https://github.com/tenishai/ergon@<sha>"` |
+| `pip install "ergon @ git+..."` fails with no matching distribution | The distribution is `tenish-ergon` | `pip install tenish-ergon`, or `pip install "tenish-ergon @ git+https://github.com/tenishai/ergon@<sha>"` for one commit |
 | Long tasks fail after 30 s | cabal's own dispatch timeout | Leave `[cabal] dispatch_timeout_s` unset (ergon sends 12 h) or set your own |
 | Scheduled tasks stop booking after a few weeks | The operator login that signs bookings expired | Restart the set within ~3 weeks, or raise `operator_token_ttl_s` |
 | Model calls fail with the meter on | cabal doesn't answer at `/meter`, or a litellm source has no `api_base` | Use cabal 0.7.1+, and give every metered source an `api_base` |

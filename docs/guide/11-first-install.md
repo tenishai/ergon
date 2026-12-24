@@ -52,7 +52,7 @@ If that says `NotFound`, your bento image is older; pull a newer one before goin
 
 ```sh
 python3 -m venv ~/.ergon-venv
-~/.ergon-venv/bin/pip install "tenish-ergon @ git+https://github.com/tenishai/ergon@<version>"
+~/.ergon-venv/bin/pip install "tenish-ergon==<version>"
 export PATH="$HOME/.ergon-venv/bin:$PATH"
 ```
 
