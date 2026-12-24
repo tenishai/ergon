@@ -386,8 +386,12 @@ def fates_only(text: str, serve: bool = False) -> str:
     raw = tomllib.loads(text)
     raw.pop("schedule", None)
     if "agent" in raw and serve:
-        raw["agent"] = [{**{k: v for k, v in a.items() if k != "bundle"}, "archetype": "wright"} if "bundle" in a else a
-                        for a in raw["agent"]]
+        # Nothing serve doesn't read: no push-key file names, no model key paths.
+        raw["agent"] = [{**{k: v for k, v in a.items() if k not in ("bundle", "ssh_key")},
+                         **({"archetype": "wright"} if "bundle" in a else {})} for a in raw["agent"]]
+        for src in (raw.get("models") or {}).values():
+            if isinstance(src, dict):
+                src.pop("key_file", None)
     elif "agent" in raw:
         raw["agent"] = [a for a in raw["agent"] if "fate" in a or a.get("archetype") in SEATS]
     if not serve and isinstance(raw.get("serve"), dict):

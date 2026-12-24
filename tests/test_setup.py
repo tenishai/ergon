@@ -736,6 +736,7 @@ def test_the_rendered_ergon_serve_reads_a_set_file_with_the_developers(tmp_path)
     pod = tmp_path / "pod"
     pod.mkdir()
     (pod / "serve.toml").write_text(cm["data"]["serve.toml"])
+    assert "ssh_key" not in cm["data"]["serve.toml"] and "key_file" not in cm["data"]["serve.toml"]
     loaded = load(pod / "serve.toml", bind_all=True)
     assert loaded.serve.work_targets == ("group:developers",)
     assert sorted(a.name for a in loaded.agents if not a.fate) == ["developer-1", "developer-2"]
