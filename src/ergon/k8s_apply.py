@@ -16,8 +16,9 @@ The order is the design's:
    the Work page's session key (`<set>-serve-session`); one that exists without its `key` is
    refused. With `[cabal] meter = true`, so is each metered seat's meter key
    (`<set>-meter-<seat>`); one that isn't 16 to 256 letters, digits, `-` and `_` is refused
-   (exit 78). cabal and the seat read that key only when they start, so when a key is made for
-   a set that already runs, cabal and that seat are restarted after the files go in.
+   (exit 78). cabal and the seat read that key only when they start, so when a key is missing
+   on a set that already runs, cabal and that seat are restarted once each, after their files
+   go in; step 2 counts that as a change, so running tasks are never cut off unasked.
 4. A Job runs again only when something else changed, its own spec
    changed or it hasn't completed: the render Job rewrites the Fates that seats read. Such a Job
    is deleted first, since a Job can't be changed in place. Then every file is applied in name
@@ -232,7 +233,7 @@ def plan(k: Kubectl, r: Render, body: Callable[[str], bytes], files: dict[str, l
 
 
 def guard_busy(k: Kubectl, r: Render, changed: bool, jobs: list[str], *, drain: bool, force: bool,
-               timeout: float) -> bool:
+               timeout: float, why: list[str] = ()) -> bool:
     """Refuse (ApplyError 75) if applying would change the set while cabal has tasks running.
     True if a drain was started, so the caller ends it after the apply."""
     if force:
@@ -263,8 +264,9 @@ def guard_busy(k: Kubectl, r: Render, changed: bool, jobs: list[str], *, drain: 
     tasks = _json(t.stdout).get("tasks", [])
     if tasks:
         lines = "\n".join(f"  {line}" for line in describe(tasks))
+        restarts = "".join(f"\n  {w}" for w in why)
         raise ApplyError(f"{r.s.name} has {len(tasks)} task(s) running; applying would change the set under them:\n"
-                         f"{lines}\nLet them finish with --drain, or apply now with --force (they fail).",
+                         f"{lines}{restarts}\nLet them finish with --drain, or apply now with --force (they fail).",
                          EX_TEMPFAIL)
     print("ergon: cabal has no tasks running")
     return False
@@ -399,11 +401,46 @@ def put_secret(k: Kubectl, ns: str, name: str, key: str, value: bytes) -> None:
     k.run("apply", "-f", "-", stdin=json.dumps(doc).encode(), check=True)
 
 
-def apply_secrets(k: Kubectl, s: Set, r: Render) -> list[str]:
-    """Create the set's Secrets from their sources. Returns the seats whose meter key was just
-    made: cabal and the seat read it only when their pods start (apply restarts them)."""
-    meter_keys = {meter_secret(s, a): a.name for a in r.metered_seats()}
-    made: list[str] = []
+@dataclasses.dataclass
+class Restarts:
+    """The running Deployments an apply must restart even if their files don't change, each with
+    why. Found before anything is written, so guard_busy counts them as a change."""
+    reasons: dict[str, list[str]] = dataclasses.field(default_factory=dict)
+
+    def add(self, deploy: str, why: str) -> None:
+        self.reasons.setdefault(deploy, []).append(why)
+
+    def __bool__(self) -> bool:
+        return bool(self.reasons)
+
+    def describe(self) -> list[str]:
+        return [f"deploy/{d} restarts: {'; '.join(why)}" for d, why in self.reasons.items()]
+
+
+def restarts_owed(k: Kubectl, s: Set, r: Render) -> Restarts:
+    """What must restart to read what this apply writes. A pod that already runs keeps the meter
+    key it started with, so a key apply is about to make reaches cabal and its seat only once
+    both restart. Reads only, writes nothing."""
+    owed = Restarts()
+    for a in r.metered_seats():
+        name = meter_secret(s, a)
+        if exists(k, r.ns, f"secret/{name}"):
+            continue
+        for d in ("cabal", a.name):
+            if exists(k, r.ns, f"deploy/{d}"):
+                owed.add(d, f"ergon makes meter key {name}, which it reads only when it starts")
+    return owed
+
+
+def _template(k: Kubectl, r: Render, d: str) -> str:
+    """The pod template of deploy/<d> as the cluster has it: a change to it rolls the pods."""
+    return _text(k.run("-n", r.ns, "get", f"deploy/{d}", "-o", "jsonpath={.spec.template}").stdout)
+
+
+def apply_secrets(k: Kubectl, s: Set, r: Render) -> None:
+    """Create the set's Secrets from their sources. A meter key is made once; restarts_owed
+    found, before the busy check, which pods must restart to read one."""
+    meter_keys = {meter_secret(s, a) for a in r.metered_seats()}
     for name, (key, value) in secret_values(s, r).items():
         found = exists(k, r.ns, f"secret/{name}")
         if name in meter_keys:
@@ -418,7 +455,6 @@ def apply_secrets(k: Kubectl, s: Set, r: Render) -> list[str]:
                 # Letters, digits, '-' and '_': a seat writes it into a URL and its pi models.json.
                 put_secret(k, r.ns, name, key, secrets.token_urlsafe(32).encode())
                 print(f"ergon: secret {name}: made a new meter key")
-                made.append(meter_keys[name])
         elif name in (f"{s.name}-cabal", serve_session_secret(s)):
             cabal_key = name == f"{s.name}-cabal"
             what = "cabal's master key" if cabal_key else "the Work page's session key"
@@ -438,7 +474,6 @@ def apply_secrets(k: Kubectl, s: Set, r: Render) -> list[str]:
         else:
             raise ApplyError(f"secret {name} doesn't exist and its source isn't on this host "
                              f"({_source(s, name)}); make it, or put the source in place", 78)
-    return made
 
 
 def _github_file(s: Set) -> str:
@@ -484,27 +519,37 @@ def apply(s: Set, profile: str, out: Path, *, drain: bool = False, force: bool =
         print(f"ergon: {s.name} isn't running in the cluster yet")
         jobs = _job_files(files)
         drained = False
+        owed = Restarts()
     else:
         changed, jobs = plan(k, r, body, files, force=force)
-        drained = guard_busy(k, r, changed, jobs, drain=drain, force=force, timeout=timeout)
+        owed = restarts_owed(k, s, r)
+        for line in owed.describe():
+            print(f"ergon: {line}")
+        drained = guard_busy(k, r, changed or bool(owed), jobs, drain=drain, force=force, timeout=timeout,
+                             why=owed.describe())
     job_names = [files[n][0]["metadata"]["name"] for n in jobs]
     try:
         # The first file before Secrets, Secrets before anything that mounts them. It holds the
         # Namespaces and the volume; with namespaced_only the Namespaces already exist and it's the
         # volume alone.
         k.run("apply", "-f", "-", stdin=body(names[0]), check=True)
-        # A pod that already runs keeps the key it started with, so a new key reaches cabal and
-        # its seat only once both restart.
-        running = [d for d in ("cabal", *(a.name for a in r.chosen)) if exists(k, r.ns, f"deploy/{d}")]
-        new_keys = apply_secrets(k, s, r)
+        apply_secrets(k, s, r)
         for job in job_names:
             k.run("-n", r.ns, "delete", f"job/{job}", "--ignore-not-found", "--wait=true", check=True)
         for name in names:
             if name in _job_files(files) and name not in jobs:
                 print(f"ergon: kept {name} (unchanged and completed)")
                 continue
+            mine = [d for d in owed.reasons if _deploys(files[name], d)]
+            before = {d: _template(k, r, d) for d in mine}
             k.run("apply", "-f", "-", stdin=body(name), check=True)
             print(f"ergon: applied {name}")
+            for d in mine:
+                # Once each: a pod template the file just changed rolls by itself, after the key
+                # was made. Restarted here, before cabal is drained again below.
+                if _template(k, r, d) == before[d]:
+                    k.run("-n", r.ns, "rollout", "restart", f"deploy/{d}", check=True)
+                    print(f"ergon: restarted deploy/{d}, so it reads the new meter key")
             if drained and _deploys(files[name], "cabal"):
                 redrain(k, r, timeout)
             if wait and r.job in job_names and files[name][0]["metadata"]["name"] == r.job:
@@ -512,12 +557,8 @@ def apply(s: Set, profile: str, out: Path, *, drain: bool = False, force: bool =
                 # it completes: a seat rolled before then would start on the old Fates (ergon
                 # issue 177). Still inside the drain, so no review starts on a half-rolled set.
                 wait_job(k, r, r.job)
-        restart = [d for d in running if new_keys and (d == "cabal" or d in new_keys)]
-        for d in restart:
-            k.run("-n", r.ns, "rollout", "restart", f"deploy/{d}", check=True)
-            print(f"ergon: restarted deploy/{d}, so it reads the new meter key")
-        if wait:
-            for d in restart:
+        if wait and not drained:
+            for d in owed.reasons:
                 k.run("-n", r.ns, "rollout", "status", f"deploy/{d}", f"--timeout={CABAL_ROLLOUT_S}s")
         if drained and wait:
             # The drain ends once the seats are back, not as soon as their files are in.

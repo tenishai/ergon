@@ -207,32 +207,103 @@ def test_an_unmetered_ip_gateway_set_keeps_its_no_proxy(tmp_path, release, home)
         assert env["NO_PROXY"] == ".svc,.cluster.local,localhost,127.0.0.1,192.0.2.15"
 
 
-def apply_running(tmp_path, release, running, have_key):
+class Running(FakeKubectl):
+    """A running set: existing meter keys read as good, `templates` gives each Deployment's pod
+    template before and after its file goes in, and a restarted cabal forgets its drain."""
+
+    def __init__(self, *a, templates=None, **kw):
+        super().__init__(*a, **kw)
+        self.templates = {d: list(v) for d, v in (templates or {}).items()}
+
+    def _answer(self, args, stdin):
+        a = list(args)
+        if "jsonpath={.data.key}" in a:
+            return 0, "QTFiMl9DMy1kNEU1ZjZHN2g4"  # base64 of a good key
+        if "jsonpath={.spec.template}" in a:
+            seq = self.templates.get(a[a.index("get") + 1].removeprefix("deploy/"), [])
+            return 0, (seq.pop(0) if len(seq) > 1 else (seq[0] if seq else "t"))
+        if a[2:4] == ["rollout", "restart"] and a[-1] == "deploy/cabal":
+            self.held = False
+        return super()._answer(args, stdin)
+
+
+def apply_running(tmp_path, release, running, have_key, *, tasks=(), drain=False, force=False, templates=None,
+                  diff_rest=0):
     p, _ = render_all(tmp_path, release)
     s = load(p)
     r = Render(s, "all")
     others = {n for n in secret_names(s, r.chosen) if n != "fates-meter-wright" or have_key}
-    class Holding(FakeKubectl):
-        def _answer(self, args, stdin):
-            if "jsonpath={.data.key}" in args:
-                return 0, "QTFiMl9DMy1kNEU1ZjZHN2g4"  # base64 of a good key
-            return super()._answer(args, stdin)
-    k = Holding(exists="cabal" in running, secrets=others | {f"deploy/{d}" for d in running if d != "cabal"})
-    assert k8s_apply.apply(s, "all", tmp_path / "out", kubectl=k, wait=False) == 0
+    k = Running(exists="cabal" in running, secrets=others | {f"deploy/{d}" for d in running if d != "cabal"},
+                tasks=tasks, templates=templates, diff_rest=diff_rest)
+    try:
+        rc = k8s_apply.apply(s, "all", tmp_path / "out", kubectl=k, wait=False, drain=drain, force=force)
+    except k8s_apply.ApplyError as e:
+        rc = e
+    return rc, k
+
+
+def restarted(k):
     return [a[-1] for a, _ in k.calls if a[2:4] == ("rollout", "restart")]
 
 
+def made_key(k):
+    return any(a[:1] == ("apply",) and stdin and b'"fates-meter-wright"' in stdin for a, stdin in k.calls)
+
+
+RUNNING = ["cabal", "wright", "prudence"]
+TASK = [{"task_id": "t1", "target_agent": "wright", "state": "working"}]
+
+
 def test_apply_restarts_cabal_and_the_seat_when_it_makes_a_key_for_a_running_set(tmp_path, release, home):
-    assert apply_running(tmp_path, release, ["cabal", "wright", "prudence"], have_key=False) == \
-        ["deploy/cabal", "deploy/wright"]
+    rc, k = apply_running(tmp_path, release, RUNNING, have_key=False)
+    assert rc == 0 and made_key(k) and restarted(k) == ["deploy/cabal", "deploy/wright"]
 
 
 def test_apply_restarts_nothing_when_every_key_is_there(tmp_path, release, home):
-    assert apply_running(tmp_path, release, ["cabal", "wright", "prudence"], have_key=True) == []
+    rc, k = apply_running(tmp_path, release, RUNNING, have_key=True)
+    assert rc == 0 and restarted(k) == []
 
 
 def test_apply_restarts_nothing_on_a_first_install(tmp_path, release, home):
-    assert apply_running(tmp_path, release, [], have_key=False) == []
+    rc, k = apply_running(tmp_path, release, [], have_key=False)
+    assert rc == 0 and restarted(k) == []
+
+
+def test_a_missing_key_with_a_task_running_is_refused_and_writes_nothing(tmp_path, release, home, capsys):
+    e, k = apply_running(tmp_path, release, RUNNING, have_key=False, tasks=TASK)
+    assert isinstance(e, k8s_apply.ApplyError) and e.code == 75
+    assert "deploy/wright restarts: ergon makes meter key fates-meter-wright" in str(e) and "deploy/cabal restarts" in str(e)
+    assert restarted(k) == [] and not made_key(k) and k.applied() == []
+
+
+def test_a_missing_key_with_drain_waits_then_restarts_and_drains_cabal_again(tmp_path, release, home):
+    rc, k = apply_running(tmp_path, release, RUNNING, have_key=False, tasks=TASK, drain=True)
+    calls = [a for a, _ in k.calls]
+    assert rc == 0 and restarted(k) == ["deploy/cabal", "deploy/wright"]
+    waited = next(i for i, a in enumerate(calls) if "--wait" in a)
+    assert waited < calls.index(next(a for a in calls if a[2:4] == ("rollout", "restart")))
+    cabal = calls.index(next(a for a in calls if a[2:4] == ("rollout", "restart") and a[-1] == "deploy/cabal"))
+    seat = calls.index(next(a for a in calls if a[2:4] == ("rollout", "restart") and a[-1] == "deploy/wright"))
+    redrain = next(i for i, a in enumerate(calls) if i > cabal and "cbl" in a and "drain" in a and "--deadline" in a)
+    assert redrain < seat and not any("--cancel" in a for a in calls[:seat])
+
+
+def test_a_missing_key_with_force_restarts_without_asking(tmp_path, release, home):
+    rc, k = apply_running(tmp_path, release, RUNNING, have_key=False, tasks=TASK, force=True)
+    assert rc == 0 and restarted(k) == ["deploy/cabal", "deploy/wright"]
+    assert not any("cbl" in a and "tasks" in a for a, _ in k.calls)
+
+
+def test_a_deployment_its_file_rolls_isnt_restarted_again(tmp_path, release, home):
+    # cabal's file changes its pod template, so it rolls by itself after the key is made; only the
+    # seat, whose file is unchanged, is restarted. The drain holds until the seats are in.
+    rc, k = apply_running(tmp_path, release, RUNNING, have_key=False, tasks=TASK, drain=True, diff_rest=1,
+                          templates={"cabal": ["old", "new"]})
+    calls = [a for a, _ in k.calls]
+    assert rc == 0 and restarted(k) == ["deploy/wright"]
+    seat = calls.index(next(a for a in calls if a[2:4] == ("rollout", "restart")))
+    assert not any("--cancel" in a for a in calls[:seat])
+    assert any("cbl" in a and "--deadline" in a and "--wait" not in a for a in calls[:seat])
 
 
 def test_a_named_gateway_is_in_no_proxy(tmp_path, release, home, monkeypatch):

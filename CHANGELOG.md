@@ -28,7 +28,9 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   reached by a rule on that namespace and port. cabal may reach the metered seats' gateways, and when
   it meters a Claude Code seat it moves to `egress-proxy-github-claude` to reach the Claude API.
   When apply makes a meter key for a set that already runs, it restarts cabal and that seat, which
-  read the key only at start.
+  read the key only at start. That restart counts as a change: with tasks running, apply is refused
+  (exit 75) and names what would restart, `--drain` waits for them, and `--force` goes ahead. Each
+  Deployment restarts at most once, and a drained cabal is drained again after it restarts.
 - **What an existing rendered set sees after upgrading, without the meter** (rendered on the
   previous main and on this change, then diffed). A gateway written as an IP renders as before. One
   written as a hostname is now in `NO_PROXY` on every pod that has a proxy, so those pods roll once

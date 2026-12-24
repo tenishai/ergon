@@ -70,7 +70,8 @@ ERGON_KUBECTL="docker exec -i <k3s container> kubectl" \
   and never printed. A Secret whose source isn't on this host but already exists is kept. cabal's
   master key is made once, and so is the Work page's session key with a sign-in, and each seat's meter key with
   `[cabal] meter = true` (`<set>-meter-<seat>`). cabal and the seat read that key only when they
-  start, so when apply makes one for a set that already runs, it restarts both. A removed seat's
+  start, so when apply makes one for a set that already runs, it restarts both, which counts as a
+  change below. A removed seat's
   meter Secret stays until you delete it.
 - If the set is running and something would change, it refuses while tasks run (exit 75):
   `--drain` stops cabal taking new work and waits, `--force` goes ahead and the tasks fail.
