@@ -231,6 +231,18 @@ def test_a_missing_pr_is_its_own_error_but_a_github_failure_stops_the_rest(world
     assert b["items"]["needs_you"][0]["github"] is None and b["items"]["needs_you"][0]["title"] == ""
 
 
+def test_github_is_asked_about_prs_side_by_side(world):
+    together = threading.Barrier(4, timeout=5)  # the four PRs: broken unless all are being asked at once
+
+    class Slow(serve.GitHub):
+        def pr(self, repo, number):
+            together.wait()
+            return super().pr(repo, number)
+
+    b = serve.build_set(world.housed[0], Slow(api=world.gh.url), NOW)
+    assert b["errors"] == [] and b["items"]["needs_you"][0]["title"] == "eight"
+
+
 def test_github_answers_are_cached_for_the_ttl(world):
     t = [0.0]
     gh = serve.GitHub(api=world.gh.url, ttl=60, clock=lambda: t[0])
