@@ -44,8 +44,8 @@ dispatch to "the first idle agent in the group") and an **engine**:
 | Lifecycle | `up`, `status`, `down`, `restart` | `render`, then `apply`; re-`apply` to change |
 
 Both read the same set file, but render takes less of it. It needs a `[deploy]` table, and a
-`model` for each seat on the gateway (a Claude Code seat names none). It doesn't carry
-`[claude_code] config` yet.
+`model` for each seat on the gateway (a Claude Code seat names none). It refuses
+`[claude_code] config`, which it can't carry yet.
 
 ## Up versus run
 

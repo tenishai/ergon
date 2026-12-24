@@ -952,7 +952,7 @@ def start_work(housed: list[Housed], github: GitHub, worker: str, brief: str, bu
         now = datetime.now(UTC).isoformat()
         _record(h, {"request_id": request_id, "worker": worker, "budget": budget, "brief_sha": _brief_sha(brief),
                     "at": now, "by": by}, h.work_log)
-        message = {"messageId": f"m-{request_id}", "role": "ROLE_USER", "contextId": f"ergon-serve-{request_id}",
+        message = {"messageId": f"m-{request_id}", "role": "ROLE_USER", "contextId": _context_id(request_id),
                    "parts": [{"text": brief}]}
         try:
             task = _a2a(cabal, target, {"message": message, "configuration": {"returnImmediately": True},
@@ -961,14 +961,14 @@ def start_work(housed: list[Housed], github: GitHub, worker: str, brief: str, bu
             _record(h, {"request_id": request_id, "refused": str(e)[:200], "at": now}, h.work_log)
             raise
         except (CabalError, ToolError) as e:
-            # No answer, a 5xx or a 200 with no task: the send may have started one.
+            # No answer, a 5xx or a 200 with no task: the send may have started one. The pending
+            # line stays, so a retry under this id looks it up instead of sending again, and the
+            # cap counts it.
             log.info("start_work %s in %s: reply lost (%s)", worker, h.set.name, e)
             raise ToolError(f"the send may have started a task, but cabal's reply was lost; retry this call with "
                             f"the same request_id {request_id}, which finds the task, and not with a new one "
                             f"(that could start a second). If list_work never shows it, cancel "
                             f"request:{request_id}") from e
-        # Anything else (no answer, a 5xx, a 200 with no task) may have started one: the pending
-        # line stays, so a retry under this id is refused and the cap counts it.
         _record(h, {"request_id": request_id, "worker": worker, "task_id": task["id"], "at": now, "by": by},
                 h.work_log)
     log.info("start_work %s in %s by %s: task %s, budget %d", worker, h.set.name, by, task["id"], budget)

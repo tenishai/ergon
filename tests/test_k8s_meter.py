@@ -2,6 +2,7 @@
 (the rest of ergon issue 45), so a budget start_work sends holds in a rendered set too."""
 import hashlib
 import json
+import re
 import os
 import subprocess
 import tomllib
@@ -10,7 +11,7 @@ import pytest
 
 from ergon import k8s_apply
 from ergon.config import load
-from ergon.k8s import METER_KEY_MARK, Render, secret_names
+from ergon.k8s import BUNDLE_MOUNT, METER_KEY_MARK, Render, secret_names
 
 from test_fates import home, release  # noqa: F401  (fixtures)
 from test_k8s import by_kind, pod_specs
@@ -75,7 +76,20 @@ def test_a_pi_wright_fills_its_key_into_models_json_at_start(tmp_path, release, 
     assert json.loads(cm["data"]["models.json"])["providers"]["gateway"]["baseUrl"] == \
         f"{CABAL_URL}/meter/{METER_KEY_MARK}"
     cmd = pod_specs(files)["wright"]["containers"][0]["command"][-1]
-    assert f's|{METER_KEY_MARK}|$ERGON_METER_KEY|' in cmd and "umask 077" in cmd
+    # The key goes to sed on stdin (printf is the shell's builtin), never in an argument.
+    (step,) = re.findall(r"\(umask 077 && printf .*?/pi-agent/models\.json\)", cmd)
+    assert "sed -f -" in step and "$ERGON_METER_KEY" not in step.split("|", 3)[-1].split("sed", 1)[1]
+    src = tmp_path / "mount"
+    src.mkdir()
+    (src / "models.json").write_text(cm["data"]["models.json"])
+    home_dir = re.search(r"> (\S+)/pi-agent/models\.json", step)[1]
+    (tmp_path / "home" / "pi-agent").mkdir(parents=True)
+    script = step.replace(BUNDLE_MOUNT, str(src)).replace(home_dir, str(tmp_path / "home"))
+    key = "Ab1_c2-D3e4F5g6H7i8J9"
+    subprocess.run(["sh", "-c", script], env={**os.environ, "ERGON_METER_KEY": key}, check=True)
+    filled = tmp_path / "home" / "pi-agent" / "models.json"
+    assert json.loads(filled.read_text())["providers"]["gateway"]["baseUrl"] == f"{CABAL_URL}/meter/{key}"
+    assert filled.stat().st_mode & 0o077 == 0
 
 
 def test_a_claude_code_seat_sends_its_calls_through_the_meter(tmp_path, release, home):
@@ -183,6 +197,42 @@ def test_a_metered_seat_has_no_direct_way_to_its_gateway(tmp_path, release, home
     for seat in ("constance", "temperance", "prudence", "wright"):
         assert direct in egress_of(files, seat)
     assert direct not in egress_of(files, "cabal")
+
+
+def test_an_unmetered_ip_gateway_set_keeps_its_no_proxy(tmp_path, release, home):
+    """The value before the meter was rendered: an IP gateway once, so an upgrade rolls nothing."""
+    _, files = render_all(tmp_path, release, meter=False)
+    for client in ("cabal", "wright"):
+        env = {e["name"]: e.get("value") for e in env_of(pod_specs(files)[client])}
+        assert env["NO_PROXY"] == ".svc,.cluster.local,localhost,127.0.0.1,192.0.2.15"
+
+
+def apply_running(tmp_path, release, running, have_key):
+    p, _ = render_all(tmp_path, release)
+    s = load(p)
+    r = Render(s, "all")
+    others = {n for n in secret_names(s, r.chosen) if n != "fates-meter-wright" or have_key}
+    class Holding(FakeKubectl):
+        def _answer(self, args, stdin):
+            if "jsonpath={.data.key}" in args:
+                return 0, "QTFiMl9DMy1kNEU1ZjZHN2g4"  # base64 of a good key
+            return super()._answer(args, stdin)
+    k = Holding(exists="cabal" in running, secrets=others | {f"deploy/{d}" for d in running if d != "cabal"})
+    assert k8s_apply.apply(s, "all", tmp_path / "out", kubectl=k, wait=False) == 0
+    return [a[-1] for a, _ in k.calls if a[2:4] == ("rollout", "restart")]
+
+
+def test_apply_restarts_cabal_and_the_seat_when_it_makes_a_key_for_a_running_set(tmp_path, release, home):
+    assert apply_running(tmp_path, release, ["cabal", "wright", "prudence"], have_key=False) == \
+        ["deploy/cabal", "deploy/wright"]
+
+
+def test_apply_restarts_nothing_when_every_key_is_there(tmp_path, release, home):
+    assert apply_running(tmp_path, release, ["cabal", "wright", "prudence"], have_key=True) == []
+
+
+def test_apply_restarts_nothing_on_a_first_install(tmp_path, release, home):
+    assert apply_running(tmp_path, release, [], have_key=False) == []
 
 
 def test_a_named_gateway_is_in_no_proxy(tmp_path, release, home, monkeypatch):

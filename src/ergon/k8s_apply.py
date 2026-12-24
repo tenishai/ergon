@@ -396,8 +396,11 @@ def put_secret(k: Kubectl, ns: str, name: str, key: str, value: bytes) -> None:
     k.run("apply", "-f", "-", stdin=json.dumps(doc).encode(), check=True)
 
 
-def apply_secrets(k: Kubectl, s: Set, r: Render) -> None:
-    meter_keys = {meter_secret(s, a) for a in r.metered_seats()}
+def apply_secrets(k: Kubectl, s: Set, r: Render) -> list[str]:
+    """Create the set's Secrets from their sources. Returns the seats whose meter key was just
+    made: cabal and the seat read it only when their pods start (apply restarts them)."""
+    meter_keys = {meter_secret(s, a): a.name for a in r.metered_seats()}
+    made: list[str] = []
     for name, (key, value) in secret_values(s, r).items():
         found = exists(k, r.ns, f"secret/{name}")
         if name in meter_keys:
@@ -405,12 +408,14 @@ def apply_secrets(k: Kubectl, s: Set, r: Render) -> None:
                 if not meter_key_ok(k, r.ns, name, key):
                     raise ApplyError(f"secret {name} holds no meter key of 16 to 256 letters, digits, '-' and '_' "
                                      "(a seat writes it into a URL and its pi models.json); delete it and apply "
-                                     "again, and ergon makes a new one", 78)
+                                     "again: ergon makes a new one and restarts cabal and the seat, which read "
+                                     "the key only when they start", 78)
                 print(f"ergon: secret {name}: kept (a meter key is never replaced)")
             else:
                 # Letters, digits, '-' and '_': a seat writes it into a URL and its pi models.json.
                 put_secret(k, r.ns, name, key, secrets.token_urlsafe(32).encode())
                 print(f"ergon: secret {name}: made a new meter key")
+                made.append(meter_keys[name])
         elif name in (f"{s.name}-cabal", serve_session_secret(s)):
             cabal_key = name == f"{s.name}-cabal"
             what = "cabal's master key" if cabal_key else "the Work page's session key"
@@ -430,6 +435,7 @@ def apply_secrets(k: Kubectl, s: Set, r: Render) -> None:
         else:
             raise ApplyError(f"secret {name} doesn't exist and its source isn't on this host "
                              f"({_source(s, name)}); make it, or put the source in place", 78)
+    return made
 
 
 def _github_file(s: Set) -> str:
@@ -484,7 +490,10 @@ def apply(s: Set, profile: str, out: Path, *, drain: bool = False, force: bool =
         # Namespaces and the volume; with namespaced_only the Namespaces already exist and it's the
         # volume alone.
         k.run("apply", "-f", "-", stdin=body(names[0]), check=True)
-        apply_secrets(k, s, r)
+        # A pod that already runs keeps the key it started with, so a new key reaches cabal and
+        # its seat only once both restart.
+        running = [d for d in ("cabal", *(a.name for a in r.chosen)) if exists(k, r.ns, f"deploy/{d}")]
+        new_keys = apply_secrets(k, s, r)
         for job in job_names:
             k.run("-n", r.ns, "delete", f"job/{job}", "--ignore-not-found", "--wait=true", check=True)
         for name in names:
@@ -500,6 +509,13 @@ def apply(s: Set, profile: str, out: Path, *, drain: bool = False, force: bool =
                 # it completes: a seat rolled before then would start on the old Fates (ergon
                 # issue 177). Still inside the drain, so no review starts on a half-rolled set.
                 wait_job(k, r, r.job)
+        restart = [d for d in running if new_keys and (d == "cabal" or d in new_keys)]
+        for d in restart:
+            k.run("-n", r.ns, "rollout", "restart", f"deploy/{d}", check=True)
+            print(f"ergon: restarted deploy/{d}, so it reads the new meter key")
+        if wait:
+            for d in restart:
+                k.run("-n", r.ns, "rollout", "status", f"deploy/{d}", f"--timeout={CABAL_ROLLOUT_S}s")
         if drained and wait:
             # The drain ends once the seats are back, not as soon as their files are in.
             for a in r.chosen:

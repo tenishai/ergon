@@ -27,6 +27,15 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   written as a hostname is put in `NO_PROXY`, and one that is a Service in another namespace is
   reached by a rule on that namespace and port. cabal may reach the metered seats' gateways, and when
   it meters a Claude Code seat it moves to `egress-proxy-github-claude` to reach the Claude API.
+  When apply makes a meter key for a set that already runs, it restarts cabal and that seat, which
+  read the key only at start.
+- **What an existing rendered set sees after upgrading, without the meter** (rendered on the
+  previous main and on this change, then diffed). A gateway written as an IP renders as before. One
+  written as a hostname is now in `NO_PROXY` on every pod that has a proxy, so those pods roll once
+  on the next apply. One that names a Service (`<svc>.<ns>.svc[.cluster.local]`) is reached by a
+  rule on its namespace and port instead of on the address it resolved to (a Service's cluster IP,
+  which a network rule never matches on k3s), and that address leaves `NO_PROXY`; such an
+  `api_base` needs an explicit port and a namespace other than the set's, or render refuses it.
 - **A rendered wright can run on Claude Code**, on the operator's Claude login, as a rendered Fate
   can (issue 45). Give it `engine = "claude-code"`, no `model`, and an `engine.claude_code` table in
   its bundle. Its working dir moves into its home, its config dir is scrubbed to the login on each

@@ -23,18 +23,20 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
   (k8s_register.py), with egress to cabal alone;
 - cabal, and one Deployment and Service per seat in the profile. A seat's pod mounts only its
   own Secrets and accepts connections only from cabal (an ingress NetworkPolicy);
-- egress (05-egress.yaml): denied for every pod but DNS, then opened per role. Seats reach cabal
-  and their model gateway (with the meter, cabal reaches the gateway instead); Prudence also her proxy and the API server; a wright and a Claude
-  Code seat also their proxy; cabal the seats and its proxy (and, with the meter, the metered
-  seats' gateways); the render Job its proxy. A proxy (Smokescreen) is the only way to the
-  internet, one per allowlist (ergon issue 46): `egress-proxy` allows only [deploy] proxy_allow,
-  plus ssh.github.com when a pi wright has a push key, for cabal (unless it meters a Claude Code
-  seat), the render Job, serve, Prudence on a gateway and the pi wrights; `egress-proxy-claude`
-  only CLAUDE_HOSTS, for a Claude Code Fate other than Prudence; `egress-proxy-github-claude`
-  both, plus ssh.github.com when a Claude Code wright has a push key, for Prudence and the wrights
-  on Claude Code, and for cabal when it meters a Claude Code seat (ergon issue 45). Each proxy and each wright carry a hash of their ConfigMap, so a change rolls them
-  (Smokescreen reads its ACL only at start). DNS to kube-dns stays open to every pod, and kube-dns
-  forwards upstream, so a pod can still leak data in DNS queries;
+- egress (05-egress.yaml): denied for every pod but DNS, then opened per role. Seats reach
+  cabal and their model gateway (with the meter, cabal reaches the gateway instead); Prudence
+  also her proxy and the API server; a wright and a Claude Code seat also their proxy; cabal
+  the seats and its proxy (and, with the meter, the metered seats' gateways); the render Job
+  its proxy. A proxy (Smokescreen) is the only way to the internet, one per allowlist (ergon
+  issue 46): `egress-proxy` allows only [deploy] proxy_allow, plus ssh.github.com when a pi
+  wright has a push key, for cabal (unless it meters a Claude Code seat), the render Job,
+  serve, Prudence on a gateway and the pi wrights; `egress-proxy-claude` only CLAUDE_HOSTS, for
+  a Claude Code Fate other than Prudence; `egress-proxy-github-claude` both, plus
+  ssh.github.com when a Claude Code wright has a push key, for Prudence and the wrights on
+  Claude Code, and for cabal when it meters a Claude Code seat (ergon issue 45). Each proxy and
+  each wright carry a hash of their ConfigMap, so a change rolls them (Smokescreen reads its
+  ACL only at start). DNS to kube-dns stays open to every pod, and kube-dns forwards upstream,
+  so a pod can still leak data in DNS queries;
 - with `[cabal] meter = true`: each Claude Code seat and each seat with a model reaches its model
   through cabal's meter, with its own key from `<set>-meter-<seat>` (made once by `ergon apply`);
   cabal's start adds each seat's key hash to its identity.toml, and cabal may reach those seats'
@@ -164,6 +166,8 @@ def provider_service(url: str) -> tuple[str, int] | None:
     if not m or not 1 <= int(m["port"]) <= 65535:
         return None
     return m["ns"], int(m["port"])
+
+
 def meter_secret(s: Set, a: Agent) -> str:
     return f"{s.name}-meter-{a.name}"
 
@@ -176,6 +180,14 @@ def metered(s: Set, a: Agent) -> bool:
 
 #: <service>.<namespace>.svc[.cluster.local]: a Service in the cluster, by name.
 _SVC_HOST = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?\.(?P<ns>[a-z0-9]([-a-z0-9]*[a-z0-9])?)\.svc(\.cluster\.local)?")
+
+
+def _is_ip(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
 
 
 def _peer(kind: str, peer: str) -> dict:
@@ -683,11 +695,12 @@ class Render:
         return out
 
     def gateway_hosts(self) -> list[str]:
-        """The gateways' hosts as written, for NO_PROXY: a client that matches NO_PROXY by name
-        would otherwise send a call to a named gateway through the egress proxy, which refuses
-        private addresses."""
-        return sorted({urlsplit(self.s.models[a.model_source].api_base).hostname or ""
-                       for a in self.chosen if a.name in self.gateways} - {""})
+        """The gateways' hostnames as written, for NO_PROXY: a client that matches NO_PROXY by
+        name would otherwise send a call to a named gateway through the egress proxy, which
+        refuses private addresses. An IP is left out: proxy_env lists it already."""
+        hosts = {urlsplit(self.s.models[a.model_source].api_base).hostname or ""
+                 for a in self.chosen if a.name in self.gateways} - {""}
+        return sorted(h for h in hosts if not _is_ip(h))
 
     def direct_gateways(self, a: Agent) -> list[tuple[str, str, int]]:
         """The gateway a seat may reach itself: none for a metered seat, whose calls must go
@@ -971,9 +984,11 @@ class Render:
                  f"for f in {BUNDLE_MOUNT}/*; do case \"${{f##*/}}\" in {'|'.join(RENDERED)}) ;; "
                  f"*) cp \"$f\" {home}/bundle/ ;; esac; done"]
         if "models.json" in files and metered(s, a):
-            # The key is letters, digits, '-' and '_' (token_urlsafe), so it is safe in sed.
-            steps.append(f"(umask 077 && sed \"s|{METER_KEY_MARK}|${METER_KEY_VAR}|\" {BUNDLE_MOUNT}/models.json "
-                         f"> {home}/pi-agent/models.json)")
+            # The key is letters, digits, '-' and '_' (token_urlsafe), so it is safe in a sed
+            # script. The script goes in on stdin from the shell's printf builtin, so the key
+            # is never in a process's arguments.
+            steps.append(f"(umask 077 && printf 's|%s|%s|\\n' '{METER_KEY_MARK}' \"${METER_KEY_VAR}\" | "
+                         f"sed -f - {BUNDLE_MOUNT}/models.json > {home}/pi-agent/models.json)")
         elif "models.json" in files:
             steps.append(f"cp {BUNDLE_MOUNT}/models.json {home}/pi-agent/models.json")
         steps.append(f"cp {BUNDLE_MOUNT}/gitconfig {home}/.gitconfig")
