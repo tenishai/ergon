@@ -87,7 +87,13 @@ can still be removed: removal is allowed whenever anything was written or applie
 failed apply the record says what the set file now holds.
 
 When a step fails, `plan_status` gives the model the helper's own sentence and the step that
-failed. The command's raw output goes to the plan's page and the helper's log only.
+failed. The command's raw output goes to the plan's page and the helper's log only, after anything
+token- or key-shaped, and the token being stored, is replaced by `[hidden]`; on a box with no
+sign-in that page is open to anyone on the machine. If cabal has tasks running, `ergon apply`
+refuses (exit 75) before changing anything, and the plan says to ask again later, with the record
+unchanged. A Secret that already existed before apply is never recorded, so it's never deleted.
+
+The one-time code stops working after five wrong tries, and the helper logs a new one.
 
 **With sero** (`ERGON_SETUP_SERO_URL` set), the token and the push key go through sero's service
 lane rather than straight to a Secret: `POST /api/service/secrets` at `apps/<set>/<name>`, then
@@ -115,10 +121,10 @@ All of them come from the environment.
 | `ERGON_SETUP_MAX_WORKERS` | `4` | The most developers a plan may ask for. |
 | `ERGON_SETUP_MODEL_BASE`, `_MODEL_ID`, `_MODEL_KEY_FILE` | | The box's own model: an OpenAI-style base URL as pods reach it, the model id, and a file holding its key. All three must be set to offer the `box` engine. The base URL's host must resolve inside the cluster. |
 | `ERGON_SETUP_STORAGE` | `5Gi` | The set's volume size. |
-| `ERGON_SETUP_TOKEN` | | The bearer token for MCP callers when there's no sign-in. |
+| `ERGON_SETUP_TOKEN` | | A bearer token for MCP callers. It's accepted with sign-in on as well; a box with no sign-in needs it for any caller off loopback. |
 | `ERGON_SETUP_OIDC_ISSUER`, `_OIDC_INTERNAL_URL`, `_OIDC_CLIENT_ID`, `_OIDC_SECRET_FILE`, `_OIDC_AUDIENCES` | | Sign-in through Dex. Leave them all out on a box with no sign-in. |
 | `ERGON_SETUP_SESSION_KEY` | | The key for session cookies and form tokens, 32 bytes or more. |
-| `ERGON_SETUP_SERO_URL`, `_SERO_TOKEN_FILE`, `_SERO_NAMESPACE`, `_SERO_PERSON` | | sero's service lane. The token file holds an OIDC ID token. `_SERO_PERSON` is the `acting_email` used when the approver has no email, as on a box with no sign-in. |
+| `ERGON_SETUP_SERO_URL`, `_SERO_TOKEN_FILE`, `_SERO_NAMESPACE`, `_SERO_PERSON` | | sero's service lane. The token file holds an OIDC ID token. Every sero call names a person as `acting_email`: the approver's email when they signed in, otherwise `_SERO_PERSON`. With neither, a plan stops before anything is sent. |
 
 The image needs `kubectl` on `PATH`, PyYAML, joserfc and cryptography.
 

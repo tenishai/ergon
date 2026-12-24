@@ -447,7 +447,9 @@ def apply(s: Set, profile: str, out: Path, *, drain: bool = False, force: bool =
         drained = guard_busy(k, r, changed, jobs, drain=drain, force=force, timeout=timeout)
     job_names = [files[n][0]["metadata"]["name"] for n in jobs]
     try:
-        # Namespaces before Secrets, Secrets before anything that mounts them.
+        # The first file before Secrets, Secrets before anything that mounts them. It holds the
+        # Namespaces and the volume; with namespaced_only the Namespaces already exist and it's the
+        # volume alone.
         k.run("apply", "-f", "-", stdin=body(names[0]), check=True)
         apply_secrets(k, s, r)
         for job in job_names:

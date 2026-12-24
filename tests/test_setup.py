@@ -150,15 +150,21 @@ def test_the_set_file_loads_and_renders(tmp_path, engine):
 class RenderingRunner(Runner):
     """Runs `ergon render` for real (in process) and records the rest; `fail` names a step to fail."""
 
-    def __init__(self, fail: str = "") -> None:
+    LEAK = "ghp_" + "LEAKYtoken0123456789abcdefLEAKY01234"
+
+    def __init__(self, fail: str = "", code: int = 1, existing: tuple[str, ...] = ()) -> None:
         super().__init__()
-        self.fail = fail
+        self.fail, self.code, self.existing = fail, code, existing
 
     def __call__(self, argv, stdin, env=None):
         from ergon import k8s
         if argv[:2] == [sys.executable, "-c"] and argv[3:4] == [self.fail]:
             self.calls.append((argv, stdin, env))
-            return subprocess.CompletedProcess(argv, 1, b"", b"Error from server: secret ghp_leaky in a kubectl line")
+            err = f"Error from server: secret {self.LEAK} in a kubectl line; token {TOKEN}".encode()
+            return subprocess.CompletedProcess(argv, self.code, b"", err)
+        if argv[-4:] == ["get", "secrets", "-o", "name"]:
+            self.calls.append((argv, stdin, env))
+            return subprocess.CompletedProcess(argv, 0, "".join(f"secret/{n}\n" for n in self.existing).encode(), b"")
         if argv[:2] == [sys.executable, "-c"] and argv[3:4] == ["render"]:
             self.calls.append((argv, stdin, env))
             k8s.write(load(argv[4]), "all", Path(argv[-1]))
@@ -166,8 +172,8 @@ class RenderingRunner(Runner):
         return super().__call__(argv, stdin, env)
 
 
-def rendering_helper(tmp_path, fail=""):
-    runner = RenderingRunner(fail)
+def rendering_helper(tmp_path, fail="", code=1, existing=()):
+    runner = RenderingRunner(fail, code, existing)
     h = setup.Helper(settings(tmp_path), setup.Store(tmp_path / "state", Clock()), runner=runner,
                      github=lambda token: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
     return h, runner
@@ -225,8 +231,10 @@ def test_a_failed_install_can_still_be_removed_and_the_model_never_sees_the_raw_
     got = h.approve(pid, "a@b", github_token=TOKEN, engine="claude")
     assert got["state"] == setup.FAILED
     assert "ergon apply failed (exit 1)" in got["steps"][-1]
-    assert not any("ghp_leaky" in s or "Error from server" in s for s in got["steps"])  # the model's view
-    assert "ghp_leaky" in json.dumps(h.store.read()["plans"][pid]["steps"])  # kept for the page and log
+    assert not any("Error from server" in s for s in got["steps"])  # the model's view: no raw output
+    stored = json.dumps(h.store.read())
+    assert "Error from server" in stored  # kept for the page and the log...
+    assert RenderingRunner.LEAK not in stored and TOKEN not in stored and "[hidden]" in stored  # ...scrubbed
     assert h.status()["ergon_installed"] is True  # the set file and part of the cluster moved on
     runner.fail = ""
     runner.calls.clear()
@@ -458,3 +466,73 @@ def test_the_no_token_door_needs_a_loopback_peer_and_host(helper, peer, host, ok
         assert sent == ([] if ok else [401])
     finally:
         server.server_close()
+
+
+def test_scrub_hides_token_and_key_shaped_text_and_known_values():
+    raw = ("token ghp_abcdefghij0123456789 and github_pat_11ABCDEFG0123456789_xyz, "
+           "Authorization: Bearer abc.def.ghi, -----BEGIN OPENSSH PRIVATE KEY-----\nb3Blbn\n"
+           "-----END OPENSSH PRIVATE KEY----- and the value sekrit-value-99")
+    out = setup.scrub(raw, ("sekrit-value-99",))
+    for gone in ("ghp_abcdefghij", "github_pat_11", "abc.def.ghi", "b3Blbn", "sekrit-value-99"):
+        assert gone not in out
+    assert out.count("[hidden]") == 5
+
+
+def test_a_busy_cabal_changes_nothing_and_the_record_stays(tmp_path):
+    h, runner = rendering_helper(tmp_path)
+    h.approve(h.propose("install_ergon", ["acme/shop"])["plan_id"], "a@b", github_token=TOKEN, engine="claude")
+    runner.fail, runner.code = "apply", setup.EX_BUSY
+    got = h.approve(h.propose("change_repos", ["acme/other"])["plan_id"], "a@b")
+    assert got["state"] == setup.FAILED and "tasks running" in got["steps"][-1]
+    assert h.status()["repos"] == ["acme/shop"]  # what the cluster still runs
+
+
+def test_sero_without_a_persons_email_stops_before_anything_is_sent(tmp_path):
+    token_file = tmp_path / "sero-token"
+    token_file.write_text("t")
+    sent = []
+    h = setup.Helper(settings(tmp_path, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
+                              sero_namespace="ergon"), setup.Store(tmp_path / "state", Clock()), runner=Runner(),
+                     background=False, github=lambda token: {"login": "x"}, probe=lambda url: "ready",
+                     http=lambda url, body, tok, method: sent.append(body) or 200)
+    got = h.approve(h.propose("install_ergon", ["acme/shop"])["plan_id"], "operator", engine="box", github_token=TOKEN)
+    assert got["state"] == setup.FAILED and "ERGON_SETUP_SERO_PERSON" in got["steps"][-1]
+    assert sent == []
+
+
+def test_every_sero_call_including_an_unsync_names_the_approver(tmp_path):
+    token_file = tmp_path / "sero-token"
+    token_file.write_text("t")
+    calls = []
+    h = setup.Helper(settings(tmp_path, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
+                              sero_namespace="ergon"), setup.Store(tmp_path / "state", Clock()), runner=Runner(),
+                     background=False, github=lambda token: {"login": "x"}, probe=lambda url: "ready",
+                     http=lambda url, body, tok, method: calls.append((method, body["acting_email"])) or 200)
+    h.approve(h.propose("install_ergon", ["acme/shop"], 2)["plan_id"], "pat@example", engine="box", github_token=TOKEN)
+    h.approve(h.propose("remove_developers", None, 1)["plan_id"], "sam@example")
+    assert ("DELETE", "sam@example") in calls
+    assert {a for _, a in calls} == {"pat@example", "sam@example"}
+
+
+def test_a_secret_that_was_already_there_is_never_recorded_or_deleted(tmp_path):
+    h, runner = rendering_helper(tmp_path, existing=("ergon-cabal",))
+    h.approve(h.propose("install_ergon", ["acme/shop"])["plan_id"], "a@b", github_token=TOKEN, engine="claude")
+    assert "ergon-cabal" not in h.store.read()["made"]["secrets"]
+    runner.calls.clear()
+    h.approve(h.propose("remove_ergon")["plan_id"], "a@b", delete_data=True)
+    assert ("Secret", "ergon-cabal") not in deleted(runner) and ("Secret", "ergon-github") in deleted(runner)
+
+
+def test_the_code_stops_working_after_five_wrong_tries():
+    c = setup_serve.Code()
+    first = c.value
+    for _ in range(setup_serve.Code.MAX_WRONG):
+        assert c.take("0000-0000-0000") is False
+    assert c.value != first and c.take(first) is False
+    assert c.take(c.value) is True
+
+
+def test_pages_send_a_same_origin_referrer_policy(served):
+    _, base, _ = served
+    status, headers, _ = call(f"{base}/work/setup")
+    assert status == 200 and headers.get("Referrer-Policy") == "same-origin"

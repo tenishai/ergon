@@ -16,7 +16,8 @@ plan expires after an hour.
 What the helper keeps, in its state directory (ERGON_SETUP_STATE, on a volume):
 
 - `setup.json`: what is installed (repos, developers, engine) and the plans, with who asked,
-  who approved and each step's outcome. No secret value is ever in it.
+  who approved and each step's outcome. No secret value is ever in it: a command's raw output
+  is scrubbed of token- and key-shaped text (`scrub`) before it's stored, logged or shown.
 - the set file it renders from, `<set>.toml`, written fresh before each change;
 - ergon's own state dir for the set (render's input), holding the developers' push key: its
   private half goes to a Secret through `ergon apply`, its public half is shown on the page.
@@ -57,6 +58,7 @@ DEFAULT_SET = "ergon"
 STATE_FILE = "setup.json"
 GITHUB_API = "https://api.github.com"
 REVIEW_LABEL = "ready-for-review"
+EX_BUSY = 75  # ergon apply: tasks are running and the change would restart something
 DEPLOY_KEY = "deploy-key"  # the developers' push key, a file in the set's secrets dir
 SERVE_TOKEN = "serve-token"  # [serve] token_secret; the Secret itself is bento's
 FATES = ("constance", "temperance", "prudence")
@@ -72,9 +74,10 @@ class SetupError(Exception):
     """A refusal to say to the person (or the model) as it is. `detail` is raw command output: it goes
     to the page and the log only, never to the model."""
 
-    def __init__(self, message: str, detail: str = "") -> None:
+    def __init__(self, message: str, detail: str = "", code: int | None = None) -> None:
         super().__init__(message)
         self.detail = detail
+        self.code = code
 
 
 @dataclasses.dataclass(frozen=True)
@@ -149,6 +152,21 @@ def _blank() -> dict[str, Any]:
     return {"installed": None, "plans": {}, "made": _no_made()}
 
 
+_SECRETISH = re.compile(
+    r"(gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,}|(?i:bearer)\s+\S+"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$))", re.S)
+
+
+def scrub(text: str, known: tuple[str, ...] = ()) -> str:
+    """Raw command output with anything token- or key-shaped, and any value the helper is handling,
+    replaced by "[hidden]". It goes on a page that, on a box with no sign-in, anyone on the machine
+    can open."""
+    for v in known:
+        if v and len(v) >= 6:
+            text = text.replace(v, "[hidden]")
+    return _SECRETISH.sub("[hidden]", text)
+
+
 def _no_made() -> dict[str, list]:
     """What the helper put in the cluster, by name, so removal deletes exactly that: objects from
     each render, Secrets ergon apply or the helper made directly, and Secrets synced through sero."""
@@ -164,7 +182,7 @@ def _key(d: dict[str, Any]) -> tuple[str, str, str]:
 
 
 class Store:
-    """setup.json, read and written whole under one lock. Never holds a secret value."""
+    """setup.json, read and written whole under one lock. Never holds a secret value (see scrub)."""
 
     def __init__(self, root: Path, clock: Callable[[], float] = time.time) -> None:
         self.root, self.clock = root, clock
@@ -239,6 +257,8 @@ class Helper:
         self.background = background
         self.busy = threading.Lock()  # one change at a time
         self._applying = False
+        self._handling: tuple[str, ...] = ()  # secret values in this plan, scrubbed from any output
+        self._acting = ""  # acting_email for sero, for the plan being carried out
 
     def model_state(self) -> str:
         """Whether the box's own model answers: "ready", "no model yet" (bento's pass-through says
@@ -396,6 +416,7 @@ class Helper:
     def _step(self, plan_id: str, step: str, result: str, detail: str = "") -> None:
         with self.store.lock:
             data = self.store.read()
+            detail = scrub(detail, self._handling)
             entry = {"step": step, "result": result, "at": self.store.clock()}
             if detail:
                 entry["detail"] = detail  # the page shows it; plan_status doesn't
@@ -418,14 +439,20 @@ class Helper:
             inst = data.get("installed")
             self._finish(plan_id, RUNNING)
             self._applying = False
+            self._handling = (token,) if token else ()
             after = None
             try:
+                by = str(p.get("approved_by") or "")
+                self._acting = by if "@" in by else self.s.sero_person
+                if self.s.sero_url and not self._acting:
+                    raise SetupError("sero needs a person's email for each write, and this approver has none: "
+                                     "set ERGON_SETUP_SERO_PERSON, or approve while signed in")
                 after = self._target(p, inst)
                 if p["action"] == "remove_ergon":
                     self._remove(plan_id, bool(p.get("delete_data")))
                     self._finish(plan_id, DONE, None)
                     return
-                acting = p.get("approved_by") if "@" in str(p.get("approved_by")) else self.s.sero_person
+                acting = self._acting
                 if token:
                     self._secret(f"{self.s.set_name}-github", "token", token, acting)
                     self._step(plan_id, "GitHub token", "stored through sero" if self.s.sero_url
@@ -485,24 +512,40 @@ class Helper:
         out = self.s.state / "rendered"
         self._ergon_step(plan_id, ["render", str(path), "--profile", "all", "-o", str(out)], "render")
         objects, wanted = self._rendered_docs(), self._apply_secrets(path)
+        existing = self._existing_secrets()
         with self.store.lock:  # recorded before apply, so a failed apply still leaves them removable
             data = self.store.read()
             made = _made(data)
             old_objects = {_key(d): d for d in made["objects"]}
             made["objects"] = list({**old_objects, **{_key(d): d for d in objects}}.values())
-            made["secrets"] = sorted(set(made["secrets"]) | wanted)
+            # Only Secrets apply is about to make: one that's already there (bento's, or made before
+            # the helper) isn't the helper's to delete.
+            made["secrets"] = sorted(set(made["secrets"]) | (wanted - existing))
             self.store.write(data)
         self._applying = True  # from here part of the cluster may have moved on
-        self._ergon_step(plan_id, ["apply", str(path), str(out), "--profile", "all", "--namespaced-only",
-                                   "--no-wait"], "apply")
+        try:
+            self._ergon_step(plan_id, ["apply", str(path), str(out), "--profile", "all", "--namespaced-only",
+                                       "--no-wait"], "apply")
+        except SetupError as e:
+            if e.code == EX_BUSY:  # refused before changing anything: tasks are running
+                self._applying = False
+                raise SetupError("cabal has tasks running, so nothing was changed. Ask for the plan again "
+                                 "when they finish.", e.detail) from None
+            raise
         self._prune(plan_id, old_objects, objects, wanted)
 
     def _ergon_step(self, plan_id: str, argv: list[str], what: str) -> None:
         r = self.run(_ergon(argv), None, {"ERGON_HOME": str(ergon_home(self.s))})
         if r.returncode != 0:
             tail = (r.stderr or r.stdout or b"").decode(errors="replace").strip().splitlines()[-3:]
-            raise SetupError(f"ergon {what} failed (exit {r.returncode})", " / ".join(tail))
+            raise SetupError(f"ergon {what} failed (exit {r.returncode})", " / ".join(tail), r.returncode)
         self._step(plan_id, what, "done")
+
+    def _existing_secrets(self) -> set[str]:
+        r = self.run(["kubectl", "-n", self.s.set_name, "get", "secrets", "-o", "name"], None)
+        if r.returncode != 0:
+            raise SetupError("listing the set's Secrets failed", (r.stderr or b"").decode(errors="replace")[-300:])
+        return {line.split("/", 1)[-1] for line in (r.stdout or b"").decode().split()}
 
     def _apply_secrets(self, path: Path) -> set[str]:
         """The Secrets `ergon apply` makes for this set file (never <set>-serve, which is bento's)."""
@@ -619,7 +662,7 @@ class Helper:
 
     def _sero_unsync(self, name: str) -> None:
         """Remove the ExternalSecret sero made; its Secret goes with it (creationPolicy Owner)."""
-        acting = self.s.sero_person or "setup-helper@localhost"
+        acting = self._acting
         self._sero("sync", {"acting_email": acting, "namespace": self.s.sero_namespace, "app": self.s.set_name,
                             "name": name, "apply": True}, "DELETE")
 

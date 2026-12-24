@@ -35,6 +35,7 @@ import json
 import logging
 import secrets
 import socket
+import threading
 import urllib.error
 import urllib.parse
 from collections.abc import Mapping
@@ -253,22 +254,34 @@ def parse_listen(value: str) -> tuple[str, int]:
 
 
 class Code:
-    """The one-time approval code on a box with no sign-in."""
+    """The one-time approval code on a box with no sign-in. A new one is logged after each use and
+    after MAX_WRONG wrong tries, so guessing gets a handful of tries per code."""
+
+    MAX_WRONG = 5
 
     def __init__(self) -> None:
         self.value = ""
+        self.wrong = 0
+        self.lock = threading.Lock()
         self.rotate()
 
     def rotate(self) -> None:
         self.value = "-".join(secrets.token_hex(2) for _ in range(3))
+        self.wrong = 0
         # The operator reads it from the log; it's useless once used.
         log.warning("ergon setup: the one-time code to approve a plan on the page is %s", self.value)
 
     def take(self, given: str) -> bool:
-        ok = bool(given) and hmac.compare_digest(given.strip().encode(), self.value.encode())
-        if ok:
-            self.rotate()
-        return ok
+        with self.lock:
+            ok = bool(given) and hmac.compare_digest(given.strip().encode(), self.value.encode())
+            if ok:
+                self.rotate()
+            else:
+                self.wrong += 1
+                if self.wrong >= self.MAX_WRONG:
+                    log.warning("ergon setup: %d wrong codes; the old one no longer works", self.wrong)
+                    self.rotate()
+            return ok
 
 
 def make_server(helper: Helper, host: str, port: int, token: str | None,
@@ -301,7 +314,9 @@ def make_server(helper: Helper, host: str, port: int, token: str | None,
                 self.send_header("Content-Type", ctype)
             self.send_header("Content-Security-Policy", CSP)
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Referrer-Policy", "no-referrer")
+            # same-origin, not no-referrer: under no-referrer a browser sends "Origin: null" on the
+            # approve form's POST (Fetch spec), and the origin check below would refuse every person.
+            self.send_header("Referrer-Policy", "same-origin")
             self.send_header("Cache-Control", "no-store")
             for k, v in headers:
                 self.send_header(k, v)

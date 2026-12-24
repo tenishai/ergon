@@ -17,7 +17,6 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   holds cluster rights; `ergon apply --namespaced-only` puts in the rest, so a namespaced
   ServiceAccount can apply a set.
 - Guide page 15: installing and using ergon for someone, written for an AI agent.
-
 - **A rendered wright can run on Claude Code**, on the operator's Claude login, as a rendered Fate
   can (issue 45). Give it `engine = "claude-code"`, no `model`, and an `engine.claude_code` table in
   its bundle. Its working dir moves into its home, its config dir is scrubbed to the login on each

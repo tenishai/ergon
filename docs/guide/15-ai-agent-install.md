@@ -48,7 +48,8 @@ The page also shows two things for the person to do:
 - **The push key**, if they asked for developers. They add it to each repo as a deploy key with
   write access (repo Settings, Deploy keys).
 - **On Claude Code**, one sign-in per seat:
-  `docker exec -it bento kubectl -n ergon exec -it deploy/<seat> -- claude auth login`. Add `--console` to bill an
+  `docker exec -it bento kubectl -n ergon exec -it deploy/<seat> -- claude auth login`, where
+  `ergon` is the set's namespace (bento's default). Add `--console` to bill an
   Anthropic API account instead of a Claude subscription. The sign-in is theirs to do; you can't
   do it for them.
 
@@ -66,11 +67,13 @@ ergon init ~/src/their-repo          # prints the next steps
 
 `ergon init` writes a set file and a starter brief into `~/.config/ergon/<name>/`: a primus and a
 wright on Claude Code, plus the three Fates reviewing pull requests labelled `ready-for-review` in
-the repo's GitHub `origin`. Then follow what it prints:
+the repo's GitHub `origin`.
 
 `ergon init` asks whether Prudence should post her reviews on GitHub, and the answer is no unless
 the person says yes (or you pass `--post`). Without posting she still reviews, and the verdict is
 in her reply to cabal.
+
+Then follow what it prints:
 
 1. **A GitHub token** goes in the file it names (mode 600). The person puts it there; don't print
    it or pass it on a command line.
