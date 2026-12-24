@@ -34,7 +34,8 @@ class Runner:
 
     def __call__(self, argv, stdin, env=None):
         self.calls.append((argv, stdin, env))
-        return subprocess.CompletedProcess(argv, 0, b"", b"")
+        out = f"{argv[4]}\n".encode() if argv[:1] == ["kubectl"] and "get" in argv else b""
+        return subprocess.CompletedProcess(argv, 0, out, b"")
 
 
 def settings(tmp_path, **kw):
@@ -51,7 +52,8 @@ def settings(tmp_path, **kw):
 def helper(tmp_path):
     runner = Runner()
     h = setup.Helper(settings(tmp_path), setup.Store(tmp_path / "state", Clock()), runner=runner,
-                     github=lambda token: {"login": "reviewer-bot"}, background=False)
+                     github=lambda token: {"login": "reviewer-bot"}, background=False,
+                     probe=lambda url: "ready")
     h.runner_calls = runner.calls
     return h
 
@@ -247,3 +249,59 @@ def test_work_redirects_to_setup_and_health_answers(served):
     status, headers, _ = call(f"{base}/work")
     assert status == 302 and headers["Location"] == "/work/setup"
     assert call(f"{base}/work/setup/healthz")[0] == 200
+
+
+def test_with_sero_the_token_and_push_key_go_through_its_lane(tmp_path):
+    token_file = tmp_path / "sero-token"
+    token_file.write_text("sero-id-token\n")
+    sent: list[tuple[str, dict, str]] = []
+    runner = Runner()
+    h = setup.Helper(settings(tmp_path, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
+                              sero_namespace="ergon", sero_person="rich@example"),
+                     setup.Store(tmp_path / "state", Clock()), runner=runner, background=False,
+                     github=lambda token: {"login": "reviewer-bot"}, probe=lambda url: "ready",
+                     http=lambda url, body, tok: sent.append((url, body, tok)) or 200)
+    pid = h.propose("install_ergon", ["acme/shop"], 2)["plan_id"]
+    assert h.approve(pid, "operator", engine="box", github_token=TOKEN)["state"] == setup.DONE
+    routes = [(u.rsplit("/", 1)[1], b["path"], b.get("name")) for u, b, _ in sent]
+    assert routes == [("secrets", "apps/ergon/ergon-github", None), ("sync", "apps/ergon/ergon-github", "ergon-github"),
+                      ("secrets", "apps/ergon/deploy-key", None),
+                      ("sync", "apps/ergon/deploy-key", "ergon-ssh-developer-1"),
+                      ("sync", "apps/ergon/deploy-key", "ergon-ssh-developer-2")]
+    assert all(b["apply"] is True and b["acting_email"] == "rich@example" and tok == "sero-id-token"
+               for _, b, tok in sent)
+    assert sent[0][1]["values"] == {"token": TOKEN}
+    assert sent[2][1]["values"]["key"].endswith("\n") and "PRIVATE KEY" in sent[2][1]["values"]["key"]
+    # Nothing was written to a Secret directly, and the private key left the disk.
+    assert not [c for c in runner.calls if c[0] == ["kubectl", "apply", "-f", "-"]]
+    assert not (setup.set_secrets(h.s) / setup.DEPLOY_KEY).exists()
+    # A later plan for more developers keeps the same key and syncs it into the new Secret only.
+    first_key = h.store.read()["plans"][pid]["push_key"]
+    sent.clear()
+    pid2 = h.propose("add_developers", None, 1)["plan_id"]
+    assert h.store.read()["plans"][pid2]["push_key"] == first_key
+    assert h.approve(pid2, "operator")["state"] == setup.DONE
+    assert [(u.rsplit("/", 1)[1], b.get("name")) for u, b, _ in sent] == [
+        ("sync", "ergon-ssh-developer-1"), ("sync", "ergon-ssh-developer-2"), ("sync", "ergon-ssh-developer-3")]
+
+
+def test_a_refusal_from_sero_stops_the_plan_without_the_value(tmp_path):
+    token_file = tmp_path / "sero-token"
+    token_file.write_text("t")
+    h = setup.Helper(settings(tmp_path, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
+                              sero_namespace="ergon"), setup.Store(tmp_path / "state", Clock()), runner=Runner(),
+                     background=False, github=lambda token: {"login": "x"}, probe=lambda url: "ready",
+                     http=lambda url, body, tok: 403)
+    pid = h.propose("install_ergon", ["acme/shop"])["plan_id"]
+    got = h.approve(pid, "a@b", engine="box", github_token=TOKEN)
+    assert got["state"] == setup.FAILED and any("HTTP 403" in s for s in got["steps"])
+    assert TOKEN not in json.dumps(h.store.read())
+
+
+def test_the_page_says_when_the_room_has_no_model_yet(served):
+    helper, base, _ = served
+    helper.probe = lambda url: "no model yet"
+    assert helper.status()["box_model"] == "no model yet"
+    pid = helper.propose("install_ergon")["plan_id"]
+    body = call(f"{base}/work/setup/plans/{pid}")[2]
+    assert b"no model yet" in body

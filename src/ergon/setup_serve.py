@@ -212,6 +212,12 @@ def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: b
                    f"value={int(p.get('developers') or 0)}>")
         if not p.get("engine"):
             box = helper.s.has_box_model
+            state = helper.model_state() if box else ""
+            if state == "no model yet":
+                fields += ("<p class=bad>The room has no model yet. Give it one on kobo's first page, then reload "
+                           "this page, or pick Claude Code.</p>")
+            elif state == "not answering":
+                fields += "<p class=bad>The box's model isn't answering right now.</p>"
             fields += ("<label>The workers run on</label>"
                        + (f"<p><input type=radio id=e-box name=engine value=box checked> <label for=e-box>the box's own "
                           f"model ({E(helper.s.model_id)}), through pi</label></p>" if box else "")

@@ -84,6 +84,12 @@ class Settings:
     model_id: str = ""
     model_key_file: str = ""  # a file holding its key
     storage: str = "5Gi"
+    # sero's service lane: secrets go page -> sero -> OpenBao -> External Secrets -> the Secret.
+    # Empty sero_url: the helper writes the Secrets itself.
+    sero_url: str = ""
+    sero_token_file: str = ""  # an OIDC ID token, read fresh for each call (sero refuses old ones)
+    sero_namespace: str = ""  # sero's namespace for the app's secrets
+    sero_person: str = ""  # acting_email when the approver has no email (a box with no sign-in)
 
     @property
     def runners(self) -> str:
@@ -98,7 +104,9 @@ ENV = {"state": "ERGON_SETUP_STATE", "public_url": "ERGON_SETUP_PUBLIC_URL", "se
        "image": "ERGON_SETUP_IMAGE", "wright_image": "ERGON_SETUP_WRIGHT_IMAGE",
        "api_server": "ERGON_SETUP_API_SERVER", "max_workers": "ERGON_SETUP_MAX_WORKERS",
        "model_base": "ERGON_SETUP_MODEL_BASE", "model_id": "ERGON_SETUP_MODEL_ID",
-       "model_key_file": "ERGON_SETUP_MODEL_KEY_FILE", "storage": "ERGON_SETUP_STORAGE"}
+       "model_key_file": "ERGON_SETUP_MODEL_KEY_FILE", "storage": "ERGON_SETUP_STORAGE",
+       "sero_url": "ERGON_SETUP_SERO_URL", "sero_token_file": "ERGON_SETUP_SERO_TOKEN_FILE",
+       "sero_namespace": "ERGON_SETUP_SERO_NAMESPACE", "sero_person": "ERGON_SETUP_SERO_PERSON"}
 
 
 def settings_from(env: Mapping[str, str] | None = None) -> Settings:
@@ -117,7 +125,11 @@ def settings_from(env: Mapping[str, str] | None = None) -> Settings:
     except ValueError:
         raise ValueError(f"{ENV['max_workers']} must be a number") from None
     image = get["image"]
-    return Settings(state=Path(get["state"] or "/data/setup"), public_url=public.rstrip("/"), set_name=name,
+    if get["sero_url"] and not (get["sero_token_file"] and get["sero_namespace"]):
+        raise ValueError(f"{ENV['sero_url']} is set, so {ENV['sero_token_file']} and {ENV['sero_namespace']} are needed too")
+    return Settings(sero_url=get["sero_url"].rstrip("/"), sero_token_file=get["sero_token_file"],
+                    sero_namespace=get["sero_namespace"], sero_person=get["sero_person"],
+                    state=Path(get["state"] or "/data/setup"), public_url=public.rstrip("/"), set_name=name,
                     image=image, wright_image=get["wright_image"] or (f"{image}-dev" if image else ""),
                     api_server=get["api_server"], max_workers=max(0, most), model_base=get["model_base"],
                     model_id=get["model_id"], model_key_file=get["model_key_file"],
@@ -194,13 +206,24 @@ class Helper:
 
     def __init__(self, settings: Settings, store: Store | None = None,
                  runner: Callable[..., subprocess.CompletedProcess] | None = None,
-                 github: Callable[[str], dict[str, Any]] | None = None, background: bool = True) -> None:
+                 github: Callable[[str], dict[str, Any]] | None = None, background: bool = True,
+                 http: Callable[[str, dict[str, Any], str], int] | None = None,
+                 probe: Callable[[str], str] | None = None) -> None:
         self.s = settings
         self.store = store or Store(settings.state)
         self.run = runner or _run
         self.github_user = github or _github_user
+        self.http = http or _post_json
+        self.probe = probe or _probe
         self.background = background
         self.busy = threading.Lock()  # one change at a time
+
+    def model_state(self) -> str:
+        """Whether the box's own model answers: "ready", "no model yet" (bento's pass-through says
+        503 until the room has one), "not set up" or "not answering"."""
+        if not self.s.has_box_model:
+            return "not set up"
+        return self.probe(f"{self.s.model_base.rstrip('/')}/models")
 
     def link(self, plan_id: str) -> str:
         return f"{self.s.public_url}/plans/{plan_id}"
@@ -217,6 +240,7 @@ class Helper:
             "engine": (inst or {}).get("engine"),
             "most_developers": self.s.max_workers,
             "engines": {"box": self.s.has_box_model, "claude": True},
+            "box_model": self.model_state(),
             "open_plan": open_plan,
         }
         if open_plan:
@@ -370,9 +394,14 @@ class Helper:
                     self._remove(plan_id, bool(p.get("delete_data")))
                     self._finish(plan_id, DONE, None)
                     return
+                acting = p.get("approved_by") if "@" in str(p.get("approved_by")) else self.s.sero_person
                 if token:
-                    self._put_secret(f"{self.s.set_name}-github", "token", token.encode())
-                    self._step(plan_id, "GitHub token", "stored in the set's Secret")
+                    self._secret(f"{self.s.set_name}-github", "token", token, acting)
+                    self._step(plan_id, "GitHub token", "stored through sero" if self.s.sero_url
+                               else "stored in the set's Secret")
+                if self.s.sero_url and after.get("developers"):
+                    self._push_key_through_sero(after["developers"], acting)
+                    self._step(plan_id, "push key", "stored through sero, one Secret per developer")
                 self._apply(plan_id, after, p.get("github_login") or (inst or {}).get("github_login"))
                 after["github_login"] = p.get("github_login") or (inst or {}).get("github_login")
                 if after["engine"] == "claude":
@@ -434,6 +463,55 @@ class Helper:
                                  f"{(r.stderr or b'').decode(errors='replace').strip()[-200:]}")
         self._step(plan_id, "remove", "done" + (", data deleted" if delete_data else ", data kept"))
 
+    def _secret(self, name: str, key: str, value: str, acting: str) -> None:
+        """One Secret in the set's namespace: through sero when the box has it, else directly."""
+        if not self.s.sero_url:
+            return self._put_secret(name, key, value.encode())
+        path = f"apps/{self.s.set_name}/{name}"
+        self._sero_put(path, {key: value}, acting)
+        self._sero_sync(name, path, acting)
+        self._wait_secret(name)
+
+    def _push_key_through_sero(self, developers: int, acting: str) -> None:
+        """The push key is stored once in sero and synced into each developer's Secret, so the
+        private half leaves the helper's disk the first time."""
+        private = set_secrets(self.s) / DEPLOY_KEY
+        path = f"apps/{self.s.set_name}/{DEPLOY_KEY}"
+        if private.is_file():
+            self._sero_put(path, {"key": private.read_text().strip() + "\n"}, acting)
+            private.unlink()
+        for i in range(developers):
+            name = f"{self.s.set_name}-ssh-developer-{i + 1}"
+            self._sero_sync(name, path, acting)
+            self._wait_secret(name)
+
+    def _sero(self, route: str, body: dict[str, Any]) -> None:
+        token = Path(self.s.sero_token_file).read_text().strip()  # fresh each call
+        status = self.http(f"{self.s.sero_url}/api/service/{route}", body, token)
+        if not 200 <= status < 300:
+            # Never the body: it holds the value.
+            raise SetupError(f"sero refused the {route} call (HTTP {status})")
+
+    def _sero_put(self, path: str, values: dict[str, str], acting: str) -> None:
+        self._sero("secrets", {"acting_email": acting, "namespace": self.s.sero_namespace, "path": path,
+                               "values": values, "apply": True})
+
+    def _sero_sync(self, name: str, path: str, acting: str) -> None:
+        self._sero("sync", {"acting_email": acting, "namespace": self.s.sero_namespace, "app": self.s.set_name,
+                            "path": path, "name": name, "apply": True})
+
+    def _wait_secret(self, name: str, timeout: float = 120.0) -> None:
+        """External Secrets makes the Secret a moment after the sync; apply needs it there."""
+        end = time.monotonic() + timeout
+        while True:
+            r = self.run(["kubectl", "-n", self.s.set_name, "get", f"secret/{name}", "--ignore-not-found",
+                          "-o", "name"], None)
+            if r.returncode == 0 and (r.stdout or b"").strip():
+                return
+            if time.monotonic() > end:
+                raise SetupError(f"the Secret {name} didn't appear within {int(timeout)}s of sero's sync")
+            time.sleep(2)
+
     def _put_secret(self, name: str, key: str, value: bytes) -> None:
         doc = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": name, "namespace": self.s.set_name},
                "type": "Opaque", "data": {key: base64.b64encode(value).decode()}}
@@ -474,7 +552,9 @@ class Helper:
 
         secrets_dir = set_secrets(self.s)
         private, public = secrets_dir / DEPLOY_KEY, secrets_dir / f"{DEPLOY_KEY}.pub"
-        if not (private.is_file() and public.is_file()):
+        # With sero the private half left this disk after the first approval; the key lives on in
+        # sero, so the same public half stands (a new key would lock out the developers already there).
+        if not (public.is_file() and (private.is_file() or self.s.sero_url)):
             secrets_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
             key = Ed25519PrivateKey.generate()
             pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH,
@@ -507,6 +587,29 @@ def _ergon(argv: list[str]) -> list[str]:
 def _run(argv: list[str], stdin: bytes | None, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess:
     return subprocess.run(argv, input=stdin, capture_output=True, timeout=1800,
                           env={**os.environ, **env} if env else None)
+
+
+def _probe(url: str) -> str:
+    try:
+        with urllib.request.urlopen(url, timeout=3) as r:  # noqa: S310 -- bento's own model address
+            return "ready" if r.status == 200 else "not answering"
+    except urllib.error.HTTPError as e:
+        return "no model yet" if e.code == 503 else ("ready" if e.code in (401, 403) else "not answering")
+    except (urllib.error.URLError, OSError, ValueError):
+        return "not answering"
+
+
+def _post_json(url: str, body: dict[str, Any], token: str) -> int:
+    """POST a JSON body with a bearer token; the status. Nothing of the body is logged."""
+    req = urllib.request.Request(url, json.dumps(body).encode(), method="POST", headers={
+        "Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310 -- bento's own sero address
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except (urllib.error.URLError, OSError):
+        raise SetupError("couldn't reach sero") from None
 
 
 def _github_user(token: str) -> dict[str, Any]:
