@@ -1,5 +1,8 @@
 # ergon — a development team in a box
 
+Issue and pull request numbers here with no repo named, or named "ergon", are from the project's earlier,
+private tracker, so they don't match this repository's.
+
 **Name decided 2026-09-20**: `tenishai/ergon`. ἔργον — the work, a thing's characteristic function. It pairs with techne (τέχνη, the craft): techne is the accumulated skill, ergon is the work produced by it. Follows the live naming rule from cabal PR #113 — *the craft is the etymology* — and matches the convention that the suite's repos are single plain lowercase nouns (for example `argus bab cabal daedalus gojira kobo ladon liminal techne`).
 
 Rejected: `ergonic` (an adjective; nothing else in the scheme is one) and reviving `rookery` (the corvid motif was deliberately retired in PR #113 for encoding nothing about roles). `tenishai/ergon` and `tenishai/ergonic` were both free; the Swiss firm Ergon Informatik holds the `ergon` GitHub *org* and PyPI/npm names, which does not collide with a repo under our org — it would matter only if this ever ships as a public package under that name.
