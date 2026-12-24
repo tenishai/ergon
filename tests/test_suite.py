@@ -699,14 +699,20 @@ def test_meter_settings_are_checked(tmp_path, meter_line, extra, msg):
         metered_set(tmp_path, extra, meter_line)
 
 
-def test_no_liminal_is_started_and_agents_get_no_liminal_variables(tmp_path):
-    """ergon starts no liminal (issue 80): nothing in a set called it."""
+def test_no_liminal_is_started_and_agents_get_no_liminal_variables(tmp_path, monkeypatch):
+    """ergon starts no liminal (issue 80): nothing in a set called it. The whole of `up` runs,
+    with cabal's calls stubbed, so a liminal started anywhere in it shows up here."""
+    monkeypatch.setattr(suite_mod, "tool", lambda name: name)  # no suite installed here
     suite, sup = team(tmp_path)
-    suite.start_tunnels()
-    assert not hasattr(suite, "start_liminal")
-    for agent in suite.s.agents:
-        assert not [k for k in suite.agent_env(agent) if "LIMINAL" in k]
-    assert not [c for c in sup.started if c.name == "liminal"]
+    monkeypatch.setattr(suite, "login", lambda: None)
+    monkeypatch.setattr(suite, "mint_colleague_tokens", lambda: {})
+    monkeypatch.setattr(suite, "cbl", lambda *a, **k: "")
+    suite.up()
+    names = [c.name for c in sup.started]
+    assert {"cabal", "a", "b", "c"} <= set(names)  # up ran to the end
+    assert not [n for n in names if "liminal" in n]
+    for child in sup.started:
+        assert not [k for k in (child.env or {}) if "LIMINAL" in k], child.name
 
 
 def test_an_agent_that_isnt_a_fate_gets_the_commit_hooks(tmp_path):
