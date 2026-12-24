@@ -158,6 +158,7 @@ CSS = ("body{font:15px/1.5 system-ui,sans-serif;max-width:46rem;margin:2rem auto
        "pre{padding:.6rem;white-space:pre-wrap;word-break:break-all}"
        "label{display:block;margin:.8rem 0 .2rem;font-weight:600}input[type=text],input[type=password],"
        "input[type=number]{width:100%;padding:.4rem;box-sizing:border-box}"
+       "input[type=radio]+label{display:inline}"
        "button{margin-top:1rem;padding:.5rem 1.2rem;font-size:1rem}"
        ".note{color:#555;font-size:.9rem}.bad{color:#a00}.ok{color:#060}")
 CSS_HASH = base64.b64encode(hashlib.sha256(CSS.encode()).digest()).decode()
