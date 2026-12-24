@@ -469,7 +469,7 @@ def _template(k: Kubectl, r: Render, d: str) -> str:
     return _text(k.run("-n", r.ns, "get", f"deploy/{d}", "-o", "jsonpath={.spec.template}").stdout)
 
 
-def apply_secrets(k: Kubectl, s: Set, r: Render, owed: Restarts) -> None:
+def apply_secrets(k: Kubectl, s: Set, r: Render, owed: Restarts | None = None) -> None:
     """Create the set's Secrets from their sources. A meter key is made once; restarts_owed
     found, before the busy check, which pods must restart to read one, and a key made while
     they run carries UNREAD until they have."""
@@ -481,7 +481,7 @@ def apply_secrets(k: Kubectl, s: Set, r: Render, owed: Restarts) -> None:
                 print(f"ergon: secret {name}: kept (a meter key is never replaced)")
             else:
                 # Letters, digits, '-' and '_': a seat writes it into a URL and its pi models.json.
-                mark = {UNREAD: "true"} if owed.keys.get(name) else None
+                mark = {UNREAD: "true"} if owed and owed.keys.get(name) else None
                 put_secret(k, r.ns, name, key, secrets.token_urlsafe(32).encode(), mark)
                 print(f"ergon: secret {name}: made a new meter key")
         elif name in (f"{s.name}-cabal", serve_session_secret(s)):
