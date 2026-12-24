@@ -6,7 +6,8 @@ browser at `/work` gets the page (workpage.py); anything that doesn't ask for HT
 Nothing is cached but GitHub's answers: every request reads the sources afresh.
 
 - cabal (the set's own, with the operator login in the set's cabal home): review runs, running
-  tasks, tasks waiting on a question, groups, and the state of each recent task `start_work`
+  tasks, tasks waiting on a question, tasks not started yet (scheduled or submitted: a
+  `start_work` task waits there for a free developer), groups, and the state of each recent task `start_work`
   gave that is no longer running or waiting, for `done_today` (those that ended today);
 - the set's `serve/work.jsonl`, which `start_work` writes: which tasks it gave, when, and each
   one's title (its brief's first line, cut at TITLE_MAX);
@@ -108,6 +109,9 @@ REVIEWS_LIMIT = 100
 REPLY_MAX = 4000
 TITLE_MAX = 80  # a task's title: its brief's first line, cut
 TASK_ENDED = ("completed", "failed", "canceled", "rejected")
+#: Given but not started: a group task waits here for a free developer. Read from cabal's whole
+#: list of each, never through CHAT_LOOKBACK, so a long wait can't drop one.
+TASK_WAITING = ("scheduled", "submitted")
 CHAT_LOOKBACK = 50  # the newest start_work tasks given since WINDOW before the start of today, asked about for done_today
 MCP_BODY_MAX = 1_000_000
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26")
@@ -407,9 +411,9 @@ def _group_of(item: dict[str, Any], today: datetime) -> str | None:
 
 
 def _chat_tasks(h: Housed, cabal: Any, open_ids: set[Any], today: datetime,
-                errors: list[dict[str, str]]) -> tuple[dict[str, str], list[dict[str, Any]]]:
+                errors: list[dict[str, str]]) -> tuple[dict[str, str], set[str], list[dict[str, Any]]]:
     """The tasks start_work gave in this set: each one's title (from its brief), and the items for
-    those that have ended, their state read from cabal. A task has several rows in the log (sent,
+    those that have ended, their state read from cabal; and the ids of every task it gave. A task has several rows in the log (sent,
     found, ended); it counts once, given at its first row's time, and its title is the one row
     that has one. It asks about the newest CHAT_LOOKBACK tasks given since WINDOW before the
     start of today, so a task that started before today and ended today shows too; _group_of
@@ -417,7 +421,7 @@ def _chat_tasks(h: Housed, cabal: Any, open_ids: set[Any], today: datetime,
     try:
         rows = _rows(h.work_log)
     except OSError:
-        return {}, []
+        return {}, set(), []
     given: dict[str, datetime | None] = {}
     titles: dict[str, str] = {}
     for r in rows:
@@ -427,7 +431,7 @@ def _chat_tasks(h: Housed, cabal: Any, open_ids: set[Any], today: datetime,
             if r.get("title"):
                 titles.setdefault(tid, str(r["title"]))
     if cabal is None:
-        return titles, []
+        return titles, set(given), []
     ended = []
     recent = [tid for tid, at in given.items() if tid not in open_ids and at is not None and at >= today - WINDOW]
     for tid in recent[-CHAT_LOOKBACK:]:
@@ -441,7 +445,7 @@ def _chat_tasks(h: Housed, cabal: Any, open_ids: set[Any], today: datetime,
             ended.append({"key": tid, "kind": "task", "title": titles.get(tid, ""), "state": conv["state"],
                           "who": conv.get("target_agent"), "waiting_on": [],
                           "since": since, "github": None, "review": None})
-    return titles, ended
+    return titles, set(given), ended
 
 
 def build_set(h: Housed, github: GitHub, now: datetime | None = None) -> dict[str, Any]:
@@ -464,9 +468,11 @@ def build_set(h: Housed, github: GitHub, now: datetime | None = None) -> dict[st
         runs = cabal.get("/reviews", limit=REVIEWS_LIMIT).get("runs", [])
         running = [t for t in cabal.get("/admin/tasks/running").get("tasks", []) if isinstance(t, dict)]
         questions = cabal.get("/admin/conversations", state="input-required", limit=200).get("conversations", [])
+        waiting = [c for st in TASK_WAITING
+                   for c in cabal.get("/admin/conversations", state=st, limit=200).get("conversations", [])]
     except (SourceError, CabalError) as e:
         errors.append({"source": "cabal", "detail": str(e)})
-        runs, running, questions = [], [], []  # all or nothing: a part read before the failure is dropped too
+        runs, running, questions, waiting = [], [], [], []  # all or nothing: a part read before the failure is dropped too
         cabal = None
 
     seen: set[tuple[str, int]] = set()
@@ -487,8 +493,8 @@ def build_set(h: Housed, github: GitHub, now: datetime | None = None) -> dict[st
                 step_of[st["task_id"]] = item["key"]
         items.append(item)
 
-    titles, ended = _chat_tasks(h, cabal, {t.get("task_id") for t in running} | {q.get("task_id") for q in questions},
-                                today, errors)
+    open_ids = {t.get("task_id") for t in running + questions + waiting}
+    titles, gave, ended = _chat_tasks(h, cabal, open_ids, today, errors)
     items.extend(ended)
     for q in questions:
         items.append({"key": q.get("task_id"), "kind": "task", "title": titles.get(q.get("task_id"), ""), "state": "question",
@@ -501,6 +507,11 @@ def build_set(h: Housed, github: GitHub, now: datetime | None = None) -> dict[st
                       "state": t.get("state", "working"),
                       "who": t.get("target_agent"), "waiting_on": [], "since": t.get("started_at"),
                       "github": None, "review": None})
+    for c in waiting:  # only start_work's own: a schedule's or a review's task isn't waiting for a developer
+        if str(c.get("task_id")) in gave:
+            items.append({"key": c.get("task_id"), "kind": "task", "title": titles.get(str(c.get("task_id")), ""),
+                          "state": "waiting", "who": c.get("target_agent"), "waiting_on": ["a free developer"],
+                          "since": c.get("created_at") or c.get("updated_at"), "github": None, "review": None})
 
     prs = [item for item in items if item["kind"] == "pr"]
     # Side by side: one at a time, a set with 30 recent PRs took over 20 seconds.

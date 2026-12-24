@@ -50,10 +50,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   written as a hostname is put in `NO_PROXY`, and one that is a Service in another namespace is
   reached by a rule on that namespace and port. cabal may reach the metered seats' gateways, and when
   it meters a Claude Code seat it moves to `egress-proxy-github-claude` to reach the Claude API.
-  When apply makes a meter key for a set that already runs, it restarts cabal and that seat, which
-  read the key only at start. That restart counts as a change: with tasks running, apply is refused
-  (exit 75) and names what would restart, `--drain` waits for them, and `--force` goes ahead. Each
-  Deployment restarts at most once, and a drained cabal is drained again after it restarts.
+  When apply makes a meter key for a set that already runs, cabal and that seat roll to read it,
+  as below for any changed Secret.
 - **What an existing rendered set sees after upgrading, without the meter** (rendered on the
   previous main and on this change, then diffed). A gateway written as an IP renders as before. One
   written as a hostname is now in `NO_PROXY` on every pod that has a proxy, so those pods roll once
@@ -183,6 +181,17 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   kernel dropped the signal, so each restart waited out the 30 s grace period.
 - `start_work`'s schema gives `request_id`'s length and characters, so a model gets it right the
   first time.
+- **A replaced GitHub token or model key reaches what reads it.** `ergon apply` used to write the
+  new value and restart nothing, so cabal, ergon serve and the seats kept the old token or key
+  until something else restarted them. Now each Secret has a generation in ConfigMap
+  `<set>-secret-generations`, raised when its value changes (compared in memory; never printed or
+  hashed). Each Deployment that reads it at start carries those generations in its pod template
+  and rolls once. That counts as a change: with tasks running, apply is refused (exit 75) and names
+  what would restart, `--drain` waits for them, and `--force` goes ahead. A restart that a stopped or
+  refused run owes is done by the next apply. Two applies at once can't lose a raise, a trailing
+  newline isn't a change, a seat running without cabal restarts too, and a wright restarts for a
+  new push key, which it copies at start. While External Secrets hasn't yet put a new value into
+  its Secret, nothing restarts on the old one.
 - `ergon check` leaves out the local port test for a set with a `[deploy]` table, whose ports
   belong to pods in the cluster, so it no longer fails a bento set on a port taken on your machine
   (issue 53). The first-install page runs it again.

@@ -69,9 +69,17 @@ ERGON_KUBECTL="docker exec -i <k3s container> kubectl" \
   dir, each model key from its `key_file` and each wright's push key, passed to kubectl on stdin
   and never printed. A Secret whose source isn't on this host but already exists is kept. cabal's
   master key is made once, and so is the Work page's session key with a sign-in, and each seat's meter key with
-  `[cabal] meter = true` (`<set>-meter-<seat>`). cabal and the seat read that key only when they
-  start, so when apply makes one for a set that already runs, it restarts both, which counts as a
-  change below. A removed seat's
+  `[cabal] meter = true` (`<set>-meter-<seat>`).
+- **A new value reaches what reads it.** cabal, ergon serve and the seats read the GitHub token,
+  model keys and meter keys only when they start. When a value changes (a replaced token or key
+  file, or a meter key apply makes), its counter in ConfigMap `<set>-secret-generations` goes up
+  first, and each Deployment that reads it rolls once, which counts as a change below. If the run
+  stops or is refused first, the next apply finishes the restart, even when the value then looks
+  unchanged. An unchanged value restarts nothing, and neither does a trailing newline. A seat
+  that runs without cabal restarts too. Prudence's token is a mounted file the kubelet refreshes
+  and she reads on each use, so she needs no restart; a wright's push key is copied at start, so
+  the wright restarts for a new one. A token the setup helper stores through sero restarts
+  nothing until External Secrets has put it in the Secret. A removed seat's
   meter Secret stays until you delete it, and if its Deployment still runs, its model calls fail
   once cabal restarts without it: delete that Deployment too.
 - If the set is running and something would change, it refuses while tasks run (exit 75):
@@ -167,7 +175,8 @@ A wright seat (an `[[agent]]` with a `bundle` and no `fate`) renders with:
   flat text files under 900 KiB;
 - `ssh_key = "<file>"`, a private key in the set's secrets dir (a deploy key, say): apply makes it
   a Secret, and the seat pushes with git over SSH to `ssh.github.com:443` through its proxy, with
-  GitHub's host keys pinned. After rotating the key, restart the seat.
+  GitHub's host keys pinned. The seat copies the key at start, so `ergon apply` restarts it
+  when the key is replaced.
 
 Tested on our scratch k3s: a pi wright cloned a scratch repo over SSH, made a change with tests and
 pushed a branch. A Claude Code wright is checked by render tests only so far, not in a cluster.

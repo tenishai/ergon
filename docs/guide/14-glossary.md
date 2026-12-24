@@ -52,6 +52,7 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | **agentgateway** | An open-source gateway for models and MCP tools. In bento, kobo gives each agent a key and a spend limit on it. Rendered ergon sets don't use it yet. |
 | **Claude Code** | Anthropic's coding agent. daedalus's `claude-code` engine drives it; on a Claude subscription its usage counts against the plan, not per-token API spend. |
 | **config hash** | An annotation ergon puts on a Deployment with a hash of what the pod reads at start (from its ConfigMap, and for the Fate seats and `ergon serve` the image too), so a changed config restarts the pod. Used for cabal, the Fate seats, the egress proxies, wrights and `ergon serve`. |
+| **secret generation** | A counter per Secret in ConfigMap `<set>-secret-generations`, raised when its value changes; a Deployment that reads the Secret at start carries it in an annotation, so a new token or key restarts it once. Never the value or a hash of it. [08](08-ergon-on-kubernetes.md#apply) |
 | **gVisor**, **RuntimeClass** | gVisor runs a pod against a user-space kernel, so code in it can't reach the host's kernel directly. A RuntimeClass named `gvisor` selects it; runner pods require it. |
 | **init step** | A seat's short first container that makes its directories on the volume before the seat starts. A Claude Code seat's also removes everything in its Claude login dir but the login (ergon issue 47). |
 | **k3s** | A small, single-binary Kubernetes. bento and our scratch clusters run it inside a Docker container. |

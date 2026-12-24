@@ -1,5 +1,5 @@
-"""bento's setup helper: install and change ergon by asking (`ergon setup serve`; design
-~/working/claude/docs/ergon-from-chat-design-2026-12-23.md in the house notes, docs/setup-helper.md here).
+"""bento's setup helper: install and change ergon by asking (`ergon setup serve`; see
+docs/setup-helper.md).
 
 Someone asks in Chat (or Claude Code) for ergon, or for a couple of developers. The model calls
 `propose_plan`, which changes nothing in the cluster: it writes a plan (and a push key, when
@@ -49,6 +49,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 from .k8s import Render, cluster_scoped, secret_names, serve_secret
+from .k8s_apply import (GENS_SUFFIX, ApplyError, bump_gens, exists, read_gens_cm, same_value, secret_value,
+                        secret_version, still_awaited)
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +59,12 @@ ACTIONS = ("install_ergon", "remove_ergon", "add_developers", "remove_developers
 #: Fates). "claude": Claude Code on the person's own login, signed in once per worker.
 ENGINES = ("box", "claude")
 PLAN_TTL_S = 3600
+#: How long a plan that replaces the GitHub token lets running reviews finish before it restarts
+#: what reads the token (`ergon apply --drain --timeout`).
+DRAIN_S = 600
+#: External Secrets' refreshInterval for the ExternalSecrets sero makes (sero's default), and the
+#: shorter one while a replaced value is on its way (sero's sync takes `refresh_interval`).
+REFRESH, FAST_REFRESH = "1h", "1m"
 DEFAULT_MAX_WORKERS = 4
 DEFAULT_SET = "ergon"
 STATE_FILE = "setup.json"
@@ -83,6 +91,7 @@ class SetupError(Exception):
         super().__init__(message)
         self.detail = detail
         self.code = code
+        self.output = ""  # a failed command's whole output, to tell its causes apart; never shown
 
 
 @dataclasses.dataclass(frozen=True)
@@ -494,19 +503,75 @@ class Helper:
         """ERGON_SETUP_API_SERVER, or else read from the cluster as `ergon render` would."""
         if self.s.api_server:
             return self.s.api_server
-        from .k8s_apply import ApplyError, cluster_api_server
-
-        helper = self
-
-        class _K:  # cluster_api_server's kubectl, through the helper's runner
-            def run(self, *args: str, stdin: bytes | None = None, check: bool = False):
-                return helper.run(["kubectl", *args], stdin)
+        from .k8s_apply import cluster_api_server
         try:
-            return cluster_api_server(_K())  # type: ignore[arg-type]
+            return cluster_api_server(self._kubectl())  # type: ignore[arg-type]
         except ApplyError as e:
             raise SetupError("the helper can't find the API server's address: bento sets "
                              "ERGON_SETUP_API_SERVER, or give the helper read on EndpointSlices in default",
                              str(e)) from None
+
+    def _kubectl(self) -> Any:
+        """A k8s_apply.Kubectl that runs through the helper's runner."""
+        helper = self
+
+        class _K:
+            def run(self, *args: str, stdin: bytes | None = None, check: bool = False):
+                r = helper.run(["kubectl", *args], stdin)
+                if check and r.returncode != 0:
+                    raise ApplyError(f"kubectl {' '.join(args[:3])} failed: "
+                                     f"{(r.stderr or b'').decode(errors='replace')[-300:]}")
+                return r
+        return _K()
+
+    def _gens(self) -> str:
+        return f"{self.s.set_name}{GENS_SUFFIX}"
+
+    def _owed(self, value: bool | None = None) -> bool:
+        """Whether a replaced token's restart is still owed: set when its generation is raised,
+        cleared once a plan's apply restarted cabal and ergon serve on the new value."""
+        with self.store.lock:
+            data = self.store.read()
+            if value is not None and bool(data.get("token_restart_owed")) != value:
+                data["token_restart_owed"] = value
+                self.store.write(data)
+            return bool(data.get("token_restart_owed"))
+
+    def _awaited(self) -> bool:
+        """Whether sero's External Secrets hasn't yet put a stored token into the cluster's Secret."""
+        k = self._kubectl()
+        try:
+            return bool(still_awaited(k, self.s.set_name, read_gens_cm(k, self.s.set_name, self._gens())))
+        except ApplyError as e:
+            raise SetupError("reading whether the new GitHub token reached the cluster failed", str(e)) from None
+
+    def _store_token(self, plan_id: str, token: str, acting: str) -> bool:
+        """Store the GitHub token. True when it replaced a different one in a running set: cabal and
+        ergon serve read it only when they start, so apply must restart them. The values are only
+        compared in memory."""
+        name, ns, k = f"{self.s.set_name}-github", self.s.set_name, self._kubectl()
+        try:
+            current = secret_value(k, ns, name, "token")
+            running = exists(k, ns, "deploy/cabal")
+        except ApplyError as e:
+            raise SetupError("reading the set's GitHub token Secret failed", str(e)) from None
+        if current is not None and same_value(current, token.encode()):
+            self._step(plan_id, "GitHub token", "the same as the one stored, so nothing restarts for it")
+            return False
+        replaced = running and current is not None
+        if replaced:  # raised before the new value goes in, so a stop in between leaves the restart owed
+            try:
+                # Through sero the Secret changes a moment later: until it has, apply stamps cabal
+                # and ergon serve with the old value's generation, so they never restart on it.
+                awaiting = {name: secret_version(k, ns, name)} if self.s.sero_url else None
+                bump_gens(k, ns, self._gens(), [name], awaiting)
+            except ApplyError as e:
+                raise SetupError("recording that the GitHub token changed failed, so it wasn't stored",
+                                 str(e)) from None
+            self._owed(True)
+        self._secret(name, "token", token, acting, expect=token.encode())
+        self._step(plan_id, "GitHub token", "stored through sero" if self.s.sero_url else "stored in the set's Secret")
+        return replaced
 
     def carry_out(self, plan_id: str, token: str = "", api_server: str = "") -> None:
         with self.busy:
@@ -540,18 +605,33 @@ class Helper:
                     self._finish(plan_id, DONE, None)
                     return
                 acting = self._acting
-                if token:
-                    self._secret(f"{self.s.set_name}-github", "token", token, acting)
-                    self._step(plan_id, "GitHub token", "stored through sero" if self.s.sero_url
-                               else "stored in the set's Secret")
+                if self.s.sero_url:
+                    self._sero_settle(acting)
+                replaced = bool(token) and self._store_token(plan_id, token, acting)
                 if self.s.oidc_issuer:
                     secret = Path(self.s.oidc_secret_file).read_text().strip()
                     self._secret(serve_oidc_secret_name(self.s), "client-secret", secret, acting)
                     self._step(plan_id, "sign-in", "the box's sign-in passed on to ergon serve")
+                owed = replaced or self._owed()
+                if owed and not replaced:  # an earlier plan stored a token and couldn't restart for it
+                    self._wait_arrived(plan_id)
+                if owed:
+                    self._step(plan_id, "restart", "cabal and ergon serve read the GitHub token only when they "
+                               "start, so they restart for the new one once running reviews finish (waiting "
+                               f"up to {DRAIN_S // 60} minutes; none is cut off)")
                 if self.s.sero_url and after.get("developers"):
                     self._push_key_through_sero(after["developers"], acting)
                     self._step(plan_id, "push key", "stored through sero, one Secret per developer")
-                self._apply(plan_id, after, p.get("github_login") or (inst or {}).get("github_login"))
+                self._apply(plan_id, after, p.get("github_login") or (inst or {}).get("github_login"),
+                            drain=owed)
+                if owed and self._awaited():
+                    self._step(plan_id, "restart", "the new GitHub token hasn't reached the cluster yet, so "
+                               "cabal and ergon serve still use the old one; the next plan that installs or "
+                               "changes ergon restarts them once it has")
+                elif owed:
+                    self._owed(False)
+                    self._step(plan_id, "restart", "cabal and ergon serve were restarted, so they use the new "
+                               "GitHub token")
                 after["github_login"] = p.get("github_login") or (inst or {}).get("github_login")
                 if after["engine"] == "claude":
                     with self.store.lock:
@@ -595,7 +675,7 @@ class Helper:
     def set_file(self) -> Path:
         return self.s.state / f"{self.s.set_name}.toml"
 
-    def _apply(self, plan_id: str, inst: dict[str, Any], login: str | None) -> None:
+    def _apply(self, plan_id: str, inst: dict[str, Any], login: str | None, drain: bool = False) -> None:
         path = self.set_file()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(set_text(dataclasses.replace(self.s, api_server=self._api or self.s.api_server), inst, login))
@@ -616,10 +696,18 @@ class Helper:
         self._applying = True  # from here part of the cluster may have moved on
         try:
             self._ergon_step(plan_id, ["apply", str(path), str(out), "--profile", "all", "--namespaced-only",
-                                       "--no-wait"], "apply")
+                                       "--no-wait", *(["--drain", "--timeout", str(DRAIN_S)] if drain else [])],
+                             "apply")
         except SetupError as e:
-            if e.code == EX_BUSY:  # refused before changing anything: tasks are running
-                self._applying = False
+            # Exit 75 has other causes too (a kubectl read that failed): only these two mean reviews.
+            if e.code == EX_BUSY and drain and "task(s) still running after" in e.output:
+                self._applying = False  # the drain timed out before anything was applied
+                raise SetupError(f"reviews were still running after {DRAIN_S // 60} minutes, so nothing was "
+                                 "applied and cabal and ergon serve still use the old GitHub token. Ask for a "
+                                 "plan again once they finish: the next plan that installs or changes ergon "
+                                 "restarts them.", e.detail) from None
+            if e.code == EX_BUSY and "task(s) running; applying would change" in e.output:
+                self._applying = False  # refused before changing anything
                 raise SetupError("cabal has tasks running, so nothing was changed. Ask for the plan again "
                                  "when they finish.", e.detail) from None
             raise
@@ -629,7 +717,9 @@ class Helper:
         r = self.run(_ergon(argv), None, {"ERGON_HOME": str(ergon_home(self.s))})
         if r.returncode != 0:
             tail = (r.stderr or r.stdout or b"").decode(errors="replace").strip().splitlines()[-3:]
-            raise SetupError(f"ergon {what} failed (exit {r.returncode})", " / ".join(tail), r.returncode)
+            e = SetupError(f"ergon {what} failed (exit {r.returncode})", " / ".join(tail), r.returncode)
+            e.output = (r.stderr or b"").decode(errors="replace") + (r.stdout or b"").decode(errors="replace")
+            raise e
         self._step(plan_id, what, "done")
 
     def _existing_secrets(self) -> set[str]:
@@ -689,6 +779,9 @@ class Helper:
         objects = made["objects"] or self._rendered_docs()
         if not delete_data:
             objects = [d for d in objects if d["kind"] != "PersistentVolumeClaim"]
+        if delete_data:  # the Secrets' generations go with them; kept with the data otherwise
+            objects = [*objects, {"apiVersion": "v1", "kind": "ConfigMap",
+                                  "metadata": {"name": self._gens(), "namespace": self.s.set_name}}]
         direct = [n for n in made["secrets"] if n not in made["sero"]]  # sero's go with their ExternalSecret
         self._delete(objects, direct if delete_data else [], made["sero"] if delete_data else [])
         if delete_data:  # the values themselves, in sero (OpenBao), not only the Secrets made from them
@@ -705,6 +798,8 @@ class Helper:
             m["objects"] = [] if delete_data else [d for d in m["objects"] if d["kind"] == "PersistentVolumeClaim"]
             if delete_data:
                 m["secrets"], m["sero"], m["sero_paths"] = [], [], []
+                data.pop("token_restart_owed", None)
+                data.pop("sero_fast", None)  # their ExternalSecrets went with the data
             self.store.write(data)
         self._step(plan_id, "remove", "done" + (", data deleted" if delete_data else ", data kept"))
 
@@ -723,16 +818,15 @@ class Helper:
                             "metadata": {"name": meta["name"], "namespace": meta["namespace"]}})
         return out
 
-    def _secret(self, name: str, key: str, value: str, acting: str) -> None:
-        """One Secret in the set's namespace: through sero when the box has it, else directly."""
+    def _secret(self, name: str, key: str, value: str, acting: str, expect: bytes | None = None) -> None:
+        """One Secret in the set's namespace: through sero when the box has it, else directly. With
+        `expect`, sero's path waits until the cluster's Secret holds that value, not only exists."""
         if not self.s.sero_url:
             self._put_secret(name, key, value.encode())
             return self._record("secrets", name)
         path = f"apps/{self.s.set_name}/{name}"
         self._sero_put(path, {key: value}, acting)
-        self._sero_sync(name, path, acting)
-        self._record("sero", name)
-        self._wait_secret(name)
+        self._sero_deliver(name, path, acting, key, value.encode(), expect)
 
     def _record(self, kind: str, name: str) -> None:
         with self.store.lock:
@@ -747,14 +841,63 @@ class Helper:
         private half leaves the helper's disk the first time."""
         private = set_secrets(self.s) / DEPLOY_KEY
         path = f"apps/{self.s.set_name}/{DEPLOY_KEY}"
+        new = None
         if private.is_file():
-            self._sero_put(path, {"key": private.read_text().strip() + "\n"}, acting)
+            new = (private.read_text().strip() + "\n").encode()
+            self._sero_put(path, {"key": new.decode()}, acting)
             private.unlink()
         for i in range(developers):
             name = f"{self.s.set_name}-ssh-developer-{i + 1}"
-            self._sero_sync(name, path, acting)
+            self._sero_deliver(name, path, acting, "key", new, new)
+
+    def _sero_deliver(self, name: str, path: str, acting: str, key: str, value: bytes | None,
+                      expect: bytes | None) -> None:
+        """Sync sero's path into Secret `name` and wait for it. sero sends the same ExternalSecret
+        again for a new value, so External Secrets would reread it only at its refreshInterval, an
+        hour: a Secret that exists and is getting a new `value` is synced at a minute until it
+        holds it, then back at an hour. A plan that stops in between leaves the minute recorded,
+        and the next plan puts it back (_sero_settle)."""
+        if value is not None and self._secret_exists(name):
+            self._fast(name, path)
+            self._sero_sync(name, path, acting, refresh=FAST_REFRESH)
             self._record("sero", name)
+            self._wait_secret(name, key=key, expect=value)
+        else:
+            self._record("sero", name)
+        self._sero_sync(name, path, acting)
+        self._fast(name, None)
+        if value is None or expect is None:
             self._wait_secret(name)
+        else:
+            self._wait_secret(name, key=key, expect=expect)
+
+    def _fast(self, name: str, path: str | None) -> None:
+        """Record (path) or forget (None) an ExternalSecret left at the minute's refresh."""
+        with self.store.lock:
+            data = self.store.read()
+            fast = data.setdefault("sero_fast", {})
+            if path is None:
+                if fast.pop(name, None) is None:
+                    return
+            else:
+                fast[name] = path
+            self.store.write(data)
+
+    def _sero_settle(self, acting: str) -> None:
+        """Put back at an hour each ExternalSecret an earlier plan left at a minute."""
+        with self.store.lock:
+            fast = dict(self.store.read().get("sero_fast") or {})
+        for name, path in fast.items():
+            self._sero_sync(name, path, acting)
+            self._fast(name, None)
+
+    def _secret_exists(self, name: str) -> bool:
+        r = self.run(["kubectl", "-n", self.s.set_name, "get", f"secret/{name}", "--ignore-not-found",
+                      "-o", "name"], None)
+        if r.returncode != 0:
+            raise SetupError(f"reading whether the Secret {name} exists failed",
+                             (r.stderr or b"").decode(errors="replace")[-300:])
+        return bool((r.stdout or b"").strip())
 
     def _sero(self, route: str, body: dict[str, Any], method: str = "POST") -> None:
         token = Path(self.s.sero_token_file).read_text().strip()  # fresh each call
@@ -779,20 +922,43 @@ class Helper:
         self._sero("secrets", {"acting_email": self._acting, "namespace": self.s.sero_namespace, "path": path,
                                "apply": True}, "DELETE")
 
-    def _sero_sync(self, name: str, path: str, acting: str) -> None:
+    def _sero_sync(self, name: str, path: str, acting: str, refresh: str = REFRESH) -> None:
         self._sero("sync", {"acting_email": acting, "namespace": self.s.sero_namespace, "app": self.s.set_name,
-                            "path": path, "name": name, "apply": True})
+                            "path": path, "name": name, "refresh_interval": refresh, "apply": True})
 
-    def _wait_secret(self, name: str, timeout: float = 120.0) -> None:
-        """External Secrets makes the Secret a moment after the sync; apply needs it there."""
+    def _wait_secret(self, name: str, timeout: float = 120.0, key: str = "", expect: bytes | None = None) -> None:
+        """External Secrets makes or updates the Secret a moment after the sync; apply needs it
+        there, and a restart needs the new value in it (compared in memory)."""
         end = time.monotonic() + timeout
         while True:
-            r = self.run(["kubectl", "-n", self.s.set_name, "get", f"secret/{name}", "--ignore-not-found",
-                          "-o", "name"], None)
-            if r.returncode == 0 and (r.stdout or b"").strip():
-                return
+            if expect is not None:
+                try:
+                    if secret_value(self._kubectl(), self.s.set_name, name, key) == expect:
+                        return
+                except ApplyError:
+                    pass
+            else:
+                r = self.run(["kubectl", "-n", self.s.set_name, "get", f"secret/{name}", "--ignore-not-found",
+                              "-o", "name"], None)
+                if r.returncode == 0 and (r.stdout or b"").strip():
+                    return
             if time.monotonic() > end:
+                if expect is not None:
+                    raise SetupError(f"sero has the new value, but the Secret {name} didn't hold it within "
+                                     f"{int(timeout)}s of the sync, so nothing restarted for it yet. The next "
+                                     "plan that installs or changes ergon restarts cabal and ergon serve once "
+                                     "it does.")
                 raise SetupError(f"the Secret {name} didn't appear within {int(timeout)}s of sero's sync")
+            time.sleep(2)
+
+    def _wait_arrived(self, plan_id: str, timeout: float = 120.0) -> None:
+        """Before restarting for a token stored through sero by an earlier plan: wait a while for
+        External Secrets to put it in the Secret. If it still hasn't, apply holds the restart."""
+        end = time.monotonic() + timeout
+        while self._awaited():
+            if time.monotonic() > end:
+                self._step(plan_id, "GitHub token", f"still not in the cluster's Secret after {int(timeout)}s")
+                return
             time.sleep(2)
 
     def _put_secret(self, name: str, key: str, value: bytes) -> None:

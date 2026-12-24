@@ -38,8 +38,10 @@ no token for Claude Code yet, so the person asks in Chat.
 3. Call `propose_plan` with `action` `install_ergon` and whatever they told you. Leave out anything
    they didn't say; the page asks for it.
 4. Give them the exact link it returns, and say in one sentence what the plan does. Then wait.
-5. On the page they enter a GitHub token. With no sign-in on the box, they also need the one-time
-   code from `docker exec bento kubectl -n ergon-setup logs deploy/ergon-setup`. **Never ask for the token in chat,
+5. On the page they enter a GitHub token: classic with `repo` scope, unless the repos are an
+   organization's that the reviewer account belongs to (then fine-grained works too). With no
+   sign-in on the box, they also need the one-time code from
+   `docker exec bento kubectl -n ergon-setup logs deploy/ergon-setup`. **Never ask for the token in chat,
    and never handle it.** If they paste one into chat anyway, tell them to revoke it and make a new
    one.
 6. When they say it's approved, call `plan_status` and report its steps.

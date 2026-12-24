@@ -16,9 +16,12 @@ The order is the design's:
    the Work page's session key (`<set>-serve-session`); one that exists without its `key` is
    refused. With `[cabal] meter = true`, so is each metered seat's meter key
    (`<set>-meter-<seat>`); one that isn't 16 to 256 letters, digits, `-` and `_` is refused
-   (exit 78). cabal and the seat read that key only when they start, so when a key is missing
-   on a set that already runs, cabal and that seat are restarted once each, after their files
-   go in; step 2 counts that as a change, so running tasks are never cut off unasked.
+   (exit 78). A Deployment that reads a Secret only when it starts (through env or a subPath
+   mount) carries that Secret's generation from ConfigMap `<set>-secret-generations` in its pod
+   template. The generation goes up, before the value is written, when a value from its source
+   differs from the cluster's or a meter key is about to be made, for a Secret a running
+   Deployment reads. A reader whose stamp lags rolls once when its file goes in; step 2 counts
+   that as a change, so running tasks are never cut off unasked.
 4. A Job runs again only when something else changed, its own spec
    changed or it hasn't completed: the render Job rewrites the Fates that seats read. Such a Job
    is deleted first, since a Job can't be changed in place. Then every file is applied in name
@@ -35,6 +38,7 @@ stdin, never as paths, so that works.
 from __future__ import annotations
 
 import base64
+import copy
 import dataclasses
 import json
 import logging
@@ -46,6 +50,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from typing import Any
 from pathlib import Path
 
 from .config import Set
@@ -251,10 +256,12 @@ def guard_busy(k: Kubectl, r: Render, changed: bool, jobs: list[str], *, drain: 
             raise ApplyError("interrupted while draining; not applying, and cabal takes work again", 130)
         if w.returncode != 0:
             undrain(k, r)
-            body = _json(w.stdout)
-            raise ApplyError(f"{len(body.get('tasks', []))} task(s) still running after {timeout:g}s, or the drain "
-                             f"failed ({_text(w.stderr)[-200:]}); not applying. Wait longer, or apply with --force.",
-                             EX_TEMPFAIL)
+            left = _json(w.stdout).get("tasks", [])
+            if left:  # timed out: only these words say tasks still ran (the setup helper matches them)
+                raise ApplyError(f"{len(left)} task(s) still running after {timeout:g}s; not applying. Wait "
+                                 "longer, or apply with --force.", EX_TEMPFAIL)
+            raise ApplyError(f"the drain failed ({_text(w.stderr)[-200:]}); not applying. Apply again, or apply "
+                             "with --force.", EX_TEMPFAIL)
         return True
     t = cbl(k, r, "tasks", "--json")
     if t.returncode != 0:
@@ -392,27 +399,19 @@ def secret_values(s: Set, r: Render) -> dict[str, tuple[str, bytes | None]]:
     return out
 
 
-def put_secret(k: Kubectl, ns: str, name: str, key: str, value: bytes, annotations: dict | None = None) -> None:
+def put_secret(k: Kubectl, ns: str, name: str, key: str, value: bytes) -> None:
     """Create or update a Secret from stdin: the manifest is built here and goes to kubectl's
     stdin, so the value is never in argv or ergon's output."""
-    meta = {"name": name, "namespace": ns, **({"annotations": annotations} if annotations else {})}
-    doc = {"apiVersion": "v1", "kind": "Secret", "metadata": meta,
+    doc = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": name, "namespace": ns},
            "type": "Opaque", "data": {key: base64.b64encode(value).decode()}}
     k.run("apply", "-f", "-", stdin=json.dumps(doc).encode(), check=True)
-
-
-#: On a meter Secret whose readers (cabal and its seat) were running when apply made it and haven't
-#: all restarted since: the debt outlives a run that dies or is stopped before the restart.
-UNREAD = "ergon.tenishai/unread"
 
 
 @dataclasses.dataclass
 class Restarts:
     """The running Deployments an apply must restart even if their files don't change, each with
-    why, and for each meter key the readers that must roll before its debt is paid. Found before
-    anything is written, so guard_busy counts them as a change."""
+    why. Found before anything is written, so guard_busy counts them as a change."""
     reasons: dict[str, list[str]] = dataclasses.field(default_factory=dict)
-    keys: dict[str, list[str]] = dataclasses.field(default_factory=dict)  # meter Secret -> its readers
 
     def add(self, deploy: str, why: str) -> None:
         self.reasons.setdefault(deploy, []).append(why)
@@ -424,64 +423,288 @@ class Restarts:
         return [f"deploy/{d} restarts: {'; '.join(why)}" for d, why in self.reasons.items()]
 
 
-def meter_keys(k: Kubectl, s: Set, r: Render) -> dict[str, str]:
-    """Each metered seat's meter Secret and its state: "missing", "unread" (made while its readers
-    ran, and they haven't all restarted since) or "ok". Every existing key is checked here, before
-    anything is written, so a bad one refuses (78) the whole apply rather than half of it."""
-    out = {}
+#: Each Secret's generation: a counter raised whenever its value changes (never the value, a hash
+#: of it, or a time). A ConfigMap, not an annotation on the Secret, because with sero External
+#: Secrets owns the Secret's metadata.
+GENS_SUFFIX = "-secret-generations"
+#: In that ConfigMap, "<secret>.awaiting" = "<resourceVersion>:<generation>": the setup helper
+#: raised the Secret's generation and stored its new value through sero, and External Secrets
+#: hadn't changed the Secret yet (it still had that resourceVersion). Until it changes, readers
+#: are stamped with the generation of the value it still holds, so none restarts on the old value.
+AWAITING = ".awaiting"
+#: On a reader's pod template: "<secret>=<generation>,..." for the Secrets it reads at start. A
+#: pod whose annotation lags the ConfigMap started on an older value: applying the template rolls it.
+GENS_ANNOTATION = "ergon.tenishai/secret-generations"
+
+
+def gens_configmap(s: Set) -> str:
+    return f"{s.name}{GENS_SUFFIX}"
+
+
+def check_meter_keys(k: Kubectl, s: Set, r: Render) -> None:
+    """Refuse (78) a meter key a seat can't use, before anything is written, so a bad key stops
+    the whole apply rather than half of it."""
     for a in r.metered_seats():
         name = meter_secret(s, a)
-        if not exists(k, r.ns, f"secret/{name}"):
-            out[name] = "missing"
-            continue
-        if not meter_key_ok(k, r.ns, name, "key"):
+        if exists(k, r.ns, f"secret/{name}") and not meter_key_ok(k, r.ns, name, "key"):
             raise ApplyError(f"secret {name} holds no meter key of 16 to 256 letters, digits, '-' and '_' "
                              "(a seat writes it into a URL and its pi models.json); delete it and apply "
                              "again: ergon makes a new one and restarts cabal and the seat, which read "
                              "the key only when they start. Nothing was changed.", 78)
-        mark = k.run("-n", r.ns, "get", f"secret/{name}", "-o", "jsonpath={.metadata.annotations." +
-                     UNREAD.replace(".", "\\.") + "}")
-        out[name] = "unread" if _text(mark.stdout) == "true" else "ok"
+
+
+def secret_readers(files: dict[str, list[dict]]) -> dict[str, list[str]]:
+    """Secret name -> the Deployments that read it only when they start: through env
+    (secretKeyRef, envFrom) or a subPath mount, which the kubelet doesn't refresh (a wright's push
+    key, which it copies at start). A plain Secret volume (Prudence's token, which she reads on
+    each use) is refreshed in place, so it's no reader."""
+    out: dict[str, list[str]] = {}
+    for docs in files.values():
+        for d in docs:
+            if d.get("kind") != "Deployment":
+                continue
+            spec = d["spec"]["template"]["spec"]
+            names: set[str] = set()
+            vols = {v["name"]: v["secret"]["secretName"] for v in spec.get("volumes", []) if "secret" in v}
+            for c in spec.get("containers", []) + spec.get("initContainers", []):
+                for e in c.get("env", []):
+                    ref = (e.get("valueFrom") or {}).get("secretKeyRef")
+                    if ref:
+                        names.add(ref["name"])
+                for e in c.get("envFrom", []):
+                    if "secretRef" in e:
+                        names.add(e["secretRef"]["name"])
+                for m in c.get("volumeMounts", []):
+                    if m.get("subPath") and m["name"] in vols:
+                        names.add(vols[m["name"]])
+            for n in names:
+                out.setdefault(n, []).append(d["metadata"]["name"])
+    return {n: sorted(set(ds)) for n, ds in out.items()}
+
+
+@dataclasses.dataclass
+class Gens:
+    """The generations ConfigMap as read: each Secret's generation, the values still awaited
+    (Secret -> (its resourceVersion when the helper stored the new value, the generation of the
+    value it held then)), and the ConfigMap's own resourceVersion ("" when it doesn't exist)."""
+    gens: dict[str, int]
+    awaiting: dict[str, tuple[str, int]]
+    version: str = ""
+
+
+def read_gens_cm(k: Kubectl, ns: str, name: str) -> Gens:
+    r = k.run("-n", ns, "get", f"configmap/{name}", "--ignore-not-found", "-o", "json")
+    if r.returncode != 0:
+        raise ApplyError(f"can't read configmap {name} in {ns}: {_text(r.stderr)[-300:]}", EX_TEMPFAIL)
+    doc = _json(r.stdout)
+    out = Gens({}, {}, str((doc.get("metadata") or {}).get("resourceVersion") or ""))
+    try:
+        for k_, v in (doc.get("data") or {}).items():
+            if k_.endswith(AWAITING):
+                rv, _, g = v.rpartition(":")
+                out.awaiting[k_.removesuffix(AWAITING)] = (rv, int(g))
+            else:
+                out.gens[k_] = int(v)
+    except ValueError:
+        raise ApplyError(f"configmap {name} in {ns} holds something other than generation numbers; "
+                         "delete it and apply again", 78) from None
     return out
 
 
-def restarts_owed(k: Kubectl, s: Set, r: Render, keys: dict[str, str]) -> Restarts:
-    """What must restart to read what this apply writes. A pod that already runs keeps the meter
-    key it started with, so a key apply is about to make, or made on an earlier run that stopped
-    before the restart, reaches cabal and its seat only once both restart. Reads only."""
+def read_gens(k: Kubectl, ns: str, name: str) -> dict[str, int]:
+    return read_gens_cm(k, ns, name).gens
+
+
+def gens_doc(ns: str, name: str, g: Gens) -> dict:
+    data = {k_: str(v) for k_, v in g.gens.items()}
+    data.update({f"{k_}{AWAITING}": f"{rv}:{base}" for k_, (rv, base) in g.awaiting.items()})
+    meta: dict[str, Any] = {"name": name, "namespace": ns}
+    if g.version:
+        meta["resourceVersion"] = g.version  # replace refuses it if another run wrote in between
+    return {"apiVersion": "v1", "kind": "ConfigMap", "metadata": meta, "data": dict(sorted(data.items()))}
+
+
+GENS_TRIES = 5
+
+
+def bump_gens(k: Kubectl, ns: str, name: str, secrets_: list[str],
+              awaiting: dict[str, str] | None = None) -> dict[str, int]:
+    """Raise each named Secret's generation in the cluster, before its new value is written: a
+    run that stops in between leaves a restart owed, never a lost one. Returns the generations as
+    written, which may include another run's raises.
+
+    The write names the resourceVersion it read, so two runs at once can't lose a raise: the
+    second is refused and reads again. `awaiting` (Secret -> its resourceVersion now) is the
+    helper's, for a value it stores through sero: until External Secrets changes the Secret,
+    its readers keep the generation of the value it still holds. A raise without it means the
+    value is written directly, so any older wait for that Secret is dropped."""
+    for _ in range(GENS_TRIES):
+        g = read_gens_cm(k, ns, name)
+        for n in secrets_:
+            before = g.gens.get(n, 0)
+            g.gens[n] = before + 1
+            if awaiting and n in awaiting:
+                old = g.awaiting.get(n)
+                # Still waiting on the same Secret: the value it holds is still the older one.
+                g.awaiting[n] = (awaiting[n], old[1] if old and old[0] == awaiting[n] else before)
+            else:
+                g.awaiting.pop(n, None)
+        doc = json.dumps(gens_doc(ns, name, g)).encode()
+        r = k.run("replace" if g.version else "create", "-f", "-", stdin=doc)
+        if r.returncode == 0:
+            return g.gens
+        err = _text(r.stderr)
+        if not any(w in err for w in ("Conflict", "has been modified", "AlreadyExists", "already exists")):
+            raise ApplyError(f"can't write configmap {name} in {ns}: {err[-300:]}", EX_TEMPFAIL)
+        log.debug("configmap %s changed under this run; reading it again", name)
+    raise ApplyError(f"configmap {name} in {ns} kept changing under this run ({GENS_TRIES} tries); "
+                     "is another apply running? Apply again once it's done.", EX_TEMPFAIL)
+
+
+def drop_awaited(k: Kubectl, ns: str, name: str, secrets_: list[str]) -> None:
+    """Forget the wait for each named Secret, once its readers were stamped with its value's
+    generation: what it waited for has arrived. Guarded like bump_gens."""
+    for _ in range(GENS_TRIES):
+        g = read_gens_cm(k, ns, name)
+        if not any(n in g.awaiting for n in secrets_):
+            return
+        for n in secrets_:
+            g.awaiting.pop(n, None)
+        r = k.run("replace", "-f", "-", stdin=json.dumps(gens_doc(ns, name, g)).encode())
+        if r.returncode == 0:
+            return
+        err = _text(r.stderr)
+        if not any(w in err for w in ("Conflict", "has been modified")):
+            raise ApplyError(f"can't write configmap {name} in {ns}: {err[-300:]}", EX_TEMPFAIL)
+    raise ApplyError(f"configmap {name} in {ns} kept changing under this run ({GENS_TRIES} tries); "
+                     "is another apply running? Apply again once it's done.", EX_TEMPFAIL)
+
+
+def secret_version(k: Kubectl, ns: str, name: str) -> str:
+    """A Secret's resourceVersion, "" when it doesn't exist: it changes whenever the Secret does."""
+    r = k.run("-n", ns, "get", f"secret/{name}", "--ignore-not-found", "-o", "jsonpath={.metadata.resourceVersion}")
+    if r.returncode != 0:
+        raise ApplyError(f"can't read secret {name} in {ns}: {_text(r.stderr)[-300:]}", EX_TEMPFAIL)
+    return _text(r.stdout).strip()
+
+
+def still_awaited(k: Kubectl, ns: str, g: Gens) -> dict[str, int]:
+    """Secret -> the generation of the value it still holds, for each awaited Secret External
+    Secrets hasn't changed yet."""
+    return {n: base for n, (rv, base) in g.awaiting.items() if secret_version(k, ns, n) == rv}
+
+
+def same_value(current: bytes | None, value: bytes) -> bool:
+    """Whether the cluster's value is the source's, ignoring surrounding whitespace (a file's
+    trailing newline). Compared in memory only."""
+    return (current or b"").strip() == value.strip()
+
+
+def secret_value(k: Kubectl, ns: str, name: str, key: str) -> bytes | None:
+    """The value under `key` in a Secret, or None when it or the key is missing. Compared in
+    memory only; never printed or logged."""
+    r = k.run("-n", ns, "get", f"secret/{name}", "--ignore-not-found", "-o",
+              f'go-template={{{{if .data}}}}{{{{index .data "{key}"}}}}{{{{end}}}}')
+    if r.returncode != 0:
+        raise ApplyError(f"can't read secret {name} in {ns}: {_text(r.stderr)[-300:]}", EX_TEMPFAIL)
+    b = _text(r.stdout).strip()
+    if not b or b == "<no value>":
+        return None
+    return base64.b64decode(b)
+
+
+def stamp(files: dict[str, list[dict]], readers: dict[str, list[str]], gens: dict[str, int]) -> dict[str, list[dict]]:
+    """The files with each reader's pod template carrying the generations of the Secrets it reads.
+    A Secret at generation 0 (never replaced) adds nothing, so a set none of whose values ever
+    changed renders as before."""
+    want: dict[str, list[str]] = {}
+    for sec, ds in readers.items():
+        if gens.get(sec):
+            for d in ds:
+                want.setdefault(d, []).append(f"{sec}={gens[sec]}")
+    out: dict[str, list[dict]] = {}
+    for name, docs in files.items():
+        new = []
+        for d in docs:
+            if d.get("kind") == "Deployment" and d["metadata"]["name"] in want:
+                d = copy.deepcopy(d)
+                meta = d["spec"]["template"].setdefault("metadata", {})
+                meta.setdefault("annotations", {})[GENS_ANNOTATION] = ",".join(sorted(want[d["metadata"]["name"]]))
+            new.append(d)
+        out[name] = new
+    return out
+
+
+def _live_gens(k: Kubectl, r: Render, d: str) -> dict[str, int]:
+    got = _text(k.run("-n", r.ns, "get", f"deploy/{d}", "-o",
+                      'go-template={{with .spec.template.metadata.annotations}}'
+                      f'{{{{index . "{GENS_ANNOTATION}"}}}}{{{{end}}}}').stdout).strip()
+    out = {}
+    for part in got.split(","):
+        n, _, g = part.partition("=")
+        if g.isdigit():
+            out[n] = int(g)
+    return out
+
+
+def effective(gens: dict[str, int], held: dict[str, int]) -> dict[str, int]:
+    """The generations to stamp: an awaited Secret's readers get the generation of the value it
+    still holds."""
+    return {**gens, **held}
+
+
+def restarts_owed(k: Kubectl, s: Set, r: Render, files: dict[str, list[dict]]
+                  ) -> tuple[Restarts, dict[str, int], list[str], dict[str, int]]:
+    """What must restart to read a Secret's new value, with why; the generations to stamp; the
+    Secrets whose generation this apply raises; and the awaited Secrets External Secrets hasn't
+    changed yet, each with the generation of the value it still holds. Reads only.
+
+    For a Secret a running Deployment reads, the generation goes up when apply is about to make a
+    meter key, or to write a value from its source that differs from the cluster's (compared in
+    memory). A running reader whose pod template lags owes a restart from an earlier run that was
+    refused or stopped, whatever the values compare to now. A seat runs without cabal too."""
     owed = Restarts()
-    for a in r.metered_seats():
-        name = meter_secret(s, a)
-        if keys[name] == "ok":
-            continue
-        why = (f"ergon makes meter key {name}" if keys[name] == "missing"
-               else f"meter key {name} was made on an earlier apply that stopped before this restart")
-        readers = [d for d in ("cabal", a.name) if exists(k, r.ns, f"deploy/{d}")]
-        for d in readers:
-            owed.add(d, f"{why}, and it reads the key only when it starts")
-        owed.keys[name] = readers
-    return owed
-
-
-def _template(k: Kubectl, r: Render, d: str) -> str:
-    """The pod template of deploy/<d> as the cluster has it: a change to it rolls the pods."""
-    return _text(k.run("-n", r.ns, "get", f"deploy/{d}", "-o", "jsonpath={.spec.template}").stdout)
-
-
-def apply_secrets(k: Kubectl, s: Set, r: Render, owed: Restarts | None = None) -> None:
-    """Create the set's Secrets from their sources. A meter key is made once; restarts_owed
-    found, before the busy check, which pods must restart to read one, and a key made while
-    they run carries UNREAD until they have."""
+    readers = secret_readers(files)
+    g = read_gens_cm(k, r.ns, gens_configmap(s))
+    held = still_awaited(k, r.ns, g)
+    running = {d for ds in readers.values() for d in ds if exists(k, r.ns, f"deploy/{d}")}
+    raise_: dict[str, str] = {}
     meter = {meter_secret(s, a) for a in r.metered_seats()}
     for name, (key, value) in secret_values(s, r).items():
-        found = exists(k, r.ns, f"secret/{name}")
+        if not running & set(readers.get(name, [])) or name in held:
+            continue
         if name in meter:
-            if found:  # checked by meter_keys before anything was written
+            if not exists(k, r.ns, f"secret/{name}"):
+                raise_[name] = f"ergon makes meter key {name}"
+        elif value is not None and not same_value(secret_value(k, r.ns, name, key), value):
+            raise_[name] = f"secret {name} gets a new value from its source"
+    new = dict(g.gens)
+    for name in raise_:
+        new[name] = new.get(name, 0) + 1
+    new = effective(new, held)
+    for name, ds in readers.items():
+        for d in ds:
+            if d not in running:
+                continue
+            if name in raise_:
+                owed.add(d, f"{raise_[name]}, which it reads only when it starts")
+            elif new.get(name, 0) > _live_gens(k, r, d).get(name, 0):
+                owed.add(d, f"secret {name} changed in an earlier run that didn't restart it")
+    return owed, new, sorted(raise_), held
+
+
+def apply_secrets(k: Kubectl, s: Set, r: Render) -> None:
+    """Create the set's Secrets from their sources, or keep them. Which pods must restart to read
+    a new value was found by restarts_owed, before the busy check."""
+    meter_keys = {meter_secret(s, a) for a in r.metered_seats()}
+    for name, (key, value) in secret_values(s, r).items():
+        found = exists(k, r.ns, f"secret/{name}")
+        if name in meter_keys:
+            if found:  # checked by check_meter_keys before anything was written
                 print(f"ergon: secret {name}: kept (a meter key is never replaced)")
             else:
                 # Letters, digits, '-' and '_': a seat writes it into a URL and its pi models.json.
-                mark = {UNREAD: "true"} if owed and owed.keys.get(name) else None
-                put_secret(k, r.ns, name, key, secrets.token_urlsafe(32).encode(), mark)
+                put_secret(k, r.ns, name, key, secrets.token_urlsafe(32).encode())
                 print(f"ergon: secret {name}: made a new meter key")
         elif name in (f"{s.name}-cabal", serve_session_secret(s)):
             cabal_key = name == f"{s.name}-cabal"
@@ -494,6 +717,8 @@ def apply_secrets(k: Kubectl, s: Set, r: Render, owed: Restarts | None = None) -
             else:
                 put_secret(k, r.ns, name, key, base64.urlsafe_b64encode(os.urandom(32)))
                 print(f"ergon: secret {name}: made a new {'master' if cabal_key else 'session'} key")
+        elif value is not None and found and same_value(secret_value(k, r.ns, name, key), value):
+            print(f"ergon: secret {name}: unchanged")  # compared in memory; nothing written
         elif value is not None:
             put_secret(k, r.ns, name, key, value)
             print(f"ergon: secret {name}: set from its source")
@@ -533,27 +758,34 @@ def apply(s: Set, profile: str, out: Path, *, drain: bool = False, force: bool =
     k = kubectl or Kubectl()
     s = with_api_server(s, profile, k)
     r = Render(s, profile)
-    files = check_dir(s, profile, out, r)
+    files = check_dir(s, profile, out, r)  # the directory as rendered; the stamps below aren't on disk
     if namespaced_only:
         files = split(files, namespaced=True)
+    check_meter_keys(k, s, r)
+    running_set = exists(k, r.ns, "deploy/cabal")
+    owed, gens, raised, held = restarts_owed(k, s, r, files)
+    # Awaited values that have arrived: once their readers are stamped below, the wait is done.
+    arrived = sorted(set(read_gens_cm(k, r.ns, gens_configmap(s)).awaiting) - set(held))
+    for name in held:
+        print(f"ergon: secret {name}: its new value hasn't reached the cluster yet (External Secrets "
+              "hasn't changed it), so nothing restarts for it now; apply again once it has")
+    # Each reader's pod template carries the generations of the Secrets it reads, so a value that
+    # changed, now or in a run that stopped before its restart, shows in the diff and rolls the
+    # pod once when its file goes in.
+    readers, rendered = secret_readers(files), files
+    files = stamp(rendered, readers, gens)
 
-        def body(name: str) -> bytes:
-            return dump(s.path, files[name], profile).encode()
-    else:
-        def body(name: str) -> bytes:
-            return (out / name).read_bytes()
+    def body(name: str) -> bytes:
+        return dump(s.path, files[name], profile).encode()
     names = sorted(files)
-    keys = meter_keys(k, s, r)
-    if not exists(k, r.ns, "deploy/cabal"):
+    for line in owed.describe():
+        print(f"ergon: {line}")
+    if not running_set:
         print(f"ergon: {s.name} isn't running in the cluster yet")
         jobs = _job_files(files)
         drained = False
-        owed = restarts_owed(k, s, r, keys)  # a seat can run without cabal; then it restarts too
     else:
         changed, jobs = plan(k, r, body, files, force=force)
-        owed = restarts_owed(k, s, r, keys)
-        for line in owed.describe():
-            print(f"ergon: {line}")
         drained = guard_busy(k, r, changed or bool(owed), jobs, drain=drain, force=force, timeout=timeout,
                              why=owed.describe())
     job_names = [files[n][0]["metadata"]["name"] for n in jobs]
@@ -562,25 +794,21 @@ def apply(s: Set, profile: str, out: Path, *, drain: bool = False, force: bool =
         # Namespaces and the volume; with namespaced_only the Namespaces already exist and it's the
         # volume alone.
         k.run("apply", "-f", "-", stdin=body(names[0]), check=True)
-        apply_secrets(k, s, r, owed)
-        rolled: set[str] = set()
+        if raised:  # raised before the values are written, so a stop in between leaves a restart owed
+            # Stamped from what was written: another run may have raised a Secret meanwhile.
+            files = stamp(rendered, readers, effective(bump_gens(k, r.ns, gens_configmap(s), raised), held))
+        apply_secrets(k, s, r)
         for job in job_names:
             k.run("-n", r.ns, "delete", f"job/{job}", "--ignore-not-found", "--wait=true", check=True)
         for name in names:
             if name in _job_files(files) and name not in jobs:
                 print(f"ergon: kept {name} (unchanged and completed)")
                 continue
-            mine = [d for d in owed.reasons if _deploys(files[name], d)]
-            before = {d: _template(k, r, d) for d in mine}
             k.run("apply", "-f", "-", stdin=body(name), check=True)
             print(f"ergon: applied {name}")
-            for d in mine:
-                # Once each: a pod template the file just changed rolls by itself, after the key
-                # was made. Restarted here, before cabal is drained again below.
-                if _template(k, r, d) == before[d]:
-                    k.run("-n", r.ns, "rollout", "restart", f"deploy/{d}", check=True)
-                    print(f"ergon: restarted deploy/{d}, so it reads the new meter key")
-                rolled.add(d)
+            for d in owed.reasons:
+                if _deploys(files[name], d):
+                    print(f"ergon: deploy/{d} rolls, so it reads the new value")
             if drained and _deploys(files[name], "cabal"):
                 redrain(k, r, timeout)
             if wait and r.job in job_names and files[name][0]["metadata"]["name"] == r.job:
@@ -588,9 +816,8 @@ def apply(s: Set, profile: str, out: Path, *, drain: bool = False, force: bool =
                 # it completes: a seat rolled before then would start on the old Fates (ergon
                 # issue 177). Still inside the drain, so no review starts on a half-rolled set.
                 wait_job(k, r, r.job)
-        for name, readers in owed.keys.items():
-            if readers and set(readers) <= rolled:  # each reader's template now starts it on this key
-                k.run("-n", r.ns, "annotate", f"secret/{name}", f"{UNREAD}-", check=True)
+        if arrived:
+            drop_awaited(k, r.ns, gens_configmap(s), arrived)
         if wait and not drained:
             for d in owed.reasons:
                 k.run("-n", r.ns, "rollout", "status", f"deploy/{d}", f"--timeout={CABAL_ROLLOUT_S}s")

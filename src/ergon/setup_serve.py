@@ -243,7 +243,8 @@ def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: b
                          "<label for=e-claude>Claude Code, on your own Claude login (each worker signs in once)</label></p>")
     if p["action"] in ("install_ergon", "add_developers", "change_repos"):
         req = " required" if p["action"] == "install_ergon" else ""
-        fields += ("<label for=token>GitHub token (classic, repo scope) of the account the reviewers post as"
+        fields += ("<label for=token>GitHub token of the account the reviewers post as: classic with repo scope "
+                   "(fine-grained works only for an organization's repos the account is a member of)"
                    + ("" if req else ", if it changed") + "</label>"
                    f"<input type=password id=token name=github_token autocomplete=off{req}>"
                    "<p class=note>Entered here only, never in chat. It goes to the set's Secret" + (" through sero" if helper.s.sero_url else "") + ", and is never written to disk.</p>")
