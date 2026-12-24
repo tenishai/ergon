@@ -72,7 +72,7 @@ review it like any other ([page 05](05-fates.md)).
 
 **Under `ergon up` and `ergon run`**, a wright works in its home, `~/.ergon/<set>/homes/<name>/`.
 It runs as your Unix user with your `HOME`, so your git and GitHub credentials, and your files, are
-within its reach (ergon issue 26). If that matters, run the set as a user account of its own, or on
+within its reach. If that matters, run the set as a user account of its own, or on
 a machine of its own. If you make its worktrees with `ergon worktree new`, `ergon carry` and `ergon reap` check
 and clean them up later ([page 03](03-using-ergon.md#worktrees)).
 
@@ -88,7 +88,7 @@ A wright's commits run the target repo's own commit checks, the ones in its `scr
 `check_staged_symlinks.sh` and `check_comment_blocks.sh` before each commit, and
 `check_commit_msg_paths.sh` on its message. A repo without them isn't checked. ergon points git's
 `core.hooksPath` at a loader it installs: under `ergon up` and `ergon run` through the agent's environment, at
-`~/.ergon/<set>/git-hooks/`, and in a rendered seat through the seat's gitconfig (ergon issue 61).
+`~/.ergon/<set>/git-hooks/`, and in a rendered seat through the seat's gitconfig.
 
 Unlike a person's checkout, a repo needs no opt-in for its checks to run: the wright already
 runs each repo's test suite, so its check scripts give it no new reach. daedalus passes an engine

@@ -29,10 +29,10 @@ Ask for it in Chat: "can we set up ergon?" or "I need a couple of developers". T
 plan, and you approve it on a page of the box, where you also enter the GitHub token.
 [The setup helper](../setup-helper.md) explains what it may do and how it's kept to that.
 
-An installed ergon has two namespaces of its own, `ergon` and `ergon-runners`, with its own cabal. It
-shares bento's k3s, sign-in, secrets and, if you like, its model. kobo's sidebar has a **Work** link
-to ergon's Work page, and Chat gets ergon's tools: see what's in progress, ask for a review, give a
-developer work.
+An installed ergon has two namespaces of its own, `ergon` and `ergon-runners`, with its own cabal (the
+setup helper has a third, `ergon-setup`, which bento makes). It shares bento's k3s, sign-in, secrets
+and, if you like, its model. kobo's sidebar has a **Work** link to ergon's Work page, and Chat gets
+ergon's tools: see what's in progress, ask for a review, give a developer work.
 
 To put the reviewers in by hand instead, on your Claude login, follow
 [11 First install](11-first-install.md).

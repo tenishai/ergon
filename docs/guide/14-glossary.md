@@ -28,7 +28,7 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | **operator** | The person running a set. ergon logs them into cabal and uses that login for admin calls. |
 | **primus** | The seat that leads an `ergon run` job: hands out work, waits, and decides when it's done. It can't write code. [07](07-ergon-run.md) |
 | **profile** | Which seats a render or the image runs: `fates`, `wrights` or `all` (`--profile`, `ERGON_PROFILE`). |
-| **Prudence** | The Fate that reviews a diff for correctness and posts the review on GitHub as `prudence-tenishai`. She can run the PR's tests in a runner pod. Her approval is what a merge is pinned to. |
+| **Prudence** | The Fate that reviews a diff for correctness and posts the review on GitHub, as the reviewer account you give her. She can run the PR's tests in a runner pod. Her approval is what a merge is pinned to. |
 | **register Job** | The Job that registers each rendered seat in cabal (`cbl persona graduate`), so cabal can dispatch to it. |
 | **render** (`ergon render`) | Writes a set as Kubernetes manifests. [08](08-ergon-on-kubernetes.md#render) |
 | **render Job** | The Job that runs `ergon fates --bind-all` inside the cluster, writing the Fates' bundles and config onto the set's volume. |
@@ -53,10 +53,10 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | **Claude Code** | Anthropic's coding agent. daedalus's `claude-code` engine drives it; on a Claude subscription its usage counts against the plan, not per-token API spend. |
 | **config hash** | An annotation ergon puts on a Deployment with a hash of what the pod reads at start (from its ConfigMap, and for the Fate seats and `ergon serve` the image too), so a changed config restarts the pod. Used for cabal, the Fate seats, the egress proxies, wrights and `ergon serve`. |
 | **gVisor**, **RuntimeClass** | gVisor runs a pod against a user-space kernel, so code in it can't reach the host's kernel directly. A RuntimeClass named `gvisor` selects it; runner pods require it. |
-| **init step** | A seat's short first container that makes its directories on the volume before the seat starts. A Claude Code seat's also removes everything in its Claude login dir but the login (ergon issue 47). |
+| **init step** | A seat's short first container that makes its directories on the volume before the seat starts. A Claude Code seat's also removes everything in its Claude login dir but the login. |
 | **k3s** | A small, single-binary Kubernetes. bento runs it inside a Docker container. |
 | **kube-dns** | The cluster's DNS. Every pod may reach it, even under deny-all egress. |
-| **LiteLLM gateway** | An OpenAI-compatible proxy in front of model providers, with a budgeted key per use. Our house one serves the `fates` and `wrights` keys. A gateway seat calls it directly, or through cabal's meter with `[cabal] meter = true`; a rendered seat's network rule names it by IP, or by namespace for a Service in the cluster. |
+| **LiteLLM gateway** | An OpenAI-compatible proxy in front of model providers, with a budgeted key per use. A gateway seat calls it directly, or through cabal's meter with `[cabal] meter = true`; a rendered seat's network rule names it by IP, or by namespace for a Service in the cluster. |
 | **MCP** | Model Context Protocol: how an agent reaches tools. A daedalus bundle lists its MCP servers; tool servers it starts see only part of the environment ([09](09-egress.md#gotchas)). |
 | **NetworkPolicy** | Kubernetes rules on which pods a pod may connect to or accept from, by label, namespace or IP. ergon denies all egress, then opens each role's paths. |
 | **pi** | A coding agent that daedalus can run as an engine. Rendered wrights can use it, on a gateway. |

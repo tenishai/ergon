@@ -96,6 +96,4 @@ in `~/.ergon/<set>/runs/<id>.*`: the record (`.json`), brief, waits, asks, answe
 
 ## Known gaps
 
-Open ergon issues worth knowing before you rely on this: 104 (no clean stop-for-resume; only a
-kill keeps the record resumable), 124 (nothing bounds a cabal or child that is alive but not
-answering), 145 (a failed wake loses its settles).
+See [13 Known limits](13-known-limits.md) before you rely on this for long runs.

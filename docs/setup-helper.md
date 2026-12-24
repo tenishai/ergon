@@ -153,8 +153,8 @@ The image needs `kubectl` on `PATH`, PyYAML, joserfc and cryptography.
 The helper runs as ServiceAccount `ergon-setup:ergon-setup`. It holds no cluster-wide rights:
 bento applies the cluster-scoped part of the set (the two namespaces and the runner admission
 policy), which `ergon render <set file> --profile all --cluster-scoped` prints. Render and apply that
-part again with each new ergon: a policy from before 0.3.0 allows only `runner-prudence`, so the API
-server refuses the other two Fates' runner pods. With
+part again with each new ergon: the policy names the runner pods it allows, and the API server refuses
+any other. With
 `ERGON_SETUP_API_SERVER` set, as bento sets it, the rights below are all it needs. Without it, add
 get and list on `endpointslices` (API group `discovery.k8s.io`) in namespace `default`, which is
 where each plan reads the API server's address.

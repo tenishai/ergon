@@ -7,7 +7,7 @@ Problems we have actually hit, and what fixed them.
 | Symptom | Cause | Fix |
 |---|---|---|
 | `ergon down` exits 75 | Tasks are running; it names them | Wait, `--drain`, or `--force` (they fail) |
-| A restart leaves the set down (seen before issue 60 was fixed on 2026-12-07) | The down half failed, so the up half never ran | Start it again: `nohup ergon up <set file> >> ~/.ergon/<set>/logs/ergon-up.log 2>&1 < /dev/null & disown`, then `ergon status --set <set>` |
+| A restart leaves the set down | The down half failed, so the up half never ran | Start it again: `nohup ergon up <set file> >> ~/.ergon/<set>/logs/ergon-up.log 2>&1 < /dev/null & disown`, then `ergon status --set <set>` |
 | `status` right after a restart still shows old pids | `down && nohup up & disown` backgrounds the whole `&&` list | Run `ergon down --set <set>` on its own, then start `up` |
 | An agent shows busy but nothing happens | Its daedalus process is wedged | `pgrep -P <daedalus pid>`: no child process means wedged, not working. Cancel the task, then restart |
 | `up` refuses: config dir not logged in | A claude-code set needs its own login | `ergon login <set file>` |
@@ -25,7 +25,7 @@ Problems we have actually hit, and what fixed them.
 |---|---|---|
 | The label was removed but no review ran | The head moved, or a run for that head already ended other than `failed` | Push, then label again |
 | A run fails at a prepass seat | Its reply had no `## Verdict` with an "N wrong" count | Read the seat's task (`ergon cbl task <id>`); it's retried once automatically |
-| Prudence "failed" though she wrote a review | Her seat kind is `github_review`, which passes only on a posted review, and she didn't post (her token can't post, or `review_logins` names another account) | Fix the token or `review_logins`. A set that shouldn't post needs `[fates] post = false` and `seat_kinds` prudence `"reply_review"`, as the image and `ergon init` write; `ergon check` refuses `post = false` with `github_review` (issue 68) |
+| Prudence "failed" though she wrote a review | Her seat kind is `github_review`, which passes only on a posted review, and she didn't post (her token can't post, or `review_logins` names another account) | Fix the token or `review_logins`. A set that shouldn't post needs `[fates] post = false` and `seat_kinds` prudence `"reply_review"`, as the image and `ergon init` write; `ergon check` refuses `post = false` with `github_review` |
 | A review's checkout is left behind | No `cleanup_command`, and none could be derived | Give `[cabal.review] cleanup_command`, or use `fates-dispatch.sh --prepare-only` so ergon derives it |
 
 ## Kubernetes (`render` / `apply`)
@@ -33,7 +33,7 @@ Problems we have actually hit, and what fixed them.
 | Symptom | Cause | Fix |
 |---|---|---|
 | `apply` refuses the directory | It doesn't match what `render` writes for the set now | Render again after any set-file change |
-| `apply` says a Job "can't run" | Its pod can't be created (a PodSecurity refusal, say) or can't start: no such image, or a bad config (issue 43) | Fix the image or the render named in the message and apply again |
+| `apply` says a Job "can't run" | Its pod can't be created (a PodSecurity refusal, say) or can't start: no such image, or a bad config | Fix the image or the render named in the message and apply again |
 | A seat can't reach a host | Deny-all egress | Add the host to `[deploy] proxy_allow`, if it should be reachable at all. That list feeds only `egress-proxy` and `egress-proxy-github-claude` (Prudence and the wrights on Claude Code, and cabal when it meters a Claude Code seat); `egress-proxy-claude`'s hosts are fixed ([09 Egress](09-egress.md#the-allowlists)) |
 | gVisor pod refused with `hostUsers: false` | The kubelet refuses that combination | Use one or the other |
 

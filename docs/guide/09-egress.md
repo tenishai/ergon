@@ -9,7 +9,7 @@ blocked. The code is `Render.egress`, `Render.proxy`, `Render.proxies`, `Render.
 `Render.allowed_domains` and `Render.proxy_clients` in `src/ergon/k8s.py`; it all lands in `05-egress.yaml`.
 
 `ergon up` has none of this: every agent there is a process on the operator's machine with the
-operator's network (ergon issue 26).
+operator's network.
 
 ## The two layers
 
@@ -33,7 +33,7 @@ end through the tunnel, so a proxy sees the hostname, never the content.
 
 Each proxy's own NetworkPolicy accepts connections only from its own clients, and lets it out
 only to public addresses on port 443 (every private range, link-local and loopback are excluded),
-so it can't be used to reach the cluster's or the house network's internal services.
+so it can't be used to reach internal services in the cluster or on your network.
 
 ## Who can reach what
 
@@ -65,7 +65,7 @@ could reach the Claude API around the meter.
 ## The allowlists
 
 Smokescreen picks a rule by the client's TLS certificate, and our clients have none, so one proxy
-gives every client the same list. ergon renders one proxy per list instead (ergon issue 46), and
+gives every client the same list. ergon renders one proxy per list instead, and
 only the ones a set's pods use. Each has its own ConfigMap (`acl.yaml`, one `default` rule in
 `enforce` mode), Service, Deployment and NetworkPolicy, all named after it:
 
@@ -103,7 +103,7 @@ What we've seen refused so far, and why it is fine to leave refused:
 - `http-intake.logs.us5.datadoghq.com`: Claude Code's telemetry. ergon sets
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, and Claude Code still tries it. Reviews are
   unaffected.
-- `raw.githubusercontent.com`: Prudence's pod tried it once (ergon issue 157).
+- `raw.githubusercontent.com`: Prudence's pod tried it once.
 
 ## Gotchas
 
