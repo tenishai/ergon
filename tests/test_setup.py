@@ -739,5 +739,8 @@ def test_the_rendered_ergon_serve_reads_a_set_file_with_the_developers(tmp_path)
     loaded = load(pod / "serve.toml", bind_all=True)
     assert loaded.serve.work_targets == ("group:developers",)
     assert sorted(a.name for a in loaded.agents if not a.fate) == ["developer-1", "developer-2"]
+    # The render Job's copy drops the developers, and work_targets with them, so `ergon fates` loads it.
+    (pod / "set.toml").write_text(cm["data"]["set.toml"])
+    assert load(pod / "set.toml", bind_all=True).serve.work_targets == ()
     (serve,) = [d for d in r.files()["40-serve.yaml"] if d["kind"] == "Deployment"]
     assert "/config/serve.toml" in serve["spec"]["template"]["spec"]["containers"][0]["command"]

@@ -390,6 +390,8 @@ def fates_only(text: str, serve: bool = False) -> str:
                         for a in raw["agent"]]
     elif "agent" in raw:
         raw["agent"] = [a for a in raw["agent"] if "fate" in a or a.get("archetype") in SEATS]
+    if not serve and isinstance(raw.get("serve"), dict):
+        raw["serve"].pop("work_targets", None)  # it names wrights, which this copy drops
     where = "ergon serve's set file" if serve else "the render Job's set file"
     out = "".join(f"{toml_key(k)} = {_toml_value(v, where)}\n" for k, v in raw.items()
                   if not isinstance(v, dict) and k != "agent")
