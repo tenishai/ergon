@@ -42,7 +42,7 @@ from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from .config import LOOPBACK_HOSTS
+from .config import LOOPBACK_HOSTS, ServeConfig
 from .setup import (
     ACTIONS,
     DONE,
@@ -71,7 +71,9 @@ up ergon or add developers, call propose_plan. It changes nothing in the cluster
 for): it returns a link where the person approves. Give them that exact link and say in a sentence what the plan does, then wait. Leave repos
 out unless the person wrote one; they can pick it on the page. A couple means 2. You can't approve a
 plan, and you never ask for or pass a token: tokens are entered on the plan's page only. When they
-say they approved, call plan_status and report what it says."""
+say they approved, call plan_status and report what it says. Once developers are installed, work is
+given to them with ergon's own tools (list_workers, then start_work with a brief and a token budget),
+not these; each task is held to its budget, and a few run at once."""
 
 
 def _schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
@@ -174,6 +176,13 @@ def home_page(helper: Helper, who: str | None) -> bytes:
     if st["ergon_installed"]:
         body = (f"<p>ergon is installed, reviewing {E(', '.join(st['repos']))}, with {st['developers']} "
                 f"developer(s) running on {E("the box's own model" if st['engine'] == 'box' else 'Claude Code')}.</p>")
+        if st["developers"]:
+            sv = ServeConfig()
+            body += ("<p>To give the developers work, ask in Chat, for example &ldquo;have a developer add a "
+                     f"health check to {E(st['repos'][0] if st['repos'] else 'our repo')}&rdquo;. Each task gets a token budget, at most "
+                     f"{sv.max_work_budget:,}, and cabal stops it when the budget is spent; "
+                     f"at most {sv.max_open_work} tasks from Chat are open at once. Follow them on the "
+                     "<a href='/work'>Work page</a>.</p>")
     else:
         body = "<p>ergon is not installed. Ask in Chat, for example &ldquo;can we set up ergon?&rdquo;</p>"
     if st["open_plan"]:

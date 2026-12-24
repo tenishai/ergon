@@ -93,5 +93,12 @@ covers the rest.
   GitHub. On their machine she posts it only if the set was made with posting on.
 - **Seeing the work:** in a bento, Chat's ergon tools (`ergon serve`) show the work in flight and
   what needs the person. On their machine, `ergon status`.
-- **Code written:** on their machine, edit the brief and run `ergon run`.
+- **Code written:** in a bento, ask a developer through Chat's ergon tools: `list_workers`, then
+  `start_work` with the worker (`group:developers` picks a free one), a brief, a token budget and
+  a `request_id` you make up. Each task is held to its budget by cabal's token meter, which the
+  helper turns on for a set with developers. At most 200,000 tokens per task, and 2 tasks from
+  Chat open at once (`[serve] max_work_budget` and `max_open_work`). Follow it with `work_status`
+  or on the Work page. On Claude Code the developers still run on the person's own Claude login:
+  the meter counts and stops each task, but the plan's usage limits and billing are the login's.
+  On their machine, edit the brief and run `ergon run`.
 - **Something stuck:** see [12 Troubleshooting](12-troubleshooting.md) before changing anything.

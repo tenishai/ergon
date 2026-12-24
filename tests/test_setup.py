@@ -1,6 +1,7 @@
 """bento's setup helper (setup.py, setup_serve.py): plans, approval on the page only, and the set it writes."""
 from __future__ import annotations
 
+import base64
 import json
 import sys
 from pathlib import Path
@@ -15,7 +16,7 @@ import pytest
 
 from ergon import setup, setup_serve
 from ergon.config import load
-from ergon.k8s import Render
+from ergon.k8s import Render, secret_names
 
 ORIGIN = "https://box.example"  # the public URL's origin, which a form must come from
 TOKEN = "ghp_" + "TESTtoken0123456789abcdefTEST012345"
@@ -146,6 +147,46 @@ def test_the_set_file_loads_and_renders(tmp_path, engine):
     assert {a.engine for a in r.chosen if not a.fate} == {"pi" if engine == "box" else "claude-code"}
     assert loaded.serve.declared and loaded.serve.review_repos == ("acme/shop",)
     assert "40-serve.yaml" in r.files()
+    # Developers are given work from Chat: start_work needs the meter on and the developers as targets.
+    assert loaded.meter and loaded.serve.work_targets == ("group:developers",)
+    assert {a.name for a in r.metered_seats()} == set(names)
+    assert loaded.serve.oidc_issuer is None  # this box has no sign-in
+
+
+@pytest.mark.parametrize("engine", ["box", "claude"])
+def test_with_no_developers_the_set_file_has_no_meter_or_targets(tmp_path, engine):
+    path = tmp_path / "ergon.toml"
+    path.write_text(setup.set_text(settings(tmp_path), {"repos": ["acme/shop"], "developers": 0, "engine": engine}, None))
+    loaded = load(path)
+    assert not loaded.meter and loaded.serve.work_targets == ()
+
+
+def oidc_settings(tmp_path):
+    secret = tmp_path / "client-secret"
+    secret.write_text("dex-client-secret\n")
+    return settings(tmp_path, oidc_issuer="https://box.example/dex", oidc_client_id="ergon",
+                    oidc_internal_url="http://dex.kobo.svc.cluster.local:5556/dex",
+                    oidc_audiences="ergon,open-webui", oidc_secret_file=str(secret))
+
+
+def test_with_a_sign_in_the_set_file_gives_ergon_serve_the_box_sign_in(tmp_path):
+    path = tmp_path / "ergon.toml"
+    path.write_text(setup.set_text(oidc_settings(tmp_path), {"repos": ["acme/shop"], "developers": 1, "engine": "box"}, None))
+    sv = load(path).serve
+    assert (sv.oidc_issuer, sv.oidc_client_id, sv.oidc_audiences) == \
+        ("https://box.example/dex", "ergon", ("ergon", "open-webui"))
+    assert sv.oidc_internal_url == "http://dex.kobo.svc.cluster.local:5556/dex"
+    assert sv.public_url == "https://box.example/work" and sv.oidc_secret == setup.SERVE_OIDC
+    r = Render(load(path), "all")
+    assert "ergon-serve-oidc" in secret_names(load(path), r.chosen)
+
+
+def test_settings_read_the_sign_in_from_the_page_variables(tmp_path):
+    s = setup.settings_from({"ERGON_SETUP_STATE": str(tmp_path), "ERGON_SETUP_PUBLIC_URL": "https://box.example/work/setup",
+                             "ERGON_SETUP_OIDC_ISSUER": "https://box.example/dex", "ERGON_SETUP_OIDC_AUDIENCES": "ergon,open-webui",
+                             "ERGON_SETUP_OIDC_SECRET_FILE": "/oidc/client-secret"})
+    assert (s.oidc_issuer, s.oidc_client_id, s.oidc_audiences, s.work_url) == \
+        ("https://box.example/dex", "ergon", "ergon,open-webui", "https://box.example/work")
 
 
 class RenderingRunner(Runner):
@@ -222,7 +263,9 @@ def test_removing_deletes_what_was_made_and_never_the_helpers_own_rights(tmp_pat
     secrets = {n for k, n in gone if k == "Secret"}
     assert (("PersistentVolumeClaim", "ergon-data") in gone) is delete_data
     # Only the Secrets it recorded making, by name, never by prefix.
-    assert secrets == ({"ergon-github", "ergon-cabal", "ergon-ssh-developer-1"} if delete_data else set())
+    # With developers the set is metered, so apply made each seat's meter key too.
+    meter = {f"ergon-meter-{n}" for n in ("constance", "temperance", "prudence", "developer-1")}
+    assert secrets == ({"ergon-github", "ergon-cabal", "ergon-ssh-developer-1", *meter} if delete_data else set())
     assert h.status()["ergon_installed"] is False
 
 
@@ -653,3 +696,31 @@ def test_a_restart_fails_a_plan_left_running_so_it_blocks_nothing(tmp_path):
                          background=False, probe=lambda url: "ready")
     assert again.plan_status(pid)["state"] == setup.FAILED
     again.propose("install_ergon", ["acme/shop"])  # not blocked
+
+
+def test_with_a_sign_in_a_plan_stores_the_client_secret_for_ergon_serve(tmp_path):
+    runner = RenderingRunner()
+    h = setup.Helper(oidc_settings(tmp_path), setup.Store(tmp_path / "state", Clock()), runner=runner,
+                     github=lambda token: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
+    pid = h.propose("install_ergon", ["acme/shop"], 1)["plan_id"]
+    assert h.approve(pid, "a@b", github_token=TOKEN, engine="box")["state"] == setup.DONE
+    put = [json.loads(stdin) for argv, stdin, _ in runner.calls if argv[:3] == ["kubectl", "apply", "-f"] and stdin
+           and b'"ergon-serve-oidc"' in stdin]
+    assert [d["data"] for d in put] == [{"client-secret": base64.b64encode(b"dex-client-secret").decode()}]
+    assert "dex-client-secret" not in json.dumps(h.store.read())
+    text = h.set_file().read_text()
+    assert 'oidc_secret = "serve-oidc"' in text and 'public_url = "https://box.example/work"' in text
+    # A later plan (another developer) keeps the sign-in, the meter and the targets.
+    assert h.approve(h.propose("add_developers", None, 1)["plan_id"], "a@b")["state"] == setup.DONE
+    again = load(h.set_file())
+    assert again.serve.oidc_issuer == "https://box.example/dex" and again.meter
+    assert again.serve.work_targets == ("group:developers",) and len([a for a in again.agents if not a.fate]) == 2
+
+
+def test_the_home_page_says_how_to_give_the_developers_work(tmp_path):
+    h, _ = rendering_helper(tmp_path)
+    h.approve(h.propose("install_ergon", ["acme/shop"], 1)["plan_id"], "a@b", github_token=TOKEN, engine="box")
+    page = setup_serve.home_page(h, "a@b").decode()
+    assert "give the developers work" in page and "200,000" in page and "at most 2 tasks" in page
+    assert "acme/shop" in page and "href='/work'" in page
+    assert "start_work" in setup_serve.INSTRUCTIONS

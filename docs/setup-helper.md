@@ -73,7 +73,15 @@ is never accepted by the other.
 3. **The set file** is written to `<state>/<set>.toml`. It holds the three Fates and the
    developers (`developer-1`, `developer-2` and so on, archetype wright, on pi with the box's
    model or on Claude Code), `[fates] runner = "pod"`, and a `[serve]` table that reads bento's
-   Secret `<set>-serve`.
+   Secret `<set>-serve`. With developers, it also has `[cabal] meter = true` and `[serve]
+   work_targets = ["group:developers"]`, so a person can give them work from Chat (`start_work`),
+   each task held to its token budget (at most 200,000, and 2 open at once: ergon's defaults for
+   `max_work_budget` and `max_open_work`). Metering covers the Fates too. With the
+   `ERGON_SETUP_OIDC_*` sign-in, the `[serve]` table gets the same sign-in (`oidc_issuer`,
+   `oidc_internal_url`, `oidc_client_id`, `oidc_audiences`, and `public_url` as the setup page's
+   address without `/setup`), and each plan stores the client secret from
+   `ERGON_SETUP_OIDC_SECRET_FILE` as `<set>-serve-oidc` (through sero when the box has it). Chat
+   then reaches ergon serve with the person's own token, and the Work page signs them in.
 4. **The helper runs** `ergon render --profile all` and `ergon apply --namespaced-only --no-wait`.
 
 The helper records, by name, every object a render made and every Secret that apply or the helper
@@ -129,7 +137,7 @@ All of them come from the environment.
 | `ERGON_SETUP_MODEL_BASE`, `_MODEL_ID`, `_MODEL_KEY_FILE` | | The box's own model: an OpenAI-style base URL as pods reach it, the model id, and a file holding its key. All three must be set to offer the `box` engine. The base URL's host must resolve inside the cluster. |
 | `ERGON_SETUP_STORAGE` | `5Gi` | The set's volume size. |
 | `ERGON_SETUP_TOKEN` | | A bearer token for MCP callers. It's accepted with sign-in on as well; a box with no sign-in needs it for any caller off loopback. |
-| `ERGON_SETUP_OIDC_ISSUER`, `_OIDC_INTERNAL_URL`, `_OIDC_CLIENT_ID`, `_OIDC_SECRET_FILE`, `_OIDC_AUDIENCES` | | Sign-in through Dex. Leave them all out on a box with no sign-in. |
+| `ERGON_SETUP_OIDC_ISSUER`, `_OIDC_INTERNAL_URL`, `_OIDC_CLIENT_ID`, `_OIDC_SECRET_FILE`, `_OIDC_AUDIENCES` | | Sign-in through Dex, for the page and for the set's `ergon serve`, which gets the same client. Leave them all out on a box with no sign-in. |
 | `ERGON_SETUP_SESSION_KEY` | | The key for session cookies and form tokens, 32 bytes or more. |
 | `ERGON_SETUP_SERO_URL`, `_SERO_TOKEN_FILE`, `_SERO_NAMESPACE`, `_SERO_PERSON` | | sero's service lane. The token file holds an OIDC ID token. Every sero call names a person as `acting_email`: the approver's email when they signed in, otherwise `_SERO_PERSON`. With neither, a plan stops before anything is sent. |
 
