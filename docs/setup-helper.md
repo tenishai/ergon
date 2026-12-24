@@ -109,7 +109,7 @@ All of them come from the environment.
 | `ERGON_SETUP_SET` | `ergon` | The set's name, which is also its namespace. |
 | `ERGON_SETUP_IMAGE` | | ergon's image, with a tag. |
 | `ERGON_SETUP_WRIGHT_IMAGE` | image + `-dev` | The developers' image. |
-| `ERGON_SETUP_API_SERVER` | | The API server's `<ipv4>:<port>` as pods reach it. Without it, apply needs read rights on EndpointSlices in `default`. |
+| `ERGON_SETUP_API_SERVER` | | The API server's `<ipv4>:<port>` as pods reach it. Every plan writes the current value into the set file, so a changed address is picked up by the next plan. Without it, apply needs read rights on EndpointSlices in `default`. |
 | `ERGON_SETUP_MAX_WORKERS` | `4` | The most developers a plan may ask for. |
 | `ERGON_SETUP_MODEL_BASE`, `_MODEL_ID`, `_MODEL_KEY_FILE` | | The box's own model: an OpenAI-style base URL as pods reach it, the model id, and a file holding its key. All three must be set to offer the `box` engine. The base URL's host must resolve inside the cluster. |
 | `ERGON_SETUP_STORAGE` | `5Gi` | The set's volume size. |

@@ -421,3 +421,18 @@ def test_the_helpers_sign_in_comes_back_under_its_own_path_and_keeps_a_proxy_pre
                 session_aud="ergon-setup")
     assert SignIn(public_url="https://box/work/setup", **base).redirect_uri == "https://box/work/setup/auth/callback"
     assert SignIn(public_url="https://box/p/work/setup", **base).redirect_uri == "https://box/p/work/setup/auth/callback"
+
+
+def test_every_plan_writes_the_api_server_bento_passes_now_never_the_one_from_install(tmp_path):
+    """A box's address can change between starts (Docker gives it a new one); the network rules
+    that name the API server must follow ERGON_SETUP_API_SERVER, not what install saw."""
+    store = setup.Store(tmp_path / "state", Clock())
+    first = setup.Helper(settings(tmp_path, api_server="10.43.0.1:443"), store, runner=Runner(),
+                         github=lambda token: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
+    first.approve(first.propose("install_ergon", ["acme/shop"])["plan_id"], "a@b", github_token=TOKEN, engine="claude")
+    assert 'api_server = "10.43.0.1:443"' in first.set_file().read_text()
+    later = setup.Helper(settings(tmp_path, api_server="10.43.9.9:6443"), store, runner=Runner(),
+                         github=lambda token: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
+    later.approve(later.propose("change_repos", ["acme/other"])["plan_id"], "a@b")
+    text = later.set_file().read_text()
+    assert 'api_server = "10.43.9.9:6443"' in text and "10.43.0.1" not in text
