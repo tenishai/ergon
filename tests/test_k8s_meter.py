@@ -120,7 +120,7 @@ def test_apply_makes_each_meter_key_once(tmp_path, release, home, capsys):
                              "fates-meter-wright"]
     others = set(secret_names(s, r.chosen)) - set(names)
     k = FakeKubectl(secrets=others)
-    k8s_apply.apply_secrets(k, s, r)
+    k8s_apply.apply_secrets(k, s, r, k8s_apply.Restarts())
     made = {json.loads(i)["metadata"]["name"]: json.loads(i)["data"]["key"] for a, i in k.calls
             if a[:3] == ("apply", "-f", "-") and i and b'"Secret"' in i}
     assert set(names) <= set(made) and len(set(made[n] for n in names)) == len(names)
@@ -131,7 +131,7 @@ def test_apply_makes_each_meter_key_once(tmp_path, release, home, capsys):
             return super()._answer(args, stdin)
 
     k = Holding(secrets=others | {"fates-meter-wright"})
-    k8s_apply.apply_secrets(k, s, r)
+    k8s_apply.apply_secrets(k, s, r, k8s_apply.Restarts())
     assert "kept (a meter key is never replaced)" in capsys.readouterr().out
 
 
@@ -211,14 +211,28 @@ class Running(FakeKubectl):
     """A running set: existing meter keys read as good, `templates` gives each Deployment's pod
     template before and after its file goes in, and a restarted cabal forgets its drain."""
 
-    def __init__(self, *a, templates=None, **kw):
+    def __init__(self, *a, templates=None, unread=(), fail_restart=False, **kw):
         super().__init__(*a, **kw)
         self.templates = {d: list(v) for d, v in (templates or {}).items()}
+        self.unread, self.fail_restart = set(unread), fail_restart  # Secrets carrying UNREAD
 
     def _answer(self, args, stdin):
         a = list(args)
+        if a[:1] == ["apply"] and stdin and b'"Secret"' in stdin:
+            doc = json.loads(stdin)
+            self.secrets.add(doc["metadata"]["name"])
+            if (doc["metadata"].get("annotations") or {}).get(k8s_apply.UNREAD) == "true":
+                self.unread.add(doc["metadata"]["name"])
+            return 0, ""
         if "jsonpath={.data.key}" in a:
             return 0, "QTFiMl9DMy1kNEU1ZjZHN2g4"  # base64 of a good key
+        if any(x.startswith("jsonpath={.metadata.annotations.") for x in a):
+            return 0, "true" if a[a.index("get") + 1].removeprefix("secret/") in self.unread else ""
+        if a[2:3] == ["annotate"] and a[-1] == f"{k8s_apply.UNREAD}-":
+            self.unread.discard(a[3].removeprefix("secret/"))
+            return 0, ""
+        if a[2:4] == ["rollout", "restart"] and self.fail_restart:
+            return 1, ""
         if "jsonpath={.spec.template}" in a:
             seq = self.templates.get(a[a.index("get") + 1].removeprefix("deploy/"), [])
             return 0, (seq.pop(0) if len(seq) > 1 else (seq[0] if seq else "t"))
@@ -240,6 +254,37 @@ def apply_running(tmp_path, release, running, have_key, *, tasks=(), drain=False
     except k8s_apply.ApplyError as e:
         rc = e
     return rc, k
+
+
+def test_a_run_stopped_between_the_key_and_the_restart_is_finished_by_the_next(tmp_path, release, home):
+    p, _ = render_all(tmp_path, release)
+    s = load(p)
+    r = Render(s, "all")
+    others = {n for n in secret_names(s, r.chosen) if n != "fates-meter-wright"}
+    k = Running(exists=True, secrets=others | {"deploy/wright", "deploy/prudence"}, fail_restart=True)
+    with pytest.raises(k8s_apply.ApplyError):
+        k8s_apply.apply(s, "all", tmp_path / "out", kubectl=k, wait=False)
+    assert "fates-meter-wright" in k.secrets and k.unread == {"fates-meter-wright"}  # made, restart owed
+    # The next apply: the key is there and the files are unchanged, but the restart is still owed,
+    # so it is guarded like any change...
+    k.calls.clear()
+    k.fail_restart, k.tasks = False, [{"task_id": "t1", "target_agent": "wright", "state": "working"}]
+    with pytest.raises(k8s_apply.ApplyError) as e:
+        k8s_apply.apply(s, "all", tmp_path / "out", kubectl=k, wait=False)
+    assert e.value.code == 75 and "earlier apply that stopped before this restart" in str(e.value)
+    assert restarted(k) == []
+    # ...and once the task is done it restarts both and clears the debt.
+    k.calls.clear()
+    k.tasks = []
+    assert k8s_apply.apply(s, "all", tmp_path / "out", kubectl=k, wait=False) == 0
+    assert restarted(k) == ["deploy/cabal", "deploy/wright"] and k.unread == set()
+    k.calls.clear()
+    assert k8s_apply.apply(s, "all", tmp_path / "out", kubectl=k, wait=False) == 0 and restarted(k) == []
+
+
+def test_a_key_made_on_a_first_install_carries_no_debt(tmp_path, release, home):
+    rc, k = apply_running(tmp_path, release, [], have_key=False)
+    assert rc == 0 and k.unread == set()
 
 
 def restarted(k):
@@ -360,12 +405,34 @@ def test_apply_refuses_a_meter_key_a_seat_cant_use(tmp_path, release, home, caps
 
     k = Holding(secrets=set(secret_names(s, r.chosen)))
     if ok:
-        k8s_apply.apply_secrets(k, s, r)
+        assert set(k8s_apply.meter_keys(k, s, r).values()) == {"ok"}
+        k8s_apply.apply_secrets(k, s, r, k8s_apply.Restarts())
         assert capsys.readouterr().out.count("kept (a meter key is never replaced)") == len(names)
     else:
         with pytest.raises(k8s_apply.ApplyError, match="holds no meter key of 16 to 256") as e:
-            k8s_apply.apply_secrets(k, s, r)
+            k8s_apply.meter_keys(k, s, r)
         assert e.value.code == 78 and (not value or value not in str(e.value))
+
+
+def test_a_bad_key_refuses_the_whole_apply_before_any_key_is_made(tmp_path, release, home):
+    # Two keys missing and one bad: 78, and nothing written, so no key is made without its restart.
+    p, _ = render_all(tmp_path, release)
+    s = load(p)
+    r = Render(s, "all")
+    keep = {"fates-meter-constance", "fates-meter-temperance"}
+    others = {n for n in secret_names(s, r.chosen) if "-meter-" not in n} | keep
+
+    class OneBad(Running):
+        def _answer(self, args, stdin):
+            if "jsonpath={.data.key}" in args and "secret/fates-meter-temperance" in args:
+                return 0, "c2hvcnQ="  # "short"
+            return super()._answer(args, stdin)
+
+    k = OneBad(secrets=others | {"deploy/wright", "deploy/prudence"})
+    with pytest.raises(k8s_apply.ApplyError) as e:
+        k8s_apply.apply(s, "all", tmp_path / "out", kubectl=k, wait=False)
+    assert e.value.code == 78 and "fates-meter-temperance" in str(e.value)
+    assert k.applied() == [] and not any(a[:1] == ("apply",) for a, _ in k.calls)
 
 
 def test_a_claude_code_seats_upstream_is_the_claude_api(tmp_path, release, home):
