@@ -20,24 +20,38 @@ model:
 transports:
   - kind: cli
 tools:
+  provider: mcp
+  servers:
+    # Probes run through runner-exec (issue 266): as the runner user, which holds no token or
+    # model key, when the launcher sets CONSTANCE_RUNNER; otherwise as this user on a scratch copy.
+    - name: runner
+      command: ["${CONSTANCE_PYTHON:-python3}", "${CONSTANCE_HOME:-.}/../scripts/runner_mcp.py", "CONSTANCE"]
+      env:
+        CONSTANCE_RUNNER: "${CONSTANCE_RUNNER:-}"
+        CONSTANCE_LOCAL_RUNNER: "${CONSTANCE_LOCAL_RUNNER:-1}"
+        CONSTANCE_WORKSPACES: "${CONSTANCE_WORKSPACES:-}"
+        # Read-only probes. She runs no suite and installs nothing, so no test runner,
+        # package manager or shell is on this list. gh isn't either: the launcher fetches GitHub for
+        # her, so no token reaches her run.
+        CONSTANCE_COMMANDS: '["git", "grep", "sed", "awk", "find", "ls", "cat", "head", "tail", "wc", "sort", "uniq", "diff", "sqlite3", "python3"]'
+        CONSTANCE_SETUP: none
+        # She may share the runner user with Prudence, whose reviews reap would kill.
+        CONSTANCE_REAP: "0"
+        CONSTANCE_EXEC_TIMEOUT: "${CONSTANCE_EXEC_TIMEOUT:-60}"
   # Each task names its workspace, a folder under this parent holding src/ (the checkout)
   # and github/ (the pages the launcher fetched); audit-daedalus.sh passes it with
   # --metadata, cabal with the task (agents#171).
   workspace:
     parent: "${CONSTANCE_WORKSPACES:-.}"
+  # Which checkout runner.run copies: the task's own.
+  bind:
+    runner.run: {workspace: daedalus_workspace}
   builtin:
     files:
       # The checkout, and the GitHub pages the launcher fetched for her (read-only copies).
       roots: ["{workspace}/src", "{workspace}/github"]
       max_bytes: "${CONSTANCE_READ_BYTES:-40000}"
-    exec:
-      # Read-only probes: no gh (the launcher fetches GitHub for her, so no token reaches
-      # her run), no test runner, package manager or shell. Not a boundary: python3 and
-      # git can still write, but only into the throwaway clone.
-      roots: ["{workspace}/src", "{workspace}/github"]
-      commands: [git, grep, sed, awk, find, ls, cat, head, tail, wc, sort, uniq, diff, sqlite3, python3]
-      timeout: "${CONSTANCE_EXEC_TIMEOUT:-60}"
-  allow: ["files.read", "files.list", "files.search", "exec.run"]
+  allow: ["files.read", "files.list", "files.search", "runner.run"]
   max_steps: "${CONSTANCE_MAX_STEPS:-60}"
   on_exhausted: "${CONSTANCE_ON_EXHAUSTED:-wrap_up}"
   context_tokens: "${CONSTANCE_CONTEXT_TOKENS:-1000000000}"
@@ -49,7 +63,7 @@ memory:
 approvals:
   ceiling:
     write: false
-    exec: true
+    exec: false
 engine:
   claude_code:
     builtin_tools: []   # her tools are the ones above; Claude Code's own stay off

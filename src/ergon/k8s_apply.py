@@ -49,7 +49,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .config import Set
-from .k8s import (Render, dump, meter_secret, secret_names, seats, serve_oidc_secret, serve_secret,
+from .k8s import (Render, dump, meter_secret, runner_seats, secret_names, seats, serve_oidc_secret, serve_secret,
                   serve_session_secret, split, ssh_secret)
 from .state import StateDir
 from .work import describe
@@ -116,16 +116,15 @@ def cluster_api_server(k: Kubectl) -> str:
         ports.update(p["port"] for p in item.get("ports") or [] if p.get("port"))
     if len(addrs) != 1 or len(ports) != 1:
         raise ApplyError(f"the cluster's API server has addresses {sorted(addrs)} and ports {sorted(ports)}; "
-                         "set [deploy] api_server to the one Prudence's runner pods should use", 78)
+                         "set [deploy] api_server to the one the Fates' runner pods should use", 78)
     return f"{addrs.pop()}:{ports.pop()}"
 
 
 def with_api_server(s: Set, profile: str, k: Kubectl) -> Set:
-    """The set, with [deploy] api_server read from the cluster when a Prudence runner pod or
+    """The set, with [deploy] api_server read from the cluster when a Fate's runner pod or
     `ergon serve` ([serve]) needs it and the set file leaves it out. An address in the set file always wins."""
     d = s.deploy
-    needs = s.serve.declared or (s.fates and s.fates.runner_pod
-                                 and any(a.fate == "prudence" for a in seats(s, profile)))
+    needs = s.serve.declared or runner_seats(s, seats(s, profile))
     if d is None or d.api_server or not needs:
         return s
     api = cluster_api_server(k)

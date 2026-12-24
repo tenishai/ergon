@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Prudence's runner-pod client: the PRUDENCE_RUNNER prefix when `[fates] runner = "pod"`.
+"""A Fate's runner-pod client: its <SEAT>_RUNNER prefix when `[fates] runner = "pod"`.
 
-`ergon render` puts this file, `pod.json` and `client.json` in a ConfigMap mounted in
-Prudence's pod at /etc/ergon/runner (fates.RUNNER_POD_CLIENT). Her review tool server calls
+`ergon render` puts this file, `pod.json` and `client.json` in a ConfigMap per Fate, mounted in
+its pod at /etc/ergon/runner (fates.RUNNER_POD_CLIENT). The seat's tool server calls
 
-  runner-pod init --reap --setup ... < checkout.tar   once per review
-  runner-pod run --timeout S --cwd REL -- ARGV        per command
+  runner-pod [--ws NAME] init [--reap] --setup ... < checkout.tar   once per review
+  runner-pod [--ws NAME] run --timeout S --cwd REL -- ARGV          per command
 
+(--ws goes to runner-exec as it is; Temperance's and Constance's tool server sends it.)
 `init` deletes the previous runner pod and creates a fresh one from pod.json: no Secrets,
 no service-account token, no network (a deny-all NetworkPolicy), its own uid, and gVisor's
 kernel (RuntimeClass gvisor). Before any of the review's code goes in, it checks the pod reports
@@ -15,8 +16,8 @@ stdin. Every other subcommand is exec'd in the current pod.
 An admission policy holds every pod in the runner namespace to pod.json's security settings,
 including an activeDeadlineSeconds of at most 2 hours, so a pod no later review replaces ends.
 
-It runs as a script with only the standard library, because review_mcp starts it with PATH
-alone in the environment; kubectl finds the in-cluster API from the two variables set below.
+It runs as a script with only the standard library, because the tool server (runner_mcp.py)
+starts it with PATH and any proxy variables only; kubectl finds the in-cluster API from the two variables set below.
 """
 from __future__ import annotations
 
@@ -58,10 +59,11 @@ def main(argv: list[str]) -> int:
             sys.exit(done.returncode or 1)
         return done.stdout
 
-    if not argv:
-        log("usage: runner-pod init|run|probe ...")
+    command = argv[2:3] if argv[:1] == ["--ws"] else argv[:1]
+    if not command:
+        log("usage: runner-pod [--ws NAME] init|run|probe ...")
         return 2
-    if argv[0] == "init":
+    if command == ["init"]:
         quiet("delete", "pod", pod, "--ignore-not-found", "--now", "--wait=true")
         quiet("create", "-f", pod_json)
         quiet("wait", "--for=condition=Ready", f"pod/{pod}", "--timeout=180s")

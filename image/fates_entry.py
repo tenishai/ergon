@@ -30,14 +30,14 @@ import sys
 from pathlib import Path
 
 SET = "fates"
-# The review order. cabal hands Prudence the reply of the last pre-pass seat that passed,
-# and her review wants Temperance's report, so Constance runs first (as the suite set does).
+# The review order: Constance, then Temperance. A cabal before 0.9.0 hands Prudence only the last
+# pre-pass seat's reply, and that should be Temperance's.
 SEATS = ("constance", "temperance", "prudence")
 REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 TAG = re.compile(r"^(builtin|v\d+\.\d+\.\d+)$")
 LABEL = re.compile(r"^[^\x00-\x1f\"\\]{1,50}$")
-# Prudence runs PR code as `runner`, a user with no credentials, through one sudo rule the
-# image installs (agents issue 208). An image without the rule leaves her running nothing.
+# The Fates run PR code as `runner`, a user with no credentials, through one sudo rule the
+# image installs (agents issues 208 and 266).
 RUNNER = ("sudo", "-n", "-u", "runner", "/opt/ergon-fates/runner-exec")
 # The image installs runner-exec and its sudo rule in one step, so runner-exec marks the
 # runner. Not the rule itself: /etc/sudoers.d is root-only, and `agent` can't stat it.
@@ -79,6 +79,10 @@ def settings(env: dict[str, str]) -> dict:
             "agents": agents}
 
 
+def takes_prepass_dir(agents: str) -> bool:
+    return agents == "builtin" or tuple(int(n) for n in agents[1:].split(".")) >= (0, 1, 5)
+
+
 def q(value: str) -> str:
     """A TOML basic string; JSON's escaping is a subset TOML reads the same."""
     return json.dumps(value)
@@ -87,7 +91,10 @@ def q(value: str) -> str:
 def set_file(s: dict, root: Path, runner: tuple[str, ...] | None = None) -> str:
     dispatch = root / "fates" / f"agents-{s['agents']}" / "scripts" / "fates-dispatch.sh"
     prepare = ["env", f"FATES_WORKSPACES={root / 'workspaces'}", str(dispatch), "--prepare-only",
-               "--notes", "{notes}", "--prepass", "{prepass}", "{seat}", "{repo}", "{pr}", "{sha}"]
+               "--notes", "{notes}", "--prepass", "{prepass}",
+               # Every pre-pass report, for Prudence; agents releases before v0.1.5 refuse the flag.
+               *(["--prepass-dir", "{prepass_dir}"] if takes_prepass_dir(s["agents"]) else []),
+               "{seat}", "{repo}", "{pr}", "{sha}"]
     lines = [
         "# Written by the Fates image's entrypoint (image/fates_entry.py) from the environment;",
         "# it is rewritten at every start, so edit the environment, not this file.",

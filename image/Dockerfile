@@ -25,7 +25,7 @@ RUN echo "apt refresh: $APT_REFRESH" \
  && apt-get install -y --no-install-recommends gh \
  && rm -rf /var/lib/apt/lists/*
 
-# kubectl, for Prudence's runner-pod client when `[fates] runner = "pod"` (ergon issue 149).
+# kubectl, for the Fates' runner-pod clients when `[fates] runner = "pod"` (ergon issue 149).
 # The official release for the k3s minor we run, checked against dl.k8s.io's published sha256
 # for each platform; /usr/local/bin is on the client's fixed PATH.
 ARG KUBECTL_VERSION=v1.36.8
@@ -84,10 +84,10 @@ RUN printf '#!/bin/sh\nexec /opt/ergon/bin/python /opt/ergon-fates/fates_entry.p
  && chmod 755 /usr/local/bin/fates
 RUN useradd --uid 10001 --create-home agent \
  && mkdir -p /data && chown agent:agent /data
-# Prudence runs PR code as `runner`, never as `agent` (agents issues 208 and 211): one sudo
+# The Fates run PR code as `runner`, never as `agent` (agents issues 208, 211 and 266): one sudo
 # rule, and 0700 homes and /data, so the runner can't read the tokens, the Claude Code
-# login or the set's state. fates_entry.py hands Prudence the prefix when runner-exec exists.
-COPY image/runner-exec /opt/ergon-fates/runner-exec
+# login or the set's state. fates_entry.py hands the seats the prefix when runner-exec exists.
+COPY src/ergon/archetypes/fates/scripts/runner-exec /opt/ergon-fates/runner-exec
 COPY image/runner.sudoers /etc/sudoers.d/runner
 RUN useradd --uid 10002 --create-home --shell /usr/sbin/nologin runner \
  && chmod 700 /home/agent /data \

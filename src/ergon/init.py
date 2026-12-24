@@ -97,7 +97,8 @@ def set_file(a: Answers, state: StateDir) -> str:
     if a.watch:
         dispatch = checkout_dir(state, BUILTIN) / "scripts" / "fates-dispatch.sh"
         prepare = ["env", f"FATES_WORKSPACES={state.root / 'workspaces'}", str(dispatch), "--prepare-only",
-                   "--notes", "{notes}", "--prepass", "{prepass}", "{seat}", "{repo}", "{pr}", "{sha}"]
+                   "--notes", "{notes}", "--prepass", "{prepass}", "--prepass-dir", "{prepass_dir}",
+               "{seat}", "{repo}", "{pr}", "{sha}"]
         lines += [
             "# cabal's review token: a file in the set's secrets dir. Its account is the one that",
             "# reads the watched repos and, with [fates] post = true, posts Prudence's reviews.",
@@ -127,7 +128,7 @@ def set_file(a: Answers, state: StateDir) -> str:
     return "\n".join(lines)
 
 
-# cabal hands Prudence the last passing pre-pass seat's reply, so Temperance runs second.
+# A cabal before 0.9.0 hands Prudence only the last passing pre-pass seat's reply, so Temperance runs second.
 SEATS_ORDER = ("constance", "temperance", "prudence")
 assert sorted(SEATS_ORDER) == sorted(SEATS)
 
@@ -239,7 +240,8 @@ def bento_set_file(b: BentoAnswers) -> str:
     script = f"{root}/fates/agents-{BUILTIN}/scripts"
     ws = f"FATES_WORKSPACES={root}/workspaces"
     prepare = ["env", ws, f"{script}/fates-dispatch.sh", "--prepare-only", "--notes", "{notes}",
-               "--prepass", "{prepass}", "{seat}", "{repo}", "{pr}", "{sha}"]
+               "--prepass", "{prepass}", "--prepass-dir", "{prepass_dir}",
+               "{seat}", "{repo}", "{pr}", "{sha}"]
     cleanup = ["env", ws, f"{script}/fates-cleanup.sh", "{workspace}"]
     lines = [
         "# Written by `ergon init --bento`: the three Fates in your bento's k3s, on your own Claude",

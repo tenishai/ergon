@@ -303,8 +303,8 @@ has_tier() {
   # which is why 70 of 72 cases passed and why reading the pattern could not
   # find it. An alternation matches the byte SEQUENCE and is locale-independent,
   # which setting LC_ALL would not be.
-  grep -E "^[[:space:]]*([-*+][[:space:]]+)?\*\*$1s?([[:space:]]*[0-9]+)?:?\*\*" <<<"$seg" \
-    | sed -E "s/^[[:space:]]*([-*+][[:space:]]+)?\*\*$1s?([[:space:]]*[0-9]+)?:?\*\*:?[[:space:]]*//" \
+  grep -E "^[[:space:]]*(([-*+]|[0-9]+[.)])[[:space:]]+)?\*\*$1s?([[:space:]]*[0-9]+)?:?\*\*" <<<"$seg" \
+    | sed -E "s/^[[:space:]]*(([-*+]|[0-9]+[.)])[[:space:]]+)?\*\*$1s?([[:space:]]*[0-9]+)?:?\*\*:?[[:space:]]*//" \
     | awk '{
         line = $0
         sub(/[.;].*/, "", line)

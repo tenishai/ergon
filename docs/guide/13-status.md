@@ -20,7 +20,7 @@ numbers before relying on it.
 - The Fates built into ergon (`src/ergon/archetypes/fates/`), used when `[fates]` names no
   agents tag; cabal's review engine with the merge gate.
 - `ergon render` and `ergon apply`: Fate and wright seats, deny-all egress through Smokescreen, a
-  register Job, Prudence's runner pods on gVisor. `[deploy] api_server` is read from the cluster
+  register Job, the Fates' runner pods on gVisor. `[deploy] api_server` is read from the cluster
   when left out. cabal and the Fate seats restart themselves when their config changes.
 - Fate seats on Claude Code with the operator's Claude login, one login per seat, and the move
   between a gateway and Claude Code. Wright seats on Claude Code render the same way (issue 45),

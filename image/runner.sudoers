@@ -1,3 +1,6 @@
 # The one thing `agent` may run as `runner` (agents issue 208, from agents scripts/runner.sudoers):
-# image/runner-exec, which runs a pull request's code where agent's credentials can't be read.
+# runner-exec, which runs a pull request's code where agent's credentials can't be read.
 agent ALL=(runner) NOPASSWD: /opt/ergon-fates/runner-exec
+# sudo's env_reset drops everything else; keep the proxy variables, so an install reaches the
+# package index where the container's only way out is a proxy (agents issue 265).
+Defaults>runner env_keep += "HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy"

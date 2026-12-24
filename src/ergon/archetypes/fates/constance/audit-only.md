@@ -10,7 +10,10 @@ can *do*; your judgment and your report are the ones above.
   say so in your report as a surface you could not sweep, rather than assuming them
   consistent.
 - **Your tools:** `files.read`, `files.list` and `files.search` over the checkout and the
-  fetched GitHub files, and `exec.run` for read-only probes. Pass `exec.run` a list of
+  fetched GitHub files, and `runner.run` for read-only probes when this run has one; if
+  `runner.run` isn't offered, count every claim that needs a probe as `risky` and say it was
+  unswept. Probes run in a copy of the checkout, with `cwd` relative to its root; the GitHub files aren't in that copy, so read
+  and search those with the files tools. Pass `runner.run` a list of
   arguments, for example `["grep", "-rn", "needle", "."]` or `["git", "log", "-S",
   "needle", "--oneline"]`, never a shell string. Only these programs run: git, grep, sed,
   awk, find, ls, cat, head, tail, wc, sort, uniq, diff, sqlite3 and python3. There are no

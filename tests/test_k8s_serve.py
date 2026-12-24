@@ -76,7 +76,7 @@ def test_a_rendered_serve_needs_the_api_server(tmp_path, release, home):
     s = load(set_file(tmp_path, release, deploy=f'image = "{IMAGE}"', runner='["true"]', extra=SERVE_TABLE))
     with pytest.raises(ConfigError, match=r"\[serve\].*api_server"):
         Render(s, "fates")
-    # ... which render and apply read from the cluster, as for Prudence's runner pod.
+    # ... which render and apply read from the cluster, as for the Fates' runner pods.
     k = SliceKubectl([ep_slice(["10.0.0.9"])])
     assert k8s_apply.with_api_server(s, "fates", k).deploy.api_server == "10.0.0.9:6443"
 

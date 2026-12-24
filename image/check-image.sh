@@ -27,7 +27,7 @@ fi
 [ "$(sh_in 'stat -c %U /data')" = agent ] || fail "/data is not owned by agent"
 sh_in 'ergon --help >/dev/null && claude --version >/dev/null && gh --version >/dev/null && git --version >/dev/null && command -v fates >/dev/null' \
   || fail "ergon, claude, gh, git or the fates command is missing"
-# Prudence's runner-pod client runs kubectl with PATH=/usr/local/bin:/usr/bin:/bin (ergon issue 149).
+# The Fates' runner-pod clients run kubectl with PATH=/usr/local/bin:/usr/bin:/bin (ergon issue 149).
 # Read the whole output first: grep -q stops at the first line, and kubectl then dies writing
 # the rest to a closed pipe, which fails the pipeline under pipefail.
 kv=$(sh_in 'PATH=/usr/local/bin:/usr/bin:/bin kubectl version --client') || kv=
@@ -65,12 +65,20 @@ set -e
 sh_in 'export FATES_REPOS=tenishai/kobo ERGON_HOME=/tmp/e && mkdir -p /tmp/e \
   && python /opt/ergon-fates/fates_entry.py setfile > /tmp/e/fates.toml && ergon check /tmp/e/fates.toml' >/dev/null \
   || fail "the set file the entrypoint writes doesn't pass ergon check"
-# agents issue 208: Prudence's runner is another user agent can reach only through the one
+# agents issue 208: the Fates' runner is another user agent can reach only through the one
 # sudo rule, and it can't read agent's home or /data.
 sh_in 'sudo -n -u runner /opt/ergon-fates/runner-exec probe' | grep -q "^runner-exec: uid 10002" \
   || fail "agent can't reach runner-exec as the runner user"
 $docker_cmd run --rm --user runner --entrypoint sh "$image" -c 'ls /data || ls /home/agent' >/dev/null 2>&1 \
   && fail "the runner user can read /data or agent's home"
 sh_in 'export FATES_REPOS=tenishai/kobo ERGON_HOME=/tmp/e && python /opt/ergon-fates/fates_entry.py setfile' \
-  | grep -q '^runner = \["sudo"' || fail "the set file doesn't hand Prudence the runner"
+  | grep -q '^runner = \["sudo"' || fail "the set file doesn't hand the Fates the runner"
+# agents issue 266: Temperance and Constance can start python3, so a pull request's code reaches a
+# command of theirs. Start each one's tool server as daedalus would, from the bundle ergon renders
+# here, and have it run such code: it must be the runner, and unable to read a file only agent can.
+probes="$($docker_cmd run --rm -i --entrypoint sh "$image" -c 'export FATES_REPOS=tenishai/kobo ERGON_HOME=/tmp/e \
+  && mkdir -p /tmp/e && python /opt/ergon-fates/fates_entry.py setfile > /tmp/e/fates.toml \
+  && ergon fates /tmp/e/fates.toml >/dev/null && exec /opt/ergon/bin/python -' < "$(dirname "$0")/check_probes.py" 2>&1)" \
+  || fail "a Fate's probes don't run as the runner: ${probes: -600}"
+echo "$probes"
 echo "$image: tools, user, runner, embedding model, refusal and set file check out"

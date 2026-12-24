@@ -110,8 +110,8 @@ class Deploy:
     # proxies. These hostnames are the GitHub proxy's list (k8s.Render.allowed_domains).
     proxy_image: str = PROXY_IMAGE
     proxy_allow: tuple[str, ...] = PROXY_ALLOW
-    # The Kubernetes API server as the pod network sees it ("<ip>:<port>"), so Prudence can
-    # create her runner pods under deny-by-default egress. Used with [fates] runner = "pod";
+    # The Kubernetes API server as the pod network sees it ("<ip>:<port>"), so a Fate can
+    # create its runner pod under deny-by-default egress. Used with [fates] runner = "pod";
     # left out, `ergon render` and `ergon apply` read it from the cluster (issue 186), so a new
     # node address shows up as a rendered directory that apply refuses until you render again.
     # One address fits a single-server k3s; with several API endpoints some calls would be dropped.
@@ -579,7 +579,7 @@ def _fates(raw: dict) -> Fates | None:
                                  or not all(isinstance(a, str) and a for a in runner)):
         raise ConfigError(f'{where} runner must be "pod" or a non-empty list of strings (a command prefix)')
     elif runner is not None and any("}" in a for a in runner):
-        # The prefix is rendered into Prudence's bundle as ${PRUDENCE_RUNNER:-...}, and daedalus
+        # The prefix is rendered into each Fate's bundle as ${<SEAT>_RUNNER:-...}, and daedalus
         # ends that default at the first "}" (ergon issue 148).
         raise ConfigError(f'{where} runner: an argument can\'t contain "}}"')
     python = _opt(table, "python", where)

@@ -169,7 +169,7 @@ to allow another internet host, see [09 Egress](09-egress.md).
 
 - **A seat says it isn't signed in after it worked before:** its token expired or was revoked.
   Sign it in again (step 6).
-- **Prudence's review fails with a runner error:** check that bento is new enough for gVisor
+- **A Fate's review fails, or says its commands didn't run, with a runner error:** check that bento is new enough for gVisor
   (step 1), and if you recreated the bento container since the last apply, render and apply again
   (step 5).
 - **No review starts:** the label must match `label` exactly, the repo must have a

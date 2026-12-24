@@ -5,8 +5,18 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ## Unreleased
 
+### Security
+
+- **Temperance and Constance no longer run a pull request's code as the user holding the keys**
+  (agents issue 266). Their checks can start Python on the code under review. In the image they now run
+  as the `runner` user, as Prudence's already did. On Kubernetes with `[fates] runner = "pod"`, each of
+  the three gets its own runner pod, `runner-<seat>`, with no network, no token and gVisor. A set with no
+  `runner`, such as one `ergon init` writes for `ergon up`, still runs them as your own user, on a scratch copy.
+
 ### Added
 
+- **Prudence gets every pre-pass report, not only the last one**, in the sets ergon writes
+  (`--prepass-dir` in `prepare_command`). It needs cabal 0.9.0; with an older cabal she gets the last one.
 - **`ergon setup serve`, bento's setup helper:** someone asks in Chat or Claude Code for ergon, and
   the model proposes a plan it can't approve. The person approves it on a page and enters the
   GitHub token there, never in chat. The plan installs or removes ergon, adds or removes

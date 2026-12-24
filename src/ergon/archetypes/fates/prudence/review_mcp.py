@@ -55,9 +55,10 @@ _PR = re.compile(r"[1-9][0-9]*")  # ASCII only: str.isdigit() also takes "٣"
 _SHA = re.compile(r"[0-9a-f]{40}")
 
 _posted: dict[tuple[str, str, str], str] = {}  # one post per reviewed commit
-_ready: str | None = None  # the workspace whose checkout the runner holds, in this process
-_tried = False  # whether this process has started a copy; after one, no launcher marker is trusted
-_WORKSPACE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+sys.path.insert(0, str(HERE.parent / "scripts"))
+from runner_mcp import Runner  # noqa: E402 -- the shared run tool, beside check_review_verdict.sh
+
+_RUN = Runner("PRUDENCE")  # PRUDENCE_RUNNER, PRUDENCE_WORKSPACES, PRUDENCE_SETUP... (issue 266)
 
 
 def _env(name: str) -> str:
@@ -186,56 +187,9 @@ def post_review(body: str, repo: str = "", pr: str | int = "", sha: str = "", no
 
 
 def _runner() -> list[str]:
-    """The launcher's command prefix for scripts/runner-exec (a JSON list), or []."""
-    try:
-        prefix = json.loads(_env("PRUDENCE_RUNNER") or "[]")
-    except ValueError:
-        return []
-    return [str(a) for a in prefix] if isinstance(prefix, list) else []
-
-
-def _prepare(workspace: str, prefix: list[str]) -> str | None:
-    """Give the runner this task's checkout, once per workspace (issue 208). Returns why
-    not, or None when the runner holds it. With no workspace bound (a launcher that names
-    none) the runner keeps whatever the launcher gave it."""
-    global _ready, _tried
-    if not workspace or workspace == _ready:
-        return None
-    parent = _env("PRUDENCE_WORKSPACES")
-    if not parent or not _WORKSPACE.fullmatch(workspace) or workspace in (".", ".."):
-        return f"Not run: the task's workspace {workspace!r} can't be found."
-    src = Path(parent) / workspace / "src"
-    if not src.is_dir():
-        return f"Not run: the task's workspace {workspace!r} has no checkout."
-    marker = src.parent / ".runner-ready"
-    if not _tried and marker.is_file() and marker.read_text().strip() == workspace:
-        _ready = workspace  # review-daedalus.sh copied it before she started
-        return None
-    # runner-exec init wipes the runner's copy before it unpacks, so from here the runner
-    # holds no known checkout until this copy succeeds, even if it fails or times out.
-    _ready, _tried = None, True
-    limit = int(_env("PRUDENCE_SETUP_TIMEOUT") or 900)
-    init = [*prefix, "init", "--reap", "--setup", _env("PRUDENCE_SETUP") or "auto",
-            "--python", _env("PRUDENCE_SETUP_PYTHON") or "python3",
-            "--extras", _env("PRUDENCE_SETUP_EXTRAS") or "dev"]
-    env = {"PATH": os.environ.get("PATH", "")}
-    try:
-        tar = subprocess.Popen(["tar", "-C", str(src), "-cf", "-", "."], stdout=subprocess.PIPE,
-                               stderr=subprocess.DEVNULL, env=env)
-        done = subprocess.run(init, stdin=tar.stdout, capture_output=True, text=True,
-                              timeout=limit, env=env)
-        tar.stdout.close()
-        tar.wait(timeout=30)
-    except subprocess.TimeoutExpired:
-        return f"Not run: copying the checkout to the runner took over {limit}s."
-    if done.returncode != 0 or tar.returncode != 0:
-        tail = (done.stderr or done.stdout).strip().splitlines()[-3:]
-        return f"Not run: the runner refused the checkout ({' / '.join(tail) or f'exit {done.returncode}'})."
-    # No marker here: only the launcher's copy, made in this run, may be trusted that way.
-    # A marker written here would outlive the runner's copy, and a restarted server going
-    # back to this workspace would skip the copy and run against another checkout.
-    _ready = workspace
-    return None
+    """The launcher's command prefix for scripts/runner-exec (a JSON list), or []. Prudence
+    has no local fallback: her footer says commands ran only as a separate user."""
+    return _RUN.separate()
 
 
 def run(argv: list[str], cwd: str = ".", timeout: int = 300, workspace: str = "") -> str:
@@ -244,22 +198,9 @@ def run(argv: list[str], cwd: str = ".", timeout: int = 300, workspace: str = ""
     checkout (with the project's venv first on PATH) as a separate user that holds no
     credentials, so it sees nothing secret. cwd is relative to the checkout root.
     Returns the merged output and the exit status."""
-    prefix = _runner()
-    if not prefix:
+    if not _runner():
         return "Not run: this review has no separate runner, so no command may run."
-    if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
-        return "Not run: argv must be a non-empty list of strings."
-    why = _prepare(str(workspace or ""), prefix)
-    if why:
-        return why
-    limit = max(1, min(int(timeout or 300), int(_env("PRUDENCE_EXEC_TIMEOUT") or 300)))
-    cmd = [*prefix, "run", "--timeout", str(limit), "--cwd", str(cwd or "."), "--", *argv]
-    try:
-        done = subprocess.run(cmd, capture_output=True, text=True, timeout=limit + 30,
-                              stdin=subprocess.DEVNULL, env={"PATH": os.environ.get("PATH", "")})
-    except subprocess.TimeoutExpired:
-        return f"exit 124 (the runner did not return within {limit + 30}s)"
-    return f"{done.stdout}{done.stderr}\nexit {done.returncode}"
+    return _RUN.run(argv, cwd, timeout, workspace)
 
 
 def build():

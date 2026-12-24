@@ -35,6 +35,7 @@ import logging
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -52,8 +53,8 @@ RECORD = "fates.json"
 #: `[fates] agents = "builtin"` (or no `agents`): the Fates packaged with ergon.
 BUILTIN = "builtin"
 #: Where the built-in copy came from; SOURCE.md beside it says the same (a test checks).
-BUILTIN_FROM = ("v0.1.4", "69040245a49de2883d03b4da407fd9dda0840cfa")
-#: Where `ergon render` mounts Prudence's runner-pod client (ergon/k8s_runner.py) in her pod.
+BUILTIN_FROM = ("main", "e816ea43b48c3b4bc59cf7b3a0bd98ab8525b64e")
+#: Where `ergon render` mounts a Fate's runner-pod client (ergon/k8s_runner.py) in its pod.
 RUNNER_POD_CLIENT = "/etc/ergon/runner/runner-pod"
 _TAG = re.compile(r"^v\d+\.\d+\.\d+$")
 
@@ -67,14 +68,15 @@ class Fates:
     """[fates]: which release of tenishai/agents the set's Fate agents run."""
     tag: str = BUILTIN
     repo: str = DEFAULT_REPO
-    python: str | None = None  # the interpreter for Prudence's review tool server
+    python: str | None = None  # the interpreter for the Fates' tool servers; None: ergon's own
     post: bool = False  # Prudence posts reviews as prudence-tenishai
     models: tuple[tuple[str, str], ...] = ()
-    # The command prefix Prudence runs PR code through as a user with no credentials
-    # (agents issue 208), e.g. sudo -n -u runner /opt/ergon-fates/runner-exec. None:
-    # she runs no commands.
+    # The command prefix the Fates run PR code through as a user with no credentials
+    # (agents issues 208 and 266), e.g. sudo -n -u runner /opt/ergon-fates/runner-exec. None:
+    # Prudence runs no commands, and Temperance's and Constance's probes run as the seat's own
+    # user, on a scratch copy.
     runner: tuple[str, ...] | None = None
-    # `runner = "pod"`: `ergon render` gives Prudence a fresh runner pod per review, and
+    # `runner = "pod"`: `ergon render` gives each Fate a fresh runner pod per review, and
     # `runner` is the client it mounts at RUNNER_POD_CLIENT (ergon render design, step 3).
     runner_pod: bool = False
 
@@ -225,20 +227,21 @@ def _defaults(seat: str, state: StateDir, co: Path, fates: Fates, engine: str) -
         f"{var}_MEMORY": "techne",
         f"{var}_MODEL": model,
         f"{var}_CLAUDE_MODEL": model,
+        # Each seat's tool server is a script beside its bundle, started with an interpreter that
+        # has the mcp package: ergon's own does, a bare `python3` often doesn't.
+        f"{var}_HOME": str(co / seat),
+        f"{var}_PYTHON": fates.python or sys.executable,
     }
+    if fates.runner:
+        out[f"{var}_RUNNER"] = json.dumps(list(fates.runner))
     if seat == "prudence":
         out |= {
-            "PRUDENCE_HOME": str(co / seat),
             "PRUDENCE_ENGINE": engine,
             "PRUDENCE_MODEL_LABEL": model,
         }
-        if fates.python:
-            out["PRUDENCE_PYTHON"] = fates.python
         if fates.post:
             out |= {"PRUDENCE_POST": "1",
                     "PRUDENCE_GH_TOKEN_FILE": str(state.secrets / "prudence-gh-token")}
-        if fates.runner:
-            out["PRUDENCE_RUNNER"] = json.dumps(list(fates.runner))
     return out
 
 
@@ -268,6 +271,9 @@ def render(seat: str, state: StateDir, co: Path, sha: str, fates: Fates, engine:
         if not pattern.search(out):
             if name in (f"{seat.upper()}_MEMORY", f"{seat.upper()}_WORKSPACES", "PRUDENCE_RUNNER"):
                 raise FatesError(f"{seat}/agent.yaml at {fates.tag}: no ${{{name}:-...}} to set")
+            if name == f"{seat.upper()}_RUNNER":
+                log.warning("agents %s's %s can't use [fates] runner: its checks run a pull request's code as the "
+                            "seat's own user, beside its model key; v0.1.5 and later can", fates.tag, seat)
             continue
         if "}" in value:
             # daedalus (and the pattern above) ends a ${X:-default} at the first "}", so the
@@ -275,7 +281,7 @@ def render(seat: str, state: StateDir, co: Path, sha: str, fates: Fates, engine:
             raise FatesError(f"{seat}: the value for {name} contains '}}', which can't go in a ${{{name}:-...}} default")
         if '"' in value or "\\" in value:
             # The bundles write these placeholders in double-quoted YAML strings, and a JSON
-            # list (PRUDENCE_RUNNER) carries quotes; daedalus expands after YAML parses.
+            # list (<SEAT>_RUNNER) carries quotes; daedalus expands after YAML parses.
             value = value.replace("\\", "\\\\").replace('"', '\\"')
         out = pattern.sub(lambda _m, n=name, v=value: f"${{{n}:-{v}}}", out)  # noqa: ARG005
     origin = (f"ergon's built-in Fates (from tenishai/agents {BUILTIN_FROM[0]}, files {sha[:7]})"

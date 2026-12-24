@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Send one Fate task to a long-running agent through cabal (tenishai/agents#171).
 #   FATES_WORKSPACES=<dir> scripts/fates-dispatch.sh [--prepare-only] [--notes FILE] \
-#     [--prepass FILE] <prudence|temperance|constance> <owner/repo> <pr> [commit]
+#     [--prepass FILE] [--prepass-dir DIR] <prudence|temperance|constance> <owner/repo> <pr> [commit]
 # --prepare-only: make the workspace and the brief, send nothing, keep the workspace, and
 #   print one JSON line {"workspace", "brief", "metadata"} on stdout, for a caller that
 #   dispatches itself (cabal's review engine, tenishai/cabal#399). It needs python3.
@@ -9,6 +9,11 @@
 # --prepass FILE: Temperance's pre-pass report, put in Prudence's brief. cabal passes the
 #   reply of the last pre-pass seat that passed, so a Constance reply (its verdict line
 #   counts "consistent") is put in under her name instead, never as Temperance's.
+# --prepass-dir DIR: every pre-pass report that passed, one <n>-<seat>.md each in seat
+#   order (cabal's {prepass_dir}, tenishai/cabal#563). Each goes into Prudence's brief under
+#   its seat's name, and --prepass is then ignored. A DIR that isn't a directory, or holds
+#   no .md file (an older cabal leaves "{prepass_dir}" unfilled), falls back to --prepass.
+#   A directory with .md files but no non-empty <n>-<seat>.md report exits 2.
 # An empty or missing FILE adds nothing, so a caller may pass "" for either.
 # Clones the PR into <FATES_WORKSPACES>/<seat>.XXXXXX/src and sends the launchers' brief
 # with `cbl dispatch --metadata` (cabal PR 400): the workspace, and Prudence's review
@@ -23,12 +28,13 @@
 # Exit: cbl's code; 2 for a usage or setup error before anything is sent.
 set -euo pipefail
 
-usage() { echo "usage: FATES_WORKSPACES=<dir> $0 [--prepare-only] [--notes FILE] [--prepass FILE] <prudence|temperance|constance> <owner/repo> <pr> [commit]" >&2; exit 2; }
-prepare_only=0 prepass=""
+usage() { echo "usage: FATES_WORKSPACES=<dir> $0 [--prepare-only] [--notes FILE] [--prepass FILE] [--prepass-dir DIR] <prudence|temperance|constance> <owner/repo> <pr> [commit]" >&2; exit 2; }
+prepare_only=0 prepass="" prepass_dir=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --prepare-only) prepare_only=1; shift ;;
     --prepass) [[ $# -ge 2 ]] || usage; prepass=$2; shift 2 ;;
+    --prepass-dir) [[ $# -ge 2 ]] || usage; prepass_dir=$2; shift 2 ;;
     --notes) [[ $# -ge 2 ]] || usage; FATES_BRIEF_FILE=$2; shift 2 ;;
     --) shift; break ;;
     -*) usage ;;
@@ -119,6 +125,44 @@ fates_prepass_is_constance() {
   grep -qiE '[0-9]+[[:space:]]+consistent\b' <<< "$verdict"
 }
 
+# The pre-pass reports for Prudence's brief: report_files[i] by report_seats[i], in seat order.
+report_files=() report_seats=()
+if [[ -n "$prepass_dir" && -d "$prepass_dir" ]]; then
+  # Plain bash and POSIX sort, so it reads the same with GNU or BSD tools.
+  while IFS= read -r b; do
+    f="$prepass_dir/$b"; who=${b%.md}; who=${who#*-}
+    [[ -f "$f" && -s "$f" && "$who" =~ ^[A-Za-z0-9_.-]+$ ]] || continue
+    report_files+=("$f"); report_seats+=("$who")
+  done < <(for f in "$prepass_dir"/*-*.md; do [[ -e "$f" ]] && printf '%s\n' "${f##*/}"; done | sort -t- -k1,1n)
+  # A folder with .md files that yields no report is an error, never a silent "no pre-pass".
+  if (( ${#report_files[@]} == 0 )); then
+    for f in "$prepass_dir"/*.md; do
+      [[ -e "$f" ]] || continue
+      echo "fates-dispatch: --prepass-dir $prepass_dir holds .md files but no non-empty <n>-<seat>.md report" >&2
+      exit 2
+    done
+  fi
+fi
+if (( ${#report_files[@]} == 0 )) && [[ -n "$prepass" && -s "$prepass" ]]; then
+  report_files=("$prepass")
+  if fates_prepass_is_constance "$prepass"; then report_seats=(constance); else report_seats=(temperance); fi
+fi
+# The heading a seat's report goes under, and how the footer names it.
+report_heading() {
+  case "$1" in
+    temperance) printf "Temperance's pre-pass report for this commit:" ;;
+    constance) printf "Constance's concordance audit for this commit (it passed; it is not Temperance's pre-pass):" ;;
+    *) printf "%s's pre-pass report for this commit:" "$(printf %s "${1:0:1}" | tr "[:lower:]" "[:upper:]")${1:1}" ;;
+  esac
+}
+report_label() {
+  case "$1" in
+    temperance) printf "Temperance's pre-pass" ;;
+    constance) printf "Constance's audit" ;;
+    *) printf "%s's pre-pass" "$(printf %s "${1:0:1}" | tr "[:lower:]" "[:upper:]")${1:1}" ;;
+  esac
+}
+
 if [[ "$seat" == prudence ]]; then
   intro="$here/prudence/review-only.md"
   task="Review pull request $pr in $repo at commit $sha (base $base, merge-base $mb).
@@ -126,8 +170,12 @@ The checkout root for files.read is: $work/src"
   heading="The diff under review:"
   # The footer names the report this brief carries, not one cabal may have run (issue 208).
   note="no Temperance pre-pass ran"
-  if [[ -n "$prepass" && -s "$prepass" ]]; then
-    if fates_prepass_is_constance "$prepass"; then note="after Constance's audit"; else note="after Temperance's pre-pass"; fi
+  if (( ${#report_seats[@]} )); then
+    note="after"
+    for i in "${!report_seats[@]}"; do
+      (( i )) && note+=" and"
+      note+=" $(report_label "${report_seats[$i]}")"
+    done
   fi
   metadata=$(fates_task_metadata "$work" "$repo" "$pr" "$sha" "$note")
 elif [[ "$seat" == constance ]]; then
@@ -152,7 +200,7 @@ diff replaces is the superseded one."
 else
   intro="$here/temperance/prepass-only.md"
   task="Pre-pass pull request $pr in $repo at commit $sha (base $base, merge-base $mb).
-The checkout root for files.read and exec.run is: $work/src"
+The checkout root for files.read and runner.run is: $work/src"
   heading="The diff to pre-pass:"
   metadata=$(fates_task_metadata "$work")
 fi
@@ -161,16 +209,18 @@ brief=$(cat "$intro"; printf '\n%s\n\n%s\n' "$task" "$meta"
     printf '\nNotes from whoever asked for this task:\n\n'
     cat "$FATES_BRIEF_FILE"
   fi
-  if [[ "$seat" == prudence && -n "$prepass" && -s "$prepass" ]]; then
+  if [[ "$seat" == prudence ]]; then
     # Prudence's review-only.md reads the Temperance heading as a pre-pass.
-    if fates_prepass_is_constance "$prepass"; then
-      printf "\nConstance's concordance audit for this commit (it passed; it is not Temperance's pre-pass):\n\n"
-    else
-      printf "\nTemperance's pre-pass report for this commit:\n\n"
-    fi
-    cat "$prepass"
+    for i in "${!report_files[@]}"; do
+      printf '\n%s\n\n' "$(report_heading "${report_seats[$i]}")"
+      cat "${report_files[$i]}"
+    done
   fi
-  printf '\n%s\n\n```diff\n%s\n```\n' "$heading" "$(brief_diff "$work/diff.patch")")
+  printf '\n%s\n\n```diff\n%s\n```\n' "$heading" "$(brief_diff "$work/diff.patch")"
+  if [[ "$seat" == prudence ]]; then
+    # Issue 308: she sometimes ended with the review as text and posted nothing.
+    printf '\nWhen your review is done and you have a review.post_review tool, post it with that tool before you reply. It counts only when the tool answers "Posted as".\n'
+  fi)
 
 echo "fates-dispatch: $seat on $repo#$pr at $sha, workspace $(basename "$work"), diff $(wc -c < "$work/diff.patch" | tr -d ' ') bytes" >&2
 if (( prepare_only )); then

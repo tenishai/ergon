@@ -30,7 +30,7 @@ seats_default = ["constance", "temperance", "prudence"]
 seat_kinds = { constance = "prepass", temperance = "prepass", prudence = "github_review" }
 prepare_command = ["env", "FATES_WORKSPACES=/home/me/.ergon/wright/workspaces",
   "/path/to/agents/scripts/fates-dispatch.sh", "--prepare-only",
-  "--notes", "{notes}", "--prepass", "{prepass}", "{seat}", "{repo}", "{pr}", "{sha}"]
+  "--notes", "{notes}", "--prepass", "{prepass}", "--prepass-dir", "{prepass_dir}", "{seat}", "{repo}", "{pr}", "{sha}"]
 
 [cabal.review.repos."tenishai/ergon"]
 merge = false                       # review only; a person merges
@@ -119,9 +119,9 @@ A model source, which `[[agent]] model = "<source>/<id>"` points at.
 | `agents` | `"builtin"` | `"builtin"` (or no key, or no `[fates]` table) runs ergon's own Fates; a `tenishai/agents` release tag such as `"v0.1.4"` runs that release instead |
 | `post` | false | Prudence posts her review as `prudence-tenishai`, with the token in `secrets/prudence-gh-token` |
 | `models` | none | Seat to model id, for the rendered bundles |
-| `python` | | The interpreter for Prudence's tool server |
+| `python` | ergon's own | The interpreter for the Fates' tool servers. It needs the `mcp` package |
 | `repo` | | Where the release comes from; only with a release tag, refused with the built-in Fates |
-| `runner` | none | How Prudence runs PR code: a command prefix list, or `"pod"` (a fresh runner pod per review, Kubernetes only) |
+| `runner` | none | How the Fates run PR code without holding a credential: a command prefix list that runs `runner-exec` as another user, or `"pod"` (a fresh runner pod per seat and review, Kubernetes only). With none, Prudence runs no commands, and Temperance's and Constance's run as the seat's own user |
 
 ### `[claude_code]`
 

@@ -34,7 +34,7 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | **render Job** | The Job that runs `ergon fates --bind-all` inside the cluster, writing the Fates' bundles and config onto the set's volume. |
 | **review round** | One pass of the Fates over one PR head, seat by seat in the order the run names (`cbl review start` uses `[cabal.review] seats_default`, Temperance then Prudence when unset; `--seats` replaces the list), run by cabal's review engine. A later seat is skipped when an earlier one fails. A failed run can be queued again as its next round (`cbl review retry`). |
 | **room** | bento's word for one running box and the agents in it. |
-| **runner pod** | A fresh, network-less pod per review in which Prudence runs the PR's code, under gVisor, through `runner-exec`. [08](08-ergon-on-kubernetes.md#the-security-model) |
+| **runner pod** | A fresh, network-less pod per Fate and review in which the PR's code runs, under gVisor, through `runner-exec`. [08](08-ergon-on-kubernetes.md#the-security-model) |
 | **seat** | One agent's place in a set: "Prudence's seat". On Kubernetes, one Deployment and Service. |
 | **sero** | Secrets on OpenBao. In bento it holds the agents' keys. |
 | **set**, **set file** | A group of agents run together with one cabal, described by a TOML file (`ergon.toml`). [04](04-set-file.md) |
