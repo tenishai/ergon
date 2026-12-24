@@ -106,8 +106,8 @@ and Constance had theirs). A wright hasn't run this way in a cluster yet.
   can run commands, so a shared, writable directory would let it read the others' credential or
   plant the `CLAUDE.md`, settings and hooks they load. A seat can
   still write its own directory, since Claude Code rewrites its login there, so a review that took
-  over a seat could plant those files for its own later reviews. Two scrubs stop that (ergon issue
-  47): when the seat starts, its init step removes everything in the directory but the login
+  over a seat could plant those files for its own later reviews. Two scrubs stop that: when the
+  seat starts, its init step removes everything in the directory but the login
   (`.credentials.json`, `.claude.json`, its `.claude.json.backup*` copies and the `backups/`
   directory); and before each review, cabal's prepare step removes what Claude Code loads
   (`CLAUDE.md`, `settings.json`, `hooks/`, `plugins/`, `skills/` and the like) and leaves the
