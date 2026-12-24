@@ -151,10 +151,6 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Fixed
 
-- **A job waiting for a free developer showed nowhere.** list_work and the Work page now show it (cabal holds it
-  `scheduled` or `submitted`), as in progress with state `waiting`. Before, with one busy
-  developer, a second job looked lost until the first ended.
-
 - **A rendered set with `[serve] work_targets` crash-looped `ergon serve`** ("isn't one of this
   set's agents or groups") and failed the render Job: both read the render Job's copy of the set
   file, which drops the wrights. `ergon serve` now reads its own copy, `serve.toml` in the set's
@@ -194,28 +190,11 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   what would restart, `--drain` waits for them, and `--force` goes ahead. A restart that a stopped or
   refused run owes is done by the next apply. Two applies at once can't lose a raise, a trailing
   newline isn't a change, a seat running without cabal restarts too, and a wright restarts for a
-  new push key, which it copies at start. The setup page does the same when a plan replaces the
-  token: it stores nothing for an unchanged token, and for a new one it waits up to 10 minutes for
-  running reviews, then says cabal and ergon serve were restarted. If they weren't (reviews still
-  ran, or sero's value hadn't reached the Secret), it says so, and the next plan that installs or
-  changes ergon finishes the restart once the value is there, never on the old one. Through sero,
-  a replaced value used to take up to an hour to reach its Secret, because External Secrets saw
-  the same ExternalSecret again; the helper now syncs it at a one-minute refresh until it arrives,
-  then puts it back at an hour.
-
-- **The setup page asks for the GitHub token that works.** A classic token with `repo` scope works
-  in every case. A fine-grained token works only when the repos belong to an organization the
-  reviewer account is a member of, because GitHub doesn't give fine-grained tokens to collaborators.
-
-- **The setup page names the real cause when `ergon apply` fails.** Every exit 75 used to read
-  "cabal has tasks running", even when apply couldn't ask cabal at all. Now only a refusal for
-  running tasks, or a drain that timed out, says so; anything else says "ergon apply failed" with
-  apply's own output on the page.
-
+  new push key, which it copies at start. While External Secrets hasn't yet put a new value into
+  its Secret, nothing restarts on the old one.
 - `ergon check` leaves out the local port test for a set with a `[deploy]` table, whose ports
   belong to pods in the cluster, so it no longer fails a bento set on a port taken on your machine
   (issue 53). The first-install page runs it again.
-
 - `ergon apply` fails a Job at once, with the reason, when it has no pod and its pod can't be
   created (a `FailedCreate`, such as a PodSecurity refusal), or when its pod waits on an image or
   config that won't come (`ImagePullBackOff`, `InvalidImageName`, `CreateContainerConfigError` and
