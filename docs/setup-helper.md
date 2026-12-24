@@ -73,7 +73,8 @@ owed: the next plan that installs or changes ergon waits up to 2 minutes for the
 the same way, and restarts them once the value has arrived. Removing ergon doesn't apply, so it
 never restarts anything; with its data, the generations ConfigMap goes too.
 
-The token must be a classic token with `repo` scope, or a fine-grained token if the repos belong
+Use a classic token with `repo` scope (`public_repo` is enough if every repo is public), or a
+fine-grained token if the repos belong
 to an organization the reviewer account is a member of. GitHub gives no fine-grained token to an
 account that is only a collaborator on the repos.
 
@@ -95,8 +96,10 @@ is never accepted by the other.
 ## What approving does
 
 1. **Install with a token:** the token is checked against GitHub's `GET /user`, which gives the
-   login Prudence posts as. It goes into Secret `<set>-github` (key `token`) and is never written to
-   disk.
+   login Prudence posts as, and against each repo of the plan. A token that can't see a repo, or a
+   classic one with no `repo` scope (`public_repo` is enough for a public repo), is refused with the
+   reason: nothing is stored, and the plan stays open. A good one goes into Secret `<set>-github`
+   (key `token`) and is never written to disk.
 2. **Developers asked for:** the push key was made when the plan was proposed, one ed25519 key per
    set, kept for later plans. The page shows its public half.
 3. **The set file** is written to `<state>/<set>.toml`. It holds the three Fates and the

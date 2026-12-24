@@ -478,7 +478,8 @@ def make_server(helper: Helper, host: str, port: int, token: str | None,
                                engine=form.get("engine"), github_token=form.get("github_token", ""),
                                delete_data=form.get("delete_data") == "1")
             except SetupError as e:
-                body = plan_page(helper, pid, form_token(who, pid) if signin else None, code is not None, str(e))
+                used = ". Your one-time code is used up; the log shows a new one" if code is not None else ""
+                body = plan_page(helper, pid, form_token(who, pid) if signin else None, code is not None, f"{e}{used}.")
                 return self._send(400, html_body=body or page("No such plan", ""))
             return self._redirect(f"{PREFIX}/plans/{pid}")
 

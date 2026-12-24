@@ -292,7 +292,7 @@ class Helper:
         self.s = settings
         self.store = store or Store(settings.state)
         self.run = runner or _run
-        self.github_user = github or _github_user
+        self.github_check = github or _github_check
         self.http = http or _post_json
         self.probe = probe or (lambda url: _probe(url, settings.model_key_file))
         self.background = background
@@ -420,6 +420,18 @@ class Helper:
         return out
 
     # -- approving, on the page only -------------------------------------------------------
+    def _token_repos(self, plan_id: str, repos: Any) -> list[str]:
+        """The repos a token entered on this plan must work on: the plan's or the page's, and the
+        installed ones too when developers are added, since those stay."""
+        data = self.store.read()
+        p = data["plans"].get(plan_id)
+        if p is None or p["state"] not in OPEN:
+            return []  # approve refuses it, with the reason
+        out = p["repos"] or self._repos(repos) or []
+        if p["action"] == "add_developers":
+            out = sorted({*out, *(data.get("installed") or {}).get("repos", [])})
+        return out
+
     def approve(self, plan_id: str, by: str, *, repos: Any = None, developers: Any = None,
                 engine: Any = None, github_token: str = "", delete_data: bool = False) -> dict[str, Any]:
         """A signed-in person approved the plan on its page, filling in what it left open."""
@@ -431,7 +443,8 @@ class Helper:
         if token:  # GitHub is asked before taking the lock, so reads don't wait on it
             if any(c.isspace() for c in token) or len(token) > 400:
                 raise SetupError("that doesn't look like a GitHub token")
-            login = self.github_user(token).get("login")  # SetupError when GitHub refuses it
+            # SetupError when GitHub refuses it, or it can't work on a repo of this plan
+            login = self.github_check(token, self._token_repos(plan_id, repos)).get("login")
         with self.store.lock:
             data = self.store.read()
             p = data["plans"].get(plan_id)
@@ -1066,18 +1079,44 @@ def _post_json(url: str, body: dict[str, Any], token: str, method: str = "POST")
         raise SetupError("couldn't reach sero") from None
 
 
-def _github_user(token: str) -> dict[str, Any]:
-    req = urllib.request.Request(f"{GITHUB_API}/user", headers={
+def _github_get(path: str, token: str) -> tuple[dict[str, Any], str | None]:
+    """The JSON at `path`, and the token's scopes: None for a fine-grained token, which has none."""
+    req = urllib.request.Request(f"{GITHUB_API}{path}", headers={
         "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "User-Agent": "ergon-setup"})
     try:
         with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310 -- a fixed https URL
-            return json.load(r)
+            return json.load(r), r.headers.get("X-OAuth-Scopes")
+    except urllib.error.HTTPError:
+        raise
+    except (urllib.error.URLError, OSError, ValueError):
+        raise SetupError("couldn't reach GitHub to check the token") from None
+
+
+def _github_check(token: str, repos: list[str]) -> dict[str, Any]:
+    """The token's user, once GitHub accepts it and it can work on every repo. A classic token without
+    the repo scope still reads public repos, so its scopes are checked, not only what it can see."""
+    try:
+        user, scopes = _github_get("/user", token)
     except urllib.error.HTTPError as e:
         if e.code == 401:
             raise SetupError("GitHub refused that token; check it and enter it again") from None
         raise SetupError(f"GitHub answered {e.code} when checking the token") from None
-    except (urllib.error.URLError, OSError, ValueError):
-        raise SetupError("couldn't reach GitHub to check the token") from None
+    have = None if scopes is None else [x.strip() for x in scopes.split(",") if x.strip()]
+    for repo in repos:
+        try:
+            found, _ = _github_get(f"/repos/{repo}", token)
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise SetupError(f"GitHub answered {e.code} when checking that the token can see {repo}") from None
+            found = None
+        if have is not None and "repo" not in have and not (
+                "public_repo" in have and found is not None and not found.get("private")):
+            raise SetupError(f"that token can't work on {repo}: it has no repo scope (it has: "
+                             f"{', '.join(have) or 'none'}). Enter a classic token with the repo scope")
+        if found is None:
+            raise SetupError(f"that token can't see {repo}. Check the repo's name, and that the token's "
+                             "account has access to it")
+    return user
 
 
 # -- the set file --------------------------------------------------------------------------

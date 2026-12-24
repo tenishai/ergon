@@ -115,7 +115,7 @@ def settings(tmp_path, **kw):
 def helper(tmp_path):
     runner = Runner()
     h = setup.Helper(settings(tmp_path), setup.Store(tmp_path / "state", Clock()), runner=runner,
-                     github=lambda token: {"login": "reviewer-bot"}, background=False,
+                     github=lambda token, repos: {"login": "reviewer-bot"}, background=False,
                      probe=lambda url: "ready")
     h.runner_calls = runner.calls
     return h
@@ -296,7 +296,7 @@ class RenderingRunner(Runner):
 def rendering_helper(tmp_path, fail="", code=1, existing=()):
     runner = RenderingRunner(fail, code, existing)
     h = setup.Helper(settings(tmp_path), setup.Store(tmp_path / "state", Clock()), runner=runner,
-                     github=lambda token: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
+                     github=lambda token, repos: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
     return h, runner
 
 
@@ -492,7 +492,7 @@ def test_with_sero_the_token_and_push_key_go_through_its_lane(tmp_path):
     h = setup.Helper(settings(tmp_path, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
                               sero_namespace="ergon", sero_person="rich@example"),
                      setup.Store(tmp_path / "state", Clock()), runner=runner, background=False,
-                     github=lambda token: {"login": "reviewer-bot"}, probe=lambda url: "ready",
+                     github=lambda token, repos: {"login": "reviewer-bot"}, probe=lambda url: "ready",
                      http=eso(runner, lambda url, body, tok, method: sent.append((url, body, tok)) or methods.append(method) or 200))
     pid = h.propose("install_ergon", ["acme/shop"], 2)["plan_id"]
     assert h.approve(pid, "operator", engine="box", github_token=TOKEN)["state"] == setup.DONE
@@ -529,7 +529,7 @@ def test_a_refusal_from_sero_stops_the_plan_without_the_value(tmp_path):
     token_file.write_text("t")
     h = setup.Helper(settings(tmp_path, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
                               sero_namespace="ergon"), setup.Store(tmp_path / "state", Clock()), runner=Runner(),
-                     background=False, github=lambda token: {"login": "x"}, probe=lambda url: "ready",
+                     background=False, github=lambda token, repos: {"login": "x"}, probe=lambda url: "ready",
                      http=lambda url, body, tok, method: 403)
     pid = h.propose("install_ergon", ["acme/shop"])["plan_id"]
     got = h.approve(pid, "a@b", engine="box", github_token=TOKEN)
@@ -560,11 +560,11 @@ def test_every_plan_writes_the_api_server_bento_passes_now_never_the_one_from_in
     that name the API server must follow ERGON_SETUP_API_SERVER, not what install saw."""
     store = setup.Store(tmp_path / "state", Clock())
     first = setup.Helper(settings(tmp_path, api_server="10.43.0.1:443"), store, runner=Runner(),
-                         github=lambda token: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
+                         github=lambda token, repos: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
     first.approve(first.propose("install_ergon", ["acme/shop"])["plan_id"], "a@b", github_token=TOKEN, engine="claude")
     assert 'api_server = "10.43.0.1:443"' in first.set_file().read_text()
     later = setup.Helper(settings(tmp_path, api_server="10.43.9.9:6443"), store, runner=Runner(),
-                         github=lambda token: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
+                         github=lambda token, repos: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
     later.approve(later.propose("change_repos", ["acme/other"])["plan_id"], "a@b")
     text = later.set_file().read_text()
     assert 'api_server = "10.43.9.9:6443"' in text and "10.43.0.1" not in text
@@ -645,7 +645,7 @@ def test_sero_without_a_persons_email_stops_before_anything_is_sent(tmp_path):
     sent = []
     h = setup.Helper(settings(tmp_path, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
                               sero_namespace="ergon"), setup.Store(tmp_path / "state", Clock()), runner=Runner(),
-                     background=False, github=lambda token: {"login": "x"}, probe=lambda url: "ready",
+                     background=False, github=lambda token, repos: {"login": "x"}, probe=lambda url: "ready",
                      http=lambda url, body, tok, method: sent.append(body) or 200)
     got = h.approve(h.propose("install_ergon", ["acme/shop"])["plan_id"], "operator", engine="box", github_token=TOKEN)
     assert got["state"] == setup.FAILED and "ERGON_SETUP_SERO_PERSON" in got["steps"][-1]
@@ -658,7 +658,7 @@ def test_every_sero_call_including_an_unsync_names_the_approver(tmp_path):
     calls = []
     h = setup.Helper(settings(tmp_path, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
                               sero_namespace="ergon"), setup.Store(tmp_path / "state", Clock()), runner=(runner := Runner()),
-                     background=False, github=lambda token: {"login": "x"}, probe=lambda url: "ready",
+                     background=False, github=lambda token, repos: {"login": "x"}, probe=lambda url: "ready",
                      http=eso(runner, lambda url, body, tok, method: calls.append((method, body["acting_email"])) or 200))
     h.approve(h.propose("install_ergon", ["acme/shop"], 2)["plan_id"], "pat@example", engine="box", github_token=TOKEN)
     h.approve(h.propose("remove_developers", None, 1)["plan_id"], "sam@example")
@@ -693,7 +693,7 @@ def test_pages_send_a_same_origin_referrer_policy(served):
 def test_without_an_api_server_nothing_is_stored_or_run(tmp_path):
     runner = Runner()
     h = setup.Helper(settings(tmp_path, api_server=""), setup.Store(tmp_path / "state", Clock()), runner=runner,
-                     github=lambda token: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
+                     github=lambda token, repos: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
     pid = h.propose("install_ergon", ["acme/shop"])["plan_id"]
     with pytest.raises(setup.SetupError, match="API server's address"):
         h.approve(pid, "a@b", github_token=TOKEN, engine="claude")
@@ -716,7 +716,7 @@ def test_without_the_setting_the_api_server_is_read_from_the_cluster_for_each_pl
 
     runner = Slices()
     h = setup.Helper(settings(tmp_path, api_server=""), setup.Store(tmp_path / "state", Clock()), runner=runner,
-                     github=lambda token: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
+                     github=lambda token, repos: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
     assert h.approve(h.propose("install_ergon", ["acme/shop"])["plan_id"], "a@b", github_token=TOKEN,
                      engine="claude")["state"] == setup.DONE
     assert 'api_server = "10.43.0.1:6443"' in h.set_file().read_text()
@@ -731,7 +731,7 @@ def test_delete_data_with_sero_deletes_the_values_in_sero_too(tmp_path):
     calls = []
     h = setup.Helper(settings(tmp_path, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
                               sero_namespace="ergon"), setup.Store(tmp_path / "state", Clock()), runner=(runner := Runner()),
-                     background=False, github=lambda token: {"login": "x"}, probe=lambda url: "ready",
+                     background=False, github=lambda token, repos: {"login": "x"}, probe=lambda url: "ready",
                      http=eso(runner, lambda url, body, tok, method: calls.append((method, url.rsplit("/", 1)[1],
                                                                        body.get("path"), body.get("name"))) or 200))
     h.approve(h.propose("install_ergon", ["acme/shop"], 1)["plan_id"], "pat@example", engine="box", github_token=TOKEN)
@@ -753,7 +753,7 @@ def _sero_helper(tmp_path, sent):
     runner = Runner()  # External Secrets puts each synced value in its Secret (eso)
     return setup.Helper(settings(tmp_path, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
                                  sero_namespace="ergon"), setup.Store(tmp_path / "state", Clock()), runner=runner,
-                        background=False, github=lambda token: {"login": "x"}, probe=lambda url: "ready",
+                        background=False, github=lambda token, repos: {"login": "x"}, probe=lambda url: "ready",
                         http=eso(runner, lambda url, body, tok, method:
                                  sent.append((method, url.rsplit("/", 1)[1], body)) or 200))
 
@@ -804,7 +804,7 @@ def test_no_plan_is_proposed_or_approved_while_another_runs(tmp_path):
             return super().__call__(argv, stdin, env)
 
     h = setup.Helper(settings(tmp_path), setup.Store(tmp_path / "state", Clock()), runner=Blocking(),
-                     github=lambda token: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
+                     github=lambda token, repos: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
     h.approve(h.propose("install_ergon", ["acme/shop"], 2)["plan_id"], "a@b", github_token=TOKEN, engine="claude")
     done = next(iter(h.store.read()["plans"]))
     text = setup_serve.plan_page(h, done, None, True).decode()
@@ -848,14 +848,14 @@ def test_a_plan_that_no_longer_fits_the_record_stops(helper):
 
 def test_a_restart_fails_a_plan_left_running_so_it_blocks_nothing(tmp_path):
     store = setup.Store(tmp_path / "state", Clock())
-    h = setup.Helper(settings(tmp_path), store, runner=Runner(), github=lambda token: {"login": "x"},
+    h = setup.Helper(settings(tmp_path), store, runner=Runner(), github=lambda token, repos: {"login": "x"},
                      background=False, probe=lambda url: "ready")
     pid = h.propose("install_ergon", ["acme/shop"])["plan_id"]
     with store.lock:
         data = store.read()
         data["plans"][pid]["state"] = setup.RUNNING
         store.write(data)
-    again = setup.Helper(settings(tmp_path), store, runner=Runner(), github=lambda token: {"login": "x"},
+    again = setup.Helper(settings(tmp_path), store, runner=Runner(), github=lambda token, repos: {"login": "x"},
                          background=False, probe=lambda url: "ready")
     assert again.plan_status(pid)["state"] == setup.FAILED
     again.propose("install_ergon", ["acme/shop"])  # not blocked
@@ -864,7 +864,7 @@ def test_a_restart_fails_a_plan_left_running_so_it_blocks_nothing(tmp_path):
 def test_with_a_sign_in_a_plan_stores_the_client_secret_for_ergon_serve(tmp_path):
     runner = RenderingRunner()
     h = setup.Helper(oidc_settings(tmp_path), setup.Store(tmp_path / "state", Clock()), runner=runner,
-                     github=lambda token: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
+                     github=lambda token, repos: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
     pid = h.propose("install_ergon", ["acme/shop"], 1)["plan_id"]
     assert h.approve(pid, "a@b", github_token=TOKEN, engine="box")["state"] == setup.DONE
     put = [json.loads(stdin) for argv, stdin, _ in runner.calls if argv[:3] == ["kubectl", "apply", "-f"] and stdin
@@ -1046,7 +1046,7 @@ def test_with_sero_a_new_token_waits_until_the_cluster_secret_holds_it(tmp_path,
     h = setup.Helper(settings(tmp_path, sero_url="http://sero-lane:8089", sero_token_file=str(token_file),
                               sero_namespace="ergon", sero_person="p@example"),
                      setup.Store(tmp_path / "state", Clock()), runner=runner, background=False,
-                     github=lambda token: {"login": "x"}, probe=lambda url: "ready", http=lane)
+                     github=lambda token, repos: {"login": "x"}, probe=lambda url: "ready", http=lane)
     looks = []
     real = setup.secret_value
 
@@ -1149,3 +1149,106 @@ def test_a_plan_stopped_with_an_external_secret_at_a_minute_puts_it_back_next_ti
     syncs.clear()
     h.approve(h.propose("change_repos", ["acme/other"])["plan_id"], "p@example")
     assert syncs[0] == ("ergon-github", "1h") and h.store.read()["sero_fast"] == {}
+
+
+# -- a GitHub token is checked against the plan's repos before it is stored --------------------------
+
+@pytest.fixture
+def github_api(monkeypatch):
+    """A stand-in api.github.com: `scopes` (None sends no header, as for a fine-grained token) and
+    `repos`, name to private, for the repos the token can see."""
+    class Api:
+        scopes: str | None = "repo"
+        repos: dict = {"acme/shop": True}
+        status = 200
+        asked: list = []
+
+    api = Api()
+    api.asked = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            api.asked.append(self.path)
+            name = self.path.removeprefix("/repos/")
+            code, body = 200, {"login": "reviewer-bot"}
+            if self.path != "/user":
+                code, body = (200, {"private": api.repos[name]}) if name in api.repos else (404, {})
+                code = api.status if api.status != 200 else code
+            self.send_response(code)
+            if api.scopes is not None:
+                self.send_header("X-OAuth-Scopes", api.scopes)
+            self.end_headers()
+            self.wfile.write(json.dumps(body).encode())
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setattr(setup, "GITHUB_API", f"http://127.0.0.1:{srv.server_port}")
+    yield api
+    srv.shutdown()
+    srv.server_close()
+
+
+@pytest.mark.parametrize("scopes, repos, why", [
+    ("read:packages", {}, r"can't work on acme/shop: it has no repo scope \(it has: read:packages\)"),
+    ("read:packages", {"acme/shop": False}, "no repo scope"),  # it reads a public repo, but can't post there
+    ("", {"acme/shop": False}, r"it has: none"),
+    ("public_repo", {"acme/shop": True}, "no repo scope"),
+    ("repo", {}, "can't see acme/shop"),
+    (None, {}, "can't see acme/shop"),  # fine-grained
+])
+def test_a_token_that_cannot_work_on_the_repo_is_refused_and_nothing_is_stored(helper, github_api, scopes, repos, why):
+    helper.github_check = setup._github_check
+    github_api.scopes, github_api.repos = scopes, repos
+    pid = helper.propose("install_ergon", by="chat")["plan_id"]
+    with pytest.raises(setup.SetupError, match=why) as e:
+        helper.approve(pid, "a@b", repos="acme/shop", developers="1", engine="box", github_token=TOKEN)
+    assert TOKEN not in str(e.value)
+    assert not helper.runner_calls and helper.plan_status(pid)["state"] == setup.WAITING
+    github_api.scopes, github_api.repos = "repo, read:org", {"acme/shop": True}
+    assert helper.approve(pid, "a@b", repos="acme/shop", developers="1", engine="box",
+                          github_token=TOKEN)["state"] == setup.DONE
+
+
+@pytest.mark.parametrize("scopes, private", [("repo", True), ("public_repo", False), (None, True)])
+def test_a_token_that_can_work_on_the_repo_is_taken(github_api, scopes, private):
+    github_api.scopes, github_api.repos = scopes, {"acme/shop": private}
+    assert setup._github_check(TOKEN, ["acme/shop"]) == {"login": "reviewer-bot"}
+
+
+def test_a_repo_check_github_cannot_answer_refuses_the_token_and_says_so(github_api):
+    github_api.status = 503
+    with pytest.raises(setup.SetupError, match="GitHub answered 503 when checking that the token can see acme/shop"):
+        setup._github_check(TOKEN, ["acme/shop"])
+
+
+def test_the_repos_checked_are_the_ones_the_set_will_have(helper, github_api):
+    helper.github_check = setup._github_check
+    github_api.repos = {"acme/shop": True, "acme/api": True}
+    helper.approve(helper.propose("install_ergon", ["acme/shop"], 1)["plan_id"], "a@b", engine="box", github_token=TOKEN)
+    github_api.asked.clear()
+    helper.approve(helper.propose("add_developers", None, 1)["plan_id"], "a@b", github_token=TOKEN)
+    assert github_api.asked == ["/user", "/repos/acme/shop"]  # the installed repo stays
+    github_api.asked.clear()
+    helper.approve(helper.propose("change_repos", ["acme/api"])["plan_id"], "a@b", github_token=TOKEN)
+    assert github_api.asked == ["/user", "/repos/acme/api"]  # the old one goes
+
+
+def test_the_page_says_a_refused_token_used_up_the_code(helper, github_api, caplog):
+    caplog.set_level("WARNING")
+    helper.github_check = setup._github_check
+    github_api.scopes, github_api.repos = "read:packages", {}
+    server = setup_serve.make_server(helper, "127.0.0.1", 0, token="chat-token")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        pid = helper.propose("install_ergon", ["acme/shop"])["plan_id"]
+        form = urllib.parse.urlencode({"engine": "box", "github_token": TOKEN, "code": caplog.records[-1].args[0]}).encode()
+        status, _, body = call(f"http://127.0.0.1:{server.server_address[1]}/work/setup/plans/{pid}/approve", form,
+                               {"Origin": ORIGIN})
+        assert status == 400 and b"no repo scope" in body and TOKEN.encode() not in body
+        assert b"Your one-time code is used up; the log shows a new one." in body and b"<form" in body
+    finally:
+        server.shutdown()
+        server.server_close()
