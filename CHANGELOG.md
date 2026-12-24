@@ -112,13 +112,12 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 - The Fates' tool servers start with ergon's own Python unless `[fates] python` names another. A bare
   `python3` often lacks the `mcp` package, which left a seat with no command tool.
-- ergon pins daedalus 0.19.1 (was 0.18.0) and kobo 0.3.137 (was 0.3.86). No set or bundle
 - ergon pins cabal 0.9.0 (was 0.7.1) and techne 0.22.0 (was 0.20.0). A set can cap a pull request's review
   rounds with `[cabal.review.rounds] max`. cabal won't merge a pull request whose closing keyword names no
   open issue (`check_closing`, on by default). Prudence gets every pre-pass report. cabal won't start if a
   repo's `concordance_seat` isn't one of its `seats`. It updates its database when it first starts, so back up
   `~/.ergon/<set>` before you upgrade a set you want to keep.
-- ergon pins daedalus 0.19.1 (was 0.18.0) and kobo 0.3.137 (was 0.3.86) (issue 89). No set or bundle
+- ergon pins daedalus 0.19.1 (was 0.18.0) and kobo 0.3.137 (was 0.3.86). No set or bundle
   change is needed. An agent on a LiteLLM model can now open tools on demand (`tools.defer_over` in its
   bundle), which is off unless you set it.
 - The wright image's pi is 1.11.0, up from 1.10.0 (with minimatch 11.0.13 and semver 7.8.6); a pi wright on it passed a
