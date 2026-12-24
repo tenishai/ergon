@@ -48,13 +48,9 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   checked against the provider's keys; the cookie is signed with ergon's own key. A review request
   records who asked, and every write logs it. For now anyone the provider signs in may use every
   tool. Set `ERGON_SERVE_OIDC_ISSUER` to turn it on, with `ERGON_SERVE_OIDC_CLIENT_SECRET`,
-  `ERGON_SERVE_PUBLIC_URL` and `ERGON_SERVE_SESSION_KEY`. A rendered set doesn't pass these yet. The
+  `ERGON_SERVE_PUBLIC_URL` and `ERGON_SERVE_SESSION_KEY`; in a rendered set, the `[serve]` keys above. The
   shared `ERGON_SERVE_TOKEN` still works. The JSON and the MCP server also answer under `/work`
   (`/work/api`, `/work/mcp`).
-  `ERGON_SERVE_PUBLIC_URL` and `ERGON_SERVE_SESSION_KEY`; in a rendered set, the `[serve]` keys below. The
-  `ERGON_SERVE_PUBLIC_URL` and `ERGON_SERVE_SESSION_KEY`; in a rendered set, the `[serve]` keys above. The
-  shared `ERGON_SERVE_TOKEN` still works. Every door also answers under `/work` (`/work/api`,
-  `/work/mcp`).
 - The README describes the wrights and the primus beside the Fates, and the guide has a page on the
   wrights.
 
