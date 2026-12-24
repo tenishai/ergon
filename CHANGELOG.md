@@ -37,8 +37,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   egress to cabal, the API server and `egress-proxy`, and its token from `[serve] token_secret`.
   `ergon serve --bind-all` loads a set whose seats bind every interface, as rendered seats do.
 - **`ergon render` passes the sign-in** to a rendered `ergon serve`. The new `[serve]` keys are
-  `oidc_issuer`, `oidc_internal_url` (the provider as a Service in the cluster, which the pod may
-  reach on its port only), `oidc_client_id` (default `ergon`), `oidc_secret` (a file holding the
+  `oidc_issuer`, `oidc_internal_url` (the provider as a Service in another namespace, written
+  with the provider pod's port; the pod may reach that namespace on that port only), `oidc_client_id` (default `ergon`), `oidc_secret` (a file holding the
   client secret), `oidc_audiences` and `public_url`. `ergon apply` makes the Work page's session key
   once and never replaces it. With a sign-in, `token_secret` is optional.
 - **Sign-in for `ergon serve`** through an OpenID Connect provider such as bento's Dex (issues 48
@@ -52,6 +52,7 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   shared `ERGON_SERVE_TOKEN` still works. The JSON and the MCP server also answer under `/work`
   (`/work/api`, `/work/mcp`).
   `ERGON_SERVE_PUBLIC_URL` and `ERGON_SERVE_SESSION_KEY`; in a rendered set, the `[serve]` keys below. The
+  `ERGON_SERVE_PUBLIC_URL` and `ERGON_SERVE_SESSION_KEY`; in a rendered set, the `[serve]` keys above. The
   shared `ERGON_SERVE_TOKEN` still works. Every door also answers under `/work` (`/work/api`,
   `/work/mcp`).
 - The README describes the wrights and the primus beside the Fates, and the guide has a page on the
@@ -59,6 +60,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Changed
 
+- The wright image's pi is 1.11.0, up from 1.10.0 (PR 56, with minimatch
+  11.0.13); a pi wright on it passed a live task.
 - A rendered Claude Code Fate's config dir is scrubbed of anything Claude Code would load: down to
   the login when the seat starts, and, in a set whose `[cabal.review]` has a `prepare_command`, its
   `CLAUDE.md`, settings, hooks, plugins and skills before each review. A review that took over a

@@ -20,8 +20,9 @@ running it; this page is the map for people working on it.
 | dex | Sign-in, when `ROOM_URL` is set |
 | Traefik | Port 80 (or 443 with sign-in) to kobo |
 
-Versions are pinned in `env.sh` (at `99effc1`: k3s v1.36.3, cabal v0.7.1, liminal v0.12.0, techne
-v0.21.0, sero v0.1.5, bab v0.4.37, kobo v0.3.111, daedalus v0.16.1, gojira v1.10.3), and must match
+Versions are pinned in `env.sh` (at `e7f8d5f`: cabal v0.7.1, liminal v0.12.0, techne v0.21.0, sero
+v0.1.5, bab v0.4.45, kobo v0.3.120, daedalus v0.18.0, gojira v1.10.3; k3s v1.36.3 is in
+`box/Dockerfile`), and must match
 `suite/Dockerfile` and `docs/building.md`; `tests/check-versions.sh` fails when they differ.
 
 ## How it boots

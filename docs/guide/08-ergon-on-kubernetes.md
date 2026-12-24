@@ -49,7 +49,7 @@ What render writes:
 | `20-seat-<name>.yaml` | Deployment, Service, NetworkPolicy (and ConfigMap for a wright) | One pod per seat, reachable only from cabal |
 | `25-register-job.yaml` | Job | Registers each seat in cabal (`cbl persona graduate`), skipping one already registered at its address |
 | `30-runner.yaml` | Namespace, NetworkPolicy, ServiceAccount, Role, RoleBinding, ConfigMap, ValidatingAdmissionPolicy and its binding | Prudence's runner pods, with `[fates] runner = "pod"`; the ConfigMap is her runner client |
-| `40-serve.yaml` | ServiceAccount, Role, RoleBinding, Service, Deployment | `ergon serve` on port 8090 (the Work page or its JSON at `/work`, only the JSON at `/work/api`, and MCP at `/mcp` and `/work/mcp`), when the set file has a `[serve]` table. Its token is the Secret `<set>-serve`, from `[serve] token_secret`; its Role may only get and list pods in the namespace; it reaches cabal, the API server, DNS (open to every pod), and GitHub through `egress-proxy` |
+| `40-serve.yaml` | ServiceAccount, Role, RoleBinding, Service, Deployment | `ergon serve` on port 8090 (the Work page or its JSON at `/work`, only the JSON at `/work/api`, and MCP at `/mcp` and `/work/mcp`), when the set file has a `[serve]` table. Its token is the Secret `<set>-serve`, from `[serve] token_secret`, and with a sign-in (`[serve] oidc_issuer`) its client secret and session key are `<set>-serve-oidc` and `<set>-serve-session`; its Role may only get and list pods in the namespace; it reaches cabal, the API server, DNS (open to every pod), GitHub through `egress-proxy`, and with a sign-in, the provider's namespace on its port |
 
 The files name the Secrets they need but never hold a value, so they are safe to print or commit.
 `ergon render` lists the Secrets and where each comes from.
@@ -66,7 +66,7 @@ ERGON_KUBECTL="docker exec -i <k3s container> kubectl" \
 - It creates the Secrets from their sources on this host: the GitHub token from the set's secrets
   dir, each model key from its `key_file` and each wright's push key, passed to kubectl on stdin
   and never printed. A Secret whose source isn't on this host but already exists is kept. cabal's
-  master key is made once.
+  master key is made once, and so is the Work page's session key with a sign-in.
 - If the set is running and something would change, it refuses while tasks run (exit 75):
   `--drain` stops cabal taking new work and waits, `--force` goes ahead and the tasks fail.
 - Files go in name order, network policies before the workloads they cover. A Job runs again only

@@ -261,7 +261,8 @@ class ServeConfig:
 
 _SERVE_KEYS = ("review_repos", "max_open_reviews", "max_reviews_per_day", "token_secret", "oidc_issuer",
                "oidc_internal_url", "oidc_client_id", "oidc_secret", "oidc_audiences", "public_url")
-_HTTP_URL = re.compile(r"^https?://[^\s/?#]+(/[^\s?#]*)?$")
+#: http(s)://host[:port][/path]: no user or password, no query or fragment, a port from 1 to 65535.
+_HTTP_URL = re.compile(r"https?://(?P<host>[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:(?P<port>\d{1,5}))?(/[^\s?#@]*)?")
 _OWNER_REPO = re.compile(r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")
 
 
@@ -289,9 +290,15 @@ def _serve_table(raw: dict) -> ServeConfig:
     urls = {}
     for key in ("oidc_issuer", "oidc_internal_url", "public_url"):
         v = table.get(key)
-        if v is not None and (not isinstance(v, str) or not _HTTP_URL.match(v)):
-            raise ConfigError(f"[serve] {key} must be an http or https URL with no query, got {v!r}")
+        m = _HTTP_URL.fullmatch(v) if isinstance(v, str) else None
+        if v is not None and (m is None or (m["port"] is not None and not 1 <= int(m["port"]) <= 65535)):
+            # The value isn't echoed: a URL can carry a password.
+            raise ConfigError(f"[serve] {key} must be an http or https URL with no user, password, query or "
+                              "fragment, and a port from 1 to 65535")
         urls[key] = v.rstrip("/") if v else None
+    if urls["public_url"] is not None and not urls["public_url"].endswith("/work"):
+        raise ConfigError("[serve] public_url must be the Work page's address, ending in /work "
+                          "(the sign-in's callback is /work/auth/callback on it)")
     client_id = table.get("oidc_client_id", "ergon")
     if not isinstance(client_id, str) or not _SECRET_NAME.match(client_id):
         raise ConfigError(f"[serve] oidc_client_id must be a plain name, got {client_id!r}")

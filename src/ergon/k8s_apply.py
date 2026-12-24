@@ -12,7 +12,9 @@ The order is the design's:
 3. Secrets: each one is created or updated from its source, its value passed to kubectl on
    stdin and never through argv or ergon's output (knowledge 6838). A Secret whose source isn't
    on this host but which already exists is left as it is. cabal's master key is made once and
-   never replaced: cabal couldn't decrypt what it stored with the old one.
+   never replaced: cabal couldn't decrypt what it stored with the old one. With a sign-in, so is
+   the Work page's session key (`<set>-serve-session`); one that exists without its `key` is
+   refused.
 4. A Job runs again only when something else changed, its own spec
    changed or it hasn't completed: the render Job rewrites the Fates that seats read. Such a Job
    is deleted first, since a Job can't be changed in place. Then every file is applied in name
@@ -33,6 +35,7 @@ import dataclasses
 import json
 import logging
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -131,6 +134,17 @@ def exists(k: Kubectl, ns: str, obj: str) -> bool:
     if r.returncode != 0:
         raise ApplyError(f"can't tell whether {obj} exists in {ns}: {_text(r.stderr)[-300:]}", EX_TEMPFAIL)
     return bool(_text(r.stdout))
+
+
+def secret_has(k: Kubectl, ns: str, name: str, key: str) -> bool:
+    """Whether Secret `name` holds a non-empty `key`. The template prints only "yes", so the
+    value never reaches ergon."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", key):
+        raise ValueError(f"not a Secret key: {key!r}")
+    r = k.run("-n", ns, "get", f"secret/{name}", "-o", f"go-template={{{{if index .data \"{key}\"}}}}yes{{{{end}}}}")
+    if r.returncode != 0:
+        raise ApplyError(f"can't read secret {name} in {ns}: {_text(r.stderr)[-300:]}", EX_TEMPFAIL)
+    return _text(r.stdout) == "yes"
 
 
 def _text(b: bytes | str | None) -> str:
@@ -359,6 +373,9 @@ def apply_secrets(k: Kubectl, s: Set, r: Render) -> None:
         if name in (f"{s.name}-cabal", serve_session_secret(s)):
             cabal_key = name == f"{s.name}-cabal"
             what = "cabal's master key" if cabal_key else "the Work page's session key"
+            if found and not cabal_key and not secret_has(k, r.ns, name, key):
+                raise ApplyError(f"secret {name} exists but holds no {key!r}; delete it and apply again, "
+                                 "and ergon makes a new one", 78)
             if found:
                 print(f"ergon: secret {name}: kept ({what} is never replaced)")
             else:

@@ -132,7 +132,9 @@ def test_serve_may_reach_the_providers_namespace_on_its_port_only(tmp_path, rele
 
 
 @pytest.mark.parametrize("internal", [None, "https://box.example:8443/dex", "http://10.0.0.5:5556/dex",
-                                      "http://dex.svc.cluster.local:5556"])
+                                      "http://dex.svc.cluster.local:5556", "http://dex.kobo.svc/dex",
+                                      "https://dex.kobo.svc:5556/dex", "http://dex.kobo.svc:0/dex",
+                                      "http://dex.kobo.svc:70000/dex", "http://u:p@dex.kobo.svc:5556/dex"])
 def test_a_rendered_signin_needs_the_provider_as_a_service(tmp_path, release, home, internal):
     extra = SIGNIN.replace('oidc_internal_url = "http://dex.kobo.svc.cluster.local:5556/dex"\n',
                            f'oidc_internal_url = "{internal}"\n' if internal else "")
@@ -140,12 +142,19 @@ def test_a_rendered_signin_needs_the_provider_as_a_service(tmp_path, release, ho
         Render(load(set_file(tmp_path, release, extra=extra)), "fates")
 
 
-def test_the_providers_port_defaults_by_scheme():
+def test_the_provider_service_needs_http_and_a_port():
     from ergon.k8s import provider_service
     assert provider_service("http://dex.kobo.svc:5556/dex") == ("kobo", 5556)
-    assert provider_service("http://dex.kobo.svc/dex") == ("kobo", 80)
-    assert provider_service("https://dex.kobo.svc.cluster.local") == ("kobo", 443)
-    assert provider_service("http://dex.kobo.example.com/dex") is None
+    assert provider_service("http://dex.kobo.svc.cluster.local:5556") == ("kobo", 5556)
+    for bad in ("http://dex.kobo.svc/dex", "https://dex.kobo.svc:5556", "http://dex.kobo.example.com:5556/dex",
+                "http://dex.kobo.svc:5556/dex\n", "http://dex.kobo.svc:5556/a@b"):
+        assert provider_service(bad) is None
+
+
+def test_the_provider_cant_be_in_the_sets_own_namespace(tmp_path, release, home):
+    extra = SIGNIN.replace("dex.kobo.svc", "dex.fates.svc")
+    with pytest.raises(ConfigError, match="own namespace"):
+        Render(load(set_file(tmp_path, release, extra=extra)), "fates")
 
 
 def test_apply_fills_the_client_secret_and_makes_the_session_key_once(tmp_path, release, home, capsys):
@@ -169,10 +178,25 @@ def test_apply_fills_the_client_secret_and_makes_the_session_key_once(tmp_path, 
     k8s_apply.apply_secrets(k, s, r)
     made = puts(k)
     assert "client-secret" in made["fates-serve-oidc"] and len(made["fates-serve-session"]["key"]) >= 44
-    k = FakeKubectl(secrets=others | {"fates-serve-session"})
+    class Holding(FakeKubectl):
+        def __init__(self, has, **kw):
+            super().__init__(**kw)
+            self.has = has
+
+        def _answer(self, args, stdin):
+            if any(str(a).startswith("go-template=") for a in args):
+                assert "{{if index .data \"key\"}}yes{{end}}" in args[-1]
+                return 0, "yes" if self.has else ""
+            return super()._answer(args, stdin)
+
+    k = Holding(True, secrets=others | {"fates-serve-session"})
     k8s_apply.apply_secrets(k, s, r)
     assert "fates-serve-session" not in puts(k)
     assert "kept (the Work page's session key is never replaced)" in capsys.readouterr().out
+    k = Holding(False, secrets=others | {"fates-serve-session"})
+    with pytest.raises(k8s_apply.ApplyError, match="holds no 'key'") as e:
+        k8s_apply.apply_secrets(k, s, r)
+    assert e.value.code == 78
 
 
 @pytest.mark.parametrize("table,match", [
@@ -185,9 +209,22 @@ def test_apply_fills_the_client_secret_and_makes_the_session_key_once(tmp_path, 
     ('oidc_issuer = "https://b/dex"\noidc_secret = "../x"\npublic_url = "https://b/work"', "oidc_secret"),
     ('oidc_issuer = "https://b/dex"\noidc_secret = "x"\npublic_url = "https://b/work"\noidc_audiences = "ergon"',
      "oidc_audiences"),
+    ('oidc_issuer = "https://b/dex"\noidc_secret = "x"\npublic_url = "https://b/"', "ending in /work"),
+    ('oidc_issuer = "https://b/dex"\noidc_secret = "x"\npublic_url = "https://b/workshop"', "ending in /work"),
+    ('oidc_issuer = "https://user:pw@b/dex"', "no user, password"),
+    ('oidc_issuer = "https://b:0/dex"', "port from 1 to 65535"),
+    ('oidc_issuer = "https://b:65536/dex"', "port from 1 to 65535"),
+    ('oidc_issuer = "https://b/dex#x"', "fragment"),
 ])
 def test_the_signin_keys_are_checked(table, match):
     from ergon.config import _serve_table
     import tomllib
-    with pytest.raises(ConfigError, match=match):
+    with pytest.raises(ConfigError, match=match) as e:
         _serve_table({"serve": tomllib.loads(table)})
+    assert "pw@" not in str(e.value)
+
+
+def test_a_url_with_a_trailing_newline_is_refused():
+    from ergon.config import _serve_table
+    with pytest.raises(ConfigError):
+        _serve_table({"serve": {"oidc_issuer": "https://b/dex\n", "oidc_secret": "x", "public_url": "https://b/work"}})

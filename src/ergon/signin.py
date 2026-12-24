@@ -137,10 +137,15 @@ class SignIn:
 
     # -- the provider ---------------------------------------------------------------------
     def _inside(self, url: str) -> str:
-        """The provider's URL as this server reaches it."""
-        if self.internal_url and url.startswith(self.issuer):
+        """The provider's URL as this server reaches it. With an internal URL, every endpoint must
+        sit under the issuer (the issuer itself, or the issuer and a "/"): one elsewhere can't be
+        reached through it, and the pod has no other way to the provider."""
+        if not self.internal_url:
+            return url
+        if url == self.issuer or url.startswith(self.issuer + "/"):
             return self.internal_url + url[len(self.issuer):]
-        return url
+        raise ProviderError("the provider names an endpoint outside its issuer, which "
+                            "ERGON_SERVE_OIDC_INTERNAL_URL can't reach")
 
     def discovery(self) -> dict[str, Any]:
         if self._meta is None:
