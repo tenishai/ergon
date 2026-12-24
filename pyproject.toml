@@ -25,8 +25,8 @@ dependencies = [
     "joserfc==1.8.0",
     # Imported directly: the setup helper makes push keys with cryptography (joserfc brings it
     # too), and render and the helper read and write YAML (daedalus brings PyYAML too).
-    "cryptography>=42",
-    "pyyaml>=6",
+    "cryptography==51.0.1",
+    "pyyaml==6.0.5",
 ]
 
 [project.optional-dependencies]
