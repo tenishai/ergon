@@ -307,8 +307,9 @@ def bento_next_steps(b: BentoAnswers, set_path: Path) -> str:
     who = f"{b.reviewer}'s" if b.post else "a reviewer account's"
     return "\n".join([
         f"ergon: wrote {set_path}", "", "Next (docs/guide/11-first-install.md has the detail):",
-        f"  1. Put {who} GitHub token in {token} (mode 600): pull requests and issues read/write,",
-        "     contents read, on each watched repo.",
+        f"  1. Put {who} GitHub token in {token} (mode 600): classic with repo scope,",
+        "     or, for an organization's repos the account is a member of, fine-grained with pull requests",
+        "     and issues read/write and contents read.",
         '  2. export ERGON_KUBECTL="docker exec -i bento kubectl"',
         f"  3. ergon render {set_path} --profile fates -o rendered",
         f"  4. ergon apply {set_path} rendered --profile fates",

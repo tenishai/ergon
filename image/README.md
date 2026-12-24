@@ -5,8 +5,8 @@ container. Label a pull request and it reviews it:
 
 1. **Constance** checks that each claim agrees everywhere it appears.
 2. **Temperance** checks that what the diff claims is true.
-3. **Prudence** reviews the code, with both reports in her brief, and posts her
-   review on the pull request.
+3. **Prudence** reviews the code, with their reports in her brief (only Temperance's when
+   the image carries a cabal before 0.9.0), and posts her review on the pull request.
 
 Each Fate keeps its own memory between reviews. Nothing merges: you merge once Prudence has
 approved the head you're merging.
@@ -21,7 +21,8 @@ in one volume.
 - A Claude subscription (Pro or Max). The Fates run on Claude Code. You log the container
   in once.
 - A GitHub token on the reviewer account, `prudence-tenishai`. A maintainer makes one per
-  person while logged in as that account:
+  person while logged in as that account: classic with `repo` scope, or, for an organization's repos
+  the account is a member of, fine-grained with:
   - **Repositories:** the tenishai repos you want reviewed. Add `tenishai/agents` only if
     `FATES_AGENTS` names one of its releases (it is cloned, and it is private).
   - **Permissions:** **Pull requests: read and write**, **Issues: read and write** (the
@@ -91,7 +92,8 @@ Claude Code login, and the container's environment, including `GH_TOKEN` as pass
 `docker run`. A pull request they review is untrusted input, and all three Fates run commands
 on it: Constance and Temperance a fixed list (git, grep, cat, python3 and the like), Prudence
 any, including the project's tests. Those commands run as a second user, `runner`, on a copy
-of the checkout, and `runner` can read none of that. With `FATES_AGENTS` set to v0.1.4 or
+of the checkout, and `runner` can read none of that. The three
+seats share that one user, so code run for one could read or change another's copy. With `FATES_AGENTS` set to v0.1.4 or
 older, only Prudence's do.
 
 The Fates themselves still share the first user, so don't lean on this alone: give the token

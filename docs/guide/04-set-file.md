@@ -64,6 +64,9 @@ engine = "claude-code"
 config = "claude-config"            # CLAUDE.md, settings.json, hooks/ copied into the set's config dir
 ```
 
+`--prepass-dir` needs agents v0.1.5 or later: an older `fates-dispatch.sh` refuses it, so every review
+would fail. Leave it out for an older checkout. It takes effect from cabal 0.9.0.
+
 ## Tables and keys
 
 ### `[set]`

@@ -8,8 +8,8 @@ that repo.
 
 | Seat | Kind | Checks | Can run |
 |---|---|---|---|
-| **Constance** | prepass | Every claim the PR makes agrees everywhere it appears (docs, comments, code) | A fixed read-only list: git, grep, cat, python3 and the like, through the same runner |
-| **Temperance** | prepass | What the diff claims is true: the assertions it adds, the behaviour it describes | The same read-only list |
+| **Constance** | prepass | Every claim the PR makes agrees everywhere it appears (docs, comments, code) | A fixed read-only list: git, grep, cat, python3 and the like, through the runner when `[fates] runner` is set, else as the seat's own user |
+| **Temperance** | prepass | What the diff claims is true: the assertions it adds, the behaviour it describes | The same list, the same way |
 | **Prudence** | github_review | The code itself. She gets the prepass seats' reports in her brief and posts a tiered review on the PR | With `[fates] runner` set, anything, including the project's tests, through a runner identity with no credentials; with none, no commands |
 
 ## A round, step by step
@@ -18,7 +18,7 @@ The seats run one at a time, in the order `[cabal.review] seats_default` lists t
 own `seats`). cabal's default is Temperance, then Prudence. The example set file in
 [11 First install](11-first-install.md), `ergon init` and the Fates image put Constance first, so
 Temperance is the last prepass seat. With `--prepass-dir "{prepass_dir}"` in `prepare_command`, as
-those three write it, Prudence gets both reports. Without it, or on a cabal before 0.9.0, she gets only
+those three write it, and cabal 0.9.0 or later, Prudence gets both reports. Without either she gets only
 the last one; the image leaves it out when `FATES_AGENTS` names v0.1.4 or older. That is the order drawn here:
 
 ```mermaid

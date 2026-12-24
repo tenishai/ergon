@@ -309,9 +309,9 @@ def claude_dir(state: StateDir, seat: str) -> Path:
     return state.home(seat) / "claude"
 
 
-# A Fate reads untrusted pull requests and can write files (Constance's and Temperance's exec
-# lists take python3, sed and find), and its config dir must stay writable, because Claude Code
-# rewrites its login there. daedalus loads the user settings from that dir
+# A Fate reads untrusted pull requests, and its checks can write files as the seat itself when no
+# runner is set, or when the agents release is too old for one (python3, sed and find). Its config
+# dir must stay writable, because Claude Code rewrites its login there. daedalus loads the user settings from that dir
 # (setting_sources=["user"]), so a review that took over a seat could plant instructions,
 # settings or hooks for its later reviews. A rendered seat carries none of its own (a set's
 # [claude_code] config isn't rendered), so anything Claude Code would load there was put there

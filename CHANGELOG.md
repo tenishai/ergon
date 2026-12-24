@@ -15,6 +15,14 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 - **A Fate's mistyped `<SEAT>_RUNNER` or `<SEAT>_COMMANDS` refuses every command** (agents pull request 329).
   Before, the seat ran its checks as its own user, or could run any program.
 
+### Upgrading
+
+- **If someone else applies your set's cluster-scoped part** (`ergon apply --namespaced-only`), have them
+  render and apply it again. The old admission policy allows only `runner-prudence`, so Constance's and
+  Temperance's runner pods would be refused. A full `ergon apply` does this itself.
+- `ergon apply` deletes nothing, so with `runner = "pod"` the old Role `runner`, RoleBinding
+  `prudence-runner` and ConfigMap `<set>-runner-client` stay. Nothing uses them; you can delete them.
+
 ### Added
 
 - **Prudence gets every pre-pass report, not only the last one**, in the sets ergon writes
@@ -109,6 +117,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Changed
 
+- The Fates' tool servers start with ergon's own Python unless `[fates] python` names another. A bare
+  `python3` often lacks the `mcp` package, which left a seat with no command tool.
 - ergon pins daedalus 0.19.1 (was 0.18.0) and kobo 0.3.137 (was 0.3.86) (issue 89). No set or bundle
   change is needed. An agent on a LiteLLM model can now open tools on demand (`tools.defer_over` in its
   bundle), which is off unless you set it.
