@@ -87,7 +87,7 @@ account that is only a collaborator on the repos.
   it, or no `Origin` and `Sec-Fetch-Site: same-origin`. A request with neither header is refused,
   because a browser sends one of them with every form. With sign-in it also needs a form token bound to the person's
   session and the plan. With no sign-in it needs the one-time code the helper writes to its log
-  (`kubectl -n ergon-setup logs deploy/ergon-setup`); the code changes after each use.
+  (the page shows the command that reads it); the code changes after each use.
 - **Pages** escape everything they show and carry a Content-Security-Policy with no script at all.
 
 The helper and `ergon serve` use separate sign-in cookies and session audiences, so one's sign-in

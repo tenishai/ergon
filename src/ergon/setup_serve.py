@@ -202,6 +202,10 @@ def home_page(helper: Helper, who: str | None) -> bytes:
     return page("ergon setup", body)
 
 
+#: Prints the newest one-time code. The log's start line says "one-time code" too, so match Code's own line.
+CODE_COMMAND = "docker exec bento kubectl -n ergon-setup logs deploy/ergon-setup | grep 'page is' | tail -1"
+
+
 def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: bool, error: str = "") -> bytes | None:
     data = helper.store.read()
     p = data["plans"].get(plan_id)
@@ -269,7 +273,9 @@ def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: b
                    + (", and their values in sero" if helper.s.sero_url else "") + "</label></p>")
     if need_code:
         fields += ("<label for=code>One-time code, from the helper's log</label>"
-                   "<input type=text id=code name=code autocomplete=off required>")
+                   "<input type=text id=code name=code autocomplete=off required>"
+                   "<p class=note>To read it, run this on the machine that runs bento:</p>"
+                   f"<pre>{E(CODE_COMMAND)}</pre>")
     body += (f"<form method=post action='{PREFIX}/plans/{E(plan_id)}/approve'>{fields}"
              + (f"<input type=hidden name=form_token value='{E(form_token)}'>" if form_token else "")
              + "<button type=submit>Approve</button></form>")

@@ -32,7 +32,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   On a box with sign-in, the set's `ergon serve` gets the same sign-in, so Chat's tools and the
   Work page take the person's own token. A GitHub token is checked against every repo of the plan before
   it is stored: one that can't see a repo, or a classic one with no `repo` scope (`public_repo` is
-  enough for a public repo), is refused with the reason. See `docs/setup-helper.md`.
+  enough for a public repo), is refused with the reason. On a box with no sign-in the page asks for a
+  one-time code, and shows the command that prints it. See `docs/setup-helper.md`.
 - `ergon render --cluster-scoped` prints only a set's namespaces and admission policy, for whoever
   holds cluster rights; `ergon apply --namespaced-only` puts in the rest, so a namespaced
   ServiceAccount can apply a set.
