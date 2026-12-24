@@ -3,10 +3,13 @@
 
 Both doors call `build()`, so the Work page and a chat can't disagree about what is in flight. A
 browser at `/work` gets the page (workpage.py); anything that doesn't ask for HTML gets the JSON.
-Nothing is stored: every request reads the sources afresh.
+Nothing is cached but GitHub's answers: every request reads the sources afresh.
 
 - cabal (the set's own, with the operator login in the set's cabal home): review runs, running
-  tasks, tasks waiting on a question, groups;
+  tasks, tasks waiting on a question, groups, and the state of each task `start_work` gave today
+  that is no longer running or waiting, for `done_today`;
+- the set's `serve/work.jsonl`, which `start_work` writes: which tasks it gave, when, and each
+  one's title (its brief's first line);
 - the seats: pods in the set's namespace when this ergon runs in the cluster beside a rendered set
   (a ServiceAccount that can list pods), else the processes `ergon up` recorded;
 - GitHub: a PR's title, state and checks, cached for `GITHUB_CACHE_S` (GITHUB_TOKEN or GH_TOKEN
