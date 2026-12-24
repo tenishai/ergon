@@ -13,9 +13,10 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
   own home, and `<set>/workspaces` read-only (ergon issue 153); a wright seat's container mounts
   only its own home (each seat's init step mounts the volume to make the home,
   and a Claude Code seat's also scrubs its config dir, ergon issue 47);
-- a ConfigMap with cabal's identity.toml and the set file without the wrights' [[agent]] tables
+- a ConfigMap with cabal's identity.toml, the set file without the wrights' [[agent]] tables
   or any [[schedule]] (the render Job loads it; a wright's bundle and a schedule's message file
-  are host paths, and a schedule may name a wright);
+  are host paths, and a schedule may name a wright), and with a [serve] table, serve.toml, the
+  set file `ergon serve` loads (every agent, no schedules; see fates_only);
 - per wright seat, a ConfigMap with its bundle as the pod runs it (Render.wright_bundle), which
   the seat copies into its home on each start, and its push key's Secret when it has one;
 - a render Job that runs `ergon fates --bind-all` onto the PVC;
@@ -1076,7 +1077,7 @@ class Render:
     def serve_docs(self) -> list[dict]:
         """`ergon serve` for this set: GET /work and /mcp on SERVE_PORT, behind its bearer token, its
         sign-in, or both.
-        It reads the set file from the ConfigMap, cabal's operator login from the volume, and the
+        It reads its own set file, serve.toml, from the ConfigMap, cabal's operator login from the volume, and the
         set's pods through a ServiceAccount that may only list and read pods in the namespace."""
         s = self.s
         env = [{"name": "ERGON_HOME", "value": str(DATA)}]
