@@ -35,6 +35,7 @@ disagree, the code is right.
 | [12 Troubleshooting](12-troubleshooting.md) | Symptoms and fixes we've already hit | something is wrong |
 | [13 Where things run, and what's next](13-status.md) | The live sets, open PRs, the roadmap | want to know what's real today |
 | [14 Glossary](14-glossary.md) | Every named component and term, in a sentence or two | meet a word you don't know |
+| [15 Install it for someone (for an AI agent)](15-ai-agent-install.md) | The whole path for an agent setting ergon up for a person: in a bento through the setup helper, or on their machine | are an agent asked to install ergon |
 
 ## Words used throughout
 

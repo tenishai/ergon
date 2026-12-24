@@ -7,6 +7,17 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Added
 
+- **`ergon setup serve`, bento's setup helper:** someone asks in Chat or Claude Code for ergon, and
+  the model proposes a plan it can't approve. The person approves it on a page and enters the
+  GitHub token there, never in chat. The plan installs or removes ergon, adds or removes
+  developers, or changes the repos, on the box's own model or on Claude Code. The helper holds
+  rights in ergon's two namespaces only, and can store secrets through sero. See
+  `docs/setup-helper.md`.
+- `ergon render --cluster-scoped` prints only a set's namespaces and admission policy, for whoever
+  holds cluster rights; `ergon apply --namespaced-only` puts in the rest, so a namespaced
+  ServiceAccount can apply a set.
+- Guide page 15: installing and using ergon for someone, written for an AI agent.
+
 - **A rendered wright can run on Claude Code**, on the operator's Claude login, as a rendered Fate
   can (issue 45). Give it `engine = "claude-code"`, no `model`, and an `engine.claude_code` table in
   its bundle. Its working dir moves into its home, its config dir is scrubbed to the login on each
