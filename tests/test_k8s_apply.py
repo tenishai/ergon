@@ -544,3 +544,46 @@ def test_a_cabal_that_wont_drain_again_stops_the_apply_before_the_seats(setup, m
         go(setup, k, drain=True, timeout=60)
     assert "Deployment/temperance" not in k.applied()
     assert k.ran("drain", "--cancel")
+
+
+# -- a helper with rights in the set's namespaces only (bento's setup helper) ------------------
+
+CLUSTER_KINDS = {"Namespace", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding"}
+
+
+def test_namespaced_only_sends_no_cluster_scoped_object_to_diff_or_apply(setup):
+    k = FakeKubectl(exists=True, jobs={"fates-render": (True, 0), "fates-register": (True, 0)}, diff_rest=1)
+    assert go(setup, k, namespaced_only=True) == 0
+    sent = [d for args, stdin in k.calls if args[:1] in (("apply",), ("diff",)) and stdin and b"kind: " in stdin
+            for d in yaml.safe_load_all(stdin.decode()) if d]
+    assert sent and not [d for d in sent if d["kind"] in CLUSTER_KINDS]
+    applied = k.applied()
+    # Everything namespaced still goes in: the PVC, cabal, the runner's Role and binding.
+    for want in ("PersistentVolumeClaim/fates-data", "Deployment/cabal", "Role/runner", "RoleBinding/prudence-runner"):
+        assert want in applied
+
+
+def test_without_namespaced_only_the_cluster_scoped_objects_are_applied(setup):
+    k = FakeKubectl(exists=False, jobs={})
+    assert go(setup, k) == 0
+    applied = k.applied()
+    for want in ("Namespace/fates", "Namespace/fates-runners", "ValidatingAdmissionPolicy/fates-runner-template",
+                 "ValidatingAdmissionPolicyBinding/fates-runner-template"):
+        assert want in applied
+
+
+def test_render_cluster_scoped_prints_exactly_what_namespaced_only_leaves_out(setup, capsys):
+    s, out = setup
+    capsys.readouterr()
+    assert main(["render", str(s.path), "--profile", "fates", "--cluster-scoped"]) == 0
+    printed = [d for d in yaml.safe_load_all(capsys.readouterr().out) if d]
+    rendered = [d for p in sorted(out.glob("*.yaml")) for d in yaml.safe_load_all(p.read_text()) if d]
+    assert printed == [d for d in rendered if d["kind"] in CLUSTER_KINDS]
+    assert {d["kind"] for d in printed} == CLUSTER_KINDS
+    assert all("namespace" not in d["metadata"] for d in printed)
+
+
+def test_render_without_out_or_cluster_scoped_is_refused(setup, capsys):
+    s, _ = setup
+    assert main(["render", str(s.path), "--profile", "fates"]) != 0
+    assert "-o DIR" in capsys.readouterr().err

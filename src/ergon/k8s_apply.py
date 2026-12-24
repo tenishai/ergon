@@ -40,11 +40,12 @@ import shlex
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from .config import Set
 from .k8s import (Render, dump, secret_names, seats, serve_oidc_secret, serve_secret, serve_session_secret,
-                  ssh_secret)
+                  split, ssh_secret)
 from .state import StateDir
 from .work import describe
 
@@ -179,7 +180,8 @@ def _job_files(files: dict[str, list[dict]]) -> list[str]:
     return [n for n in sorted(files) if all(d["kind"] == "Job" for d in files[n])]
 
 
-def plan(k: Kubectl, r: Render, out: Path, files: dict[str, list[dict]], force: bool = False) -> tuple[bool, list[str]]:
+def plan(k: Kubectl, r: Render, body: Callable[[str], bytes], files: dict[str, list[dict]],
+         force: bool = False) -> tuple[bool, list[str]]:
     """What applying would change: (whether anything but the Jobs changes, the Job files to run).
 
     The Jobs are diffed one by one. A Job's pod template can't be changed, so its diff exits 2
@@ -188,7 +190,7 @@ def plan(k: Kubectl, r: Render, out: Path, files: dict[str, list[dict]], force: 
     set's ConfigMap); otherwise only a Job whose own spec changed or that hasn't completed. A
     diff of the rest that fails refuses (75), unless `force`: then everything counts as changed."""
     jobs = _job_files(files)
-    rest = "".join((out / n).read_text() for n in sorted(files) if n not in jobs).encode()
+    rest = b"".join(body(n) for n in sorted(files) if n not in jobs)
     d = k.run("diff", "-f", "-", stdin=rest)
     if d.returncode not in (0, 1):
         if force:
@@ -203,7 +205,7 @@ def plan(k: Kubectl, r: Render, out: Path, files: dict[str, list[dict]], force: 
         name = files[n][0]["metadata"]["name"]
         done = k.run("-n", r.ns, "get", f"job/{name}", "-o",
                      "jsonpath={.status.conditions[?(@.type=='Complete')].status}")
-        if _text(done.stdout) != "True" or k.run("diff", "-f", "-", stdin=(out / n).read_bytes()).returncode != 0:
+        if _text(done.stdout) != "True" or k.run("diff", "-f", "-", stdin=body(n)).returncode != 0:
             run.append(n)
     return False, run
 
@@ -418,23 +420,37 @@ def _source(s: Set, name: str) -> str:
 
 
 def apply(s: Set, profile: str, out: Path, *, drain: bool = False, force: bool = False,
-          timeout: float = 1800, wait: bool = True, kubectl: Kubectl | None = None) -> int:
+          timeout: float = 1800, wait: bool = True, kubectl: Kubectl | None = None,
+          namespaced_only: bool = False) -> int:
+    """With `namespaced_only`, the Namespaces and the runner pods' admission policy are left out:
+    an administrator made them first, from `ergon render --cluster-scoped`, and whoever applies
+    holds rights in the set's namespaces only (bento's setup helper)."""
     k = kubectl or Kubectl()
     s = with_api_server(s, profile, k)
     r = Render(s, profile)
     files = check_dir(s, profile, out, r)
+    if namespaced_only:
+        files = split(files, namespaced=True)
+
+        def body(name: str) -> bytes:
+            return dump(s.path, files[name], profile).encode()
+    else:
+        def body(name: str) -> bytes:
+            return (out / name).read_bytes()
     names = sorted(files)
     if not exists(k, r.ns, "deploy/cabal"):
         print(f"ergon: {s.name} isn't running in the cluster yet")
         jobs = _job_files(files)
         drained = False
     else:
-        changed, jobs = plan(k, r, out, files, force=force)
+        changed, jobs = plan(k, r, body, files, force=force)
         drained = guard_busy(k, r, changed, jobs, drain=drain, force=force, timeout=timeout)
     job_names = [files[n][0]["metadata"]["name"] for n in jobs]
     try:
-        # Namespaces before Secrets, Secrets before anything that mounts them.
-        k.run("apply", "-f", "-", stdin=(out / names[0]).read_bytes(), check=True)
+        # The first file before Secrets, Secrets before anything that mounts them. It holds the
+        # Namespaces and the volume; with namespaced_only the Namespaces already exist and it's the
+        # volume alone.
+        k.run("apply", "-f", "-", stdin=body(names[0]), check=True)
         apply_secrets(k, s, r)
         for job in job_names:
             k.run("-n", r.ns, "delete", f"job/{job}", "--ignore-not-found", "--wait=true", check=True)
@@ -442,7 +458,7 @@ def apply(s: Set, profile: str, out: Path, *, drain: bool = False, force: bool =
             if name in _job_files(files) and name not in jobs:
                 print(f"ergon: kept {name} (unchanged and completed)")
                 continue
-            k.run("apply", "-f", "-", stdin=(out / name).read_bytes(), check=True)
+            k.run("apply", "-f", "-", stdin=body(name), check=True)
             print(f"ergon: applied {name}")
             if drained and _deploys(files[name], "cabal"):
                 redrain(k, r, timeout)

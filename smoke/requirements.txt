@@ -8,3 +8,5 @@ tenish-cabal[memory]==0.7.1
 tenish-daedalus[techne,a2a,claude-code]==0.19.1
 tenish-kobo==0.3.137
 joserfc==1.8.0
+cryptography==51.0.1
+pyyaml==6.0.5

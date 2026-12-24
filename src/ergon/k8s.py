@@ -1093,6 +1093,23 @@ class Render:
         ]
 
 
+#: The kinds a render holds that belong to no namespace. Whoever installs a set with rights in its
+#: namespaces only (bento's setup helper) has them made once by an administrator, from
+#: `ergon render --cluster-scoped`, and applies the rest with `ergon apply --namespaced-only`.
+CLUSTER_SCOPED = frozenset({"Namespace", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding"})
+
+
+def cluster_scoped(doc: dict) -> bool:
+    return doc["kind"] in CLUSTER_SCOPED
+
+
+def split(files: dict[str, list[dict]], namespaced: bool) -> dict[str, list[dict]]:
+    """The render's files with only the namespaced documents (or only the cluster-scoped ones),
+    dropping a file left empty."""
+    out = {n: [d for d in docs if cluster_scoped(d) != namespaced] for n, docs in files.items()}
+    return {n: docs for n, docs in out.items() if docs}
+
+
 def dump(path: Path, docs: list[dict], profile: str) -> str:
     import yaml  # PyYAML comes with the suite (daedalus depends on it)
 
