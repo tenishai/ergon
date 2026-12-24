@@ -49,7 +49,7 @@ What render writes:
 | `20-seat-<name>.yaml` | Deployment, Service, NetworkPolicy (and ConfigMap for a wright) | One pod per seat, reachable only from cabal |
 | `25-register-job.yaml` | Job | Registers each seat in cabal (`cbl persona graduate`), skipping one already registered at its address |
 | `30-runner.yaml` | Namespace, NetworkPolicy, ServiceAccount, Role, RoleBinding, ConfigMap, ValidatingAdmissionPolicy and its binding | Prudence's runner pods, with `[fates] runner = "pod"`; the ConfigMap is her runner client |
-| `40-serve.yaml` | ServiceAccount, Role, RoleBinding, Service, Deployment | `ergon serve` on port 8090 (`GET /work` and `/mcp`, also under `/work`), when the set file has a `[serve]` table. Its token is the Secret `<set>-serve`, from `[serve] token_secret`; its Role may only get and list pods in the namespace; it reaches cabal, the API server, DNS (open to every pod), and GitHub through `egress-proxy` |
+| `40-serve.yaml` | ServiceAccount, Role, RoleBinding, Service, Deployment | `ergon serve` on port 8090 (the Work page or its JSON at `/work`, only the JSON at `/work/api`, and MCP at `/mcp` and `/work/mcp`), when the set file has a `[serve]` table. Its token is the Secret `<set>-serve`, from `[serve] token_secret`; its Role may only get and list pods in the namespace; it reaches cabal, the API server, DNS (open to every pod), and GitHub through `egress-proxy` |
 
 The files name the Secrets they need but never hold a value, so they are safe to print or commit.
 `ergon render` lists the Secrets and where each comes from.

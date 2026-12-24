@@ -1,7 +1,8 @@
 """`ergon serve`: what the sets this ergon houses are doing, as `GET /work` and as MCP tools at
 `/mcp` (ergon issues 48 and 49).
 
-Both doors call `build()`, so the Work page and a chat can't disagree about what is in flight.
+Both doors call `build()`, so the Work page and a chat can't disagree about what is in flight. A
+browser at `/work` gets the page (workpage.py); anything that doesn't ask for HTML gets the JSON.
 Nothing is stored: every request reads the sources afresh.
 
 - cabal (the set's own, with the operator login in the set's cabal home): review runs, running
@@ -59,13 +60,15 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import work
+from . import work, workpage
 from .cabal_client import Cabal, CabalError
 from .signin import AUTH_PATHS, CALLBACK_PATH, LOGIN_PATH, LOGOUT_PATH, ProviderError, SignIn, SignInError
 from .config import LOOPBACK_HOSTS, Set
@@ -78,6 +81,8 @@ TOKEN_ENV = "ERGON_SERVE_TOKEN"
 DEFAULT_LISTEN = "127.0.0.1:8090"
 GITHUB_API = "https://api.github.com"
 GITHUB_CACHE_S = 60.0
+#: PRs asked about at the same time.
+GITHUB_AT_ONCE = 8
 #: Review runs that ended this long ago are left out (open ones always show).
 WINDOW = timedelta(days=7)
 REVIEWS_LIMIT = 100
@@ -405,19 +410,24 @@ def build_set(h: Housed, github: GitHub, now: datetime | None = None) -> dict[st
                       "who": t.get("target_agent"), "waiting_on": [], "since": t.get("started_at"),
                       "github": None, "review": None})
 
-    gh_failed = False
-    for item in items:
-        if item["kind"] != "pr" or gh_failed:
-            continue
-        repo, _, num = item["key"].rpartition("#")
-        try:
-            item["github"] = github.pr(repo, int(num))
-            item["title"] = item["github"]["title"]
-        except SourceError as e:
-            errors.append({"source": "github", "detail": str(e)})
-            # A missing PR is that PR's alone; anything else (rate limit, network, a bad token)
-            # would repeat for every PR, so the rest are left empty.
-            gh_failed = e.status != 404
+    prs = [item for item in items if item["kind"] == "pr"]
+    # Side by side: one at a time, a set with 30 recent PRs took over 20 seconds.
+    with ThreadPoolExecutor(max_workers=GITHUB_AT_ONCE) as pool:
+        asked = []
+        for item in prs:
+            repo, _, num = item["key"].rpartition("#")
+            asked.append(pool.submit(github.pr, repo, int(num)))
+        for item, answer in zip(prs, asked, strict=True):
+            try:
+                item["github"] = answer.result()
+                item["title"] = item["github"]["title"]
+            except SourceError as e:
+                errors.append({"source": "github", "detail": str(e)})
+                # A missing PR is that PR's alone; anything else (rate limit, network, a bad token)
+                # would repeat for every PR, so the rest are left empty.
+                if e.status != 404:
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    break
 
     for item in items:
         group = _group_of(item, today)
@@ -790,15 +800,28 @@ def make_server(housed: list[Housed], github: GitHub, host: str, port: int, toke
             self.send_response(status)
             if body is not None:
                 self.send_header("Content-Type", "application/json")
-            for k, v in headers:
+            for k, v in [*workpage.OTHER_HEADERS, *headers]:
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(data)
+
+        def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+            """The base class's own refusals (an unknown method, a malformed request), which it would
+            send as HTML without our headers."""
+            self._send(code, {"error": HTTPStatus(code).phrase.lower()})
+
+        def _page(self, status: int, data: bytes, headers: list[tuple[str, str]] = ()) -> None:
+            self.send_response(status)
+            for k, v in [*workpage.HEADERS, *headers]:
                 self.send_header(k, v)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
 
         def _redirect(self, where: str, cookies: list[str]) -> None:
-            self._send(302, None, [("Location", where), ("Cache-Control", "no-store")]
-                       + [("Set-Cookie", c) for c in cookies])
+            self._send(302, None, [("Location", where)] + [("Set-Cookie", c) for c in cookies])
 
         def _who(self, method: str) -> str | None:
             """Who is asking: "operator", or the email a sign-in vouches for. None once a refusal
@@ -867,17 +890,23 @@ def make_server(housed: list[Housed], github: GitHub, host: str, port: int, toke
             door = WORK_PATHS.get(url.path)
             if door is None:
                 return self._send(404, {"error": "not found"})
-            if (signin is not None and door == "/work" and not self.headers.get("Authorization")
-                    and "text/html" in self.headers.get("Accept", "")
+            page = url.path == "/work" and workpage.wants_page(self.headers.get("Accept"))
+            if (page and signin is not None and not self.headers.get("Authorization")
                     and not signin.session_email(self.headers.get("Cookie"))):
                 # A browser without a session goes to sign in, and comes back here.
                 where = f"{LOGIN_PATH}?{urllib.parse.urlencode({'next': self.path})}"
                 return self._redirect(where, [])
-            if self._who("GET") is None:
+            if page and token and signin is None and not self.headers.get("Authorization"):
+                return self._page(401, workpage.no_sign_in(), [("WWW-Authenticate", "Bearer")])
+            by = self._who("GET")
+            if by is None:
                 return None
             if door == "/work":
                 only = urllib.parse.parse_qs(url.query).get("set", [None])[0]
-                return self._send(200, build(housed, github, only))
+                data = build(housed, github, only)
+                if page:
+                    return self._page(200, workpage.render(data, None if by == "operator" else by))
+                return self._send(200, data)
             # /mcp: no server-sent stream; the transport allows refusing it
             return self._send(405, {"error": "POST JSON-RPC to /mcp"})
 

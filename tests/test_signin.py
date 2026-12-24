@@ -366,7 +366,10 @@ def test_a_browser_without_a_session_is_sent_to_sign_in_and_a_session_reads(serv
     base, _ = served
     code, _, headers = http(base + "/work?set=fates", headers={"Accept": "text/html"})
     assert code == 302 and headers["Location"] == LOGIN_PATH + "?next=%2Fwork%3Fset%3Dfates"
-    assert http(base + "/work/api")[0] == 401  # a script gets a 401, not a redirect
+    assert headers["Content-Security-Policy"].startswith("default-src 'none'") and headers["Cache-Control"] == "no-store"
+    for accept in ({}, {"Accept": "text/html"}):  # the JSON door never redirects, a browser included
+        code, body, headers = http(base + "/work/api", headers=accept)
+        assert code == 401 and headers["Content-Type"] == "application/json" and "error" in body
     code, _, headers = http(base + LOGIN_PATH + "?next=/work")
     assert code == 302 and headers["Location"].startswith(ISSUER + "/auth?")
     memo = headers["Set-Cookie"]

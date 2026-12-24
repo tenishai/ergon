@@ -17,6 +17,9 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   environment under `ergon up` and `ergon run`, and through the seat's gitconfig when rendered. `ergon check` warns
   about a local agent whose bundle doesn't pass the hooks path to its engine (issue 61).
 
+- **The Work page** (issue 48): open `/work` on `ergon serve` in a browser to see what needs you, what
+  is in progress, what finished today and what each agent is doing. It is read-only and refreshes
+  every 15 seconds. Programs still get JSON there, and always at `/work/api`.
 - **`ergon serve`** answers what a set is doing, for a person or a chat client (issues 48 and 49).
   `GET /work` returns the seats and the work, grouped as needs you, in progress and done today.
   `POST /mcp` is an MCP server with the same data as tools: `list_work`, `get_work` and
@@ -41,8 +44,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   records who asked, and every write logs it. For now anyone the provider signs in may use every
   tool. Set `ERGON_SERVE_OIDC_ISSUER` to turn it on, with `ERGON_SERVE_OIDC_CLIENT_SECRET`,
   `ERGON_SERVE_PUBLIC_URL` and `ERGON_SERVE_SESSION_KEY`. A rendered set doesn't pass these yet. The
-  shared `ERGON_SERVE_TOKEN` still works. Every door also answers under `/work` (`/work/api`,
-  `/work/mcp`).
+  shared `ERGON_SERVE_TOKEN` still works. The JSON and the MCP server also answer under `/work`
+  (`/work/api`, `/work/mcp`).
 - The README describes the wrights and the primus beside the Fates, and the guide has a page on the
   wrights.
 
