@@ -1133,7 +1133,12 @@ def set_text(s: Settings, inst: dict[str, Any], github_login: str | None) -> str
               "cleanup_command = [" + ", ".join(_q(x) for x in cleanup) + "]", ""]
     for repo in inst["repos"]:
         lines += [f"[cabal.review.repos.{_q(repo)}]", "merge = false", ""]
-    lines += ["[fates]", f"post = {'true' if post else 'false'}", 'runner = "pod"', ""]
+    lines += ["[fates]", f"post = {'true' if post else 'false'}", 'runner = "pod"']
+    if box:
+        # A Fate reads its model from here, not from its agent's `model`. Without it a seat on
+        # litellm asks for its default Claude model, which goes to Anthropic with no key.
+        lines.append("models = { " + ", ".join(f"{x} = {_q('openai/' + s.model_id)}" for x in FATES) + " }")
+    lines.append("")
     # ergon serve beside the set: the Work page and the tools Chat uses to start and follow work.
     # Its bearer token is the Secret <set>-serve, which bento makes; apply keeps it. With a
     # sign-in, the client secret is <set>-serve-oidc, which the helper stores.

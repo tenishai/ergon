@@ -14,10 +14,12 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+import yaml
 
-from ergon import setup, setup_serve
+from ergon import fates, setup, setup_serve
 from ergon.config import load
 from ergon.k8s import Render, secret_names
+from ergon.state import StateDir
 
 ORIGIN = "https://box.example"  # the public URL's origin, which a form must come from
 TOKEN = "ghp_" + "TESTtoken0123456789abcdefTEST012345"
@@ -208,6 +210,22 @@ def test_the_set_file_loads_and_renders(tmp_path, engine):
     assert loaded.meter and loaded.serve.work_targets == ("group:developers",)
     assert {a.name for a in r.metered_seats()} == set(names)
     assert loaded.serve.oidc_issuer is None  # this box has no sign-in
+
+
+@pytest.mark.parametrize("engine", ["box", "claude"])
+def test_the_reviewers_bundles_ask_for_the_model_the_box_runs(tmp_path, engine):
+    """What daedalus reads is the bundle's `model.id`. On the box's model it has to be a route to that
+    model: a bare Claude id sends litellm to Anthropic, where the box has no key."""
+    s = settings(tmp_path)
+    path = tmp_path / "ergon.toml"
+    path.write_text(setup.set_text(s, {"repos": ["acme/shop"], "developers": 0, "engine": engine}, None))
+    loaded, state = load(path), StateDir("ergon", root=tmp_path / "state")
+    seats = {a.name: a.engine for a in loaded.agents}
+    fates.sync(state, loaded.fates, seats)
+    for seat in setup.FATES:
+        model = yaml.safe_load((fates.bundle_dir(state, seat) / "agent.yaml").read_text())["model"]["id"]
+        want = f"openai/{s.model_id}" if engine == "box" else fates.DEFAULT_MODELS[seat]
+        assert model == f"${{{seat.upper()}_MODEL:-{want}}}"
 
 
 @pytest.mark.parametrize("engine", ["box", "claude"])
