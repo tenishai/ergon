@@ -336,11 +336,15 @@ def _serve_table(raw: dict) -> ServeConfig:
                        max_open_work=caps["max_open_work"])
 
 
+def is_wright(agent: Agent) -> bool:
+    """An agent that takes work: not a Fate seat (its tasks come from cabal's review runs) and
+    not ergon's primus archetype (its work comes from `ergon run`). The one test for "a wright"."""
+    return not agent.fate and Path(agent.bundle).resolve() != archetype_dir("primus").resolve()
+
+
 def check_work_targets(targets: tuple[str, ...], agents: tuple[Agent, ...]) -> None:
-    """Each [serve] work_targets entry names a wright, or a group of wrights only: an agent that
-    isn't a Fate seat or the primus (whose work comes from `ergon run`)."""
-    primus = archetype_dir("primus").resolve()
-    wrights = {a.name for a in agents if not a.fate and a.bundle.resolve() != primus}
+    """Each [serve] work_targets entry names a wright, or a group of wrights only (is_wright)."""
+    wrights = {a.name for a in agents if is_wright(a)}
     groups: dict[str, set[str]] = {}
     for a in agents:
         if a.group:

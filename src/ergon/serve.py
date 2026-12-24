@@ -84,7 +84,7 @@ from typing import Any
 from . import work, workpage
 from .cabal_client import Cabal, CabalError
 from .signin import AUTH_PATHS, CALLBACK_PATH, LOGIN_PATH, LOGOUT_PATH, ProviderError, SignIn, SignInError
-from .config import LOOPBACK_HOSTS, Set
+from .config import LOOPBACK_HOSTS, Set, is_wright
 from .k8s import SEAT_LABEL, SET_LABEL
 from .state import StateDir
 
@@ -940,6 +940,11 @@ def start_work(housed: list[Housed], github: GitHub, worker: str, brief: str, bu
             members = (cabal.get("/admin/groups").get("groups") or {}).get(group)
             if not members:
                 raise ToolError(f"cabal has no group {group!r} in {h.set.name}")
+            # The set file was checked at load; cabal's live group may differ from it.
+            others = sorted({str(m) for m in members} - {a.name for a in h.set.agents if is_wright(a)})
+            if others:
+                raise ToolError(f"cabal's group {group!r} in {h.set.name} holds {', '.join(others)}, which "
+                                "the set file doesn't give as a wright; nothing was sent")
             target, metadata["cabal_group"] = str(members[0]), group
         now = datetime.now(UTC).isoformat()
         _record(h, {"request_id": request_id, "worker": worker, "budget": budget, "brief_sha": _brief_sha(brief),
@@ -1087,7 +1092,7 @@ def setup_status(housed: list[Housed], github: GitHub, set: str | None = None) -
         repos = sorted({*s.serve.review_repos, *(watched if isinstance(watched, dict) else ())})
         checks.append(_check("repos", bool(repos), ", ".join(repos) or "no repos",
                              "add owner/name to [serve] review_repos and [cabal.review.repos] in the set file"))
-        wrights = [a.name for a in s.agents if not getattr(a, "fate", None)]
+        wrights = [a.name for a in s.agents if is_wright(a)]
         try:
             seats = h.seats(datetime.now(UTC))
         except SourceError:

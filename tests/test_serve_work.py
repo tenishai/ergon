@@ -103,7 +103,8 @@ def make_housed(tmp_path, cabal_url, *, meter=True, serve_cfg=None, name="dev"):
     st.ensure()
     (st.cabal_home / "identity.toml").write_text(f"port = {cabal_url.rsplit(':', 1)[1]}\n")
     (st.cabal_home / "token").write_text("op-token")
-    agents = tuple(SimpleNamespace(name=n, group=g, fate=f, model=None, engine="litellm") for n, g, f in AGENTS)
+    agents = tuple(SimpleNamespace(name=n, group=g, fate=f, model=None, engine="litellm", bundle=Path("/nowhere/b"))
+                   for n, g, f in AGENTS)
     s = SimpleNamespace(
         name=name, path=Path(f"/sets/{name}.toml"), agents=agents, deploy=None, cabal_port=7400, meter=meter,
         models={}, github_token_secret=None, cabal_review=None,
@@ -350,8 +351,8 @@ def test_setup_status_says_which_model_keys_it_checked(tmp_path):
     try:
         h = make_housed(tmp_path, cabal.url)
         key = tmp_path / "gw.key"
-        h.set.agents = (SimpleNamespace(name="wright-a", group=None, fate=None, model="gw/m", engine="pi"),
-                        SimpleNamespace(name="wright-b", group=None, fate=None, model="local/m", engine="pi"))
+        h.set.agents = (SimpleNamespace(name="wright-a", group=None, fate=None, model="gw/m", engine="pi", bundle=Path("/nowhere/b")),
+                        SimpleNamespace(name="wright-b", group=None, fate=None, model="local/m", engine="pi", bundle=Path("/nowhere/b")))
         h.set.models = {"gw": SimpleNamespace(key_file=key), "local": SimpleNamespace(key_file=None)}
         by = {c["check"]: c for c in serve.setup_status([h], GH())["sets"][0]["checks"]}
         assert by["model"]["ok"] is False and "gw: key missing" in by["model"]["detail"]
@@ -395,6 +396,35 @@ def test_a_work_target_must_be_one_of_the_sets_agents_or_groups(tmp_path):
         else:
             with pytest.raises(ConfigError):
                 load(f)
+
+
+def primus_set(tmp_path, target):
+    f = tmp_path / "set.toml"
+    f.write_text('[set]\nname = "dev"\n[cabal]\nport = 7400\n'
+                 '[[agent]]\nname = "wright-a"\narchetype = "wright"\nport = 9301\ngroup = "devs"\n'
+                 '[[agent]]\nname = "lead"\narchetype = "primus"\nport = 9302\ngroup = "leads"\n'
+                 f'[serve]\nwork_targets = ["{target}"]\n')
+    return f
+
+
+@pytest.mark.parametrize("target,ok", [("wright-a", True), ("group:devs", True), ("lead", False),
+                                       ("group:leads", False)])
+def test_a_real_primus_cant_be_a_work_target(tmp_path, target, ok):
+    if ok:
+        assert load(primus_set(tmp_path, target)).serve.work_targets == (target,)
+    else:
+        with pytest.raises(ConfigError, match="primus"):
+            load(primus_set(tmp_path, target))
+
+
+def test_setup_status_and_a_groups_members_use_the_same_wright_test(w, tmp_path):
+    agents = load(primus_set(tmp_path, "group:devs")).agents
+    w.h.set.agents = agents
+    workers = next(c for c in serve.setup_status(w.housed, GH())["sets"][0]["checks"] if c["check"] == "workers")
+    assert "wright-a" in workers["detail"] and "lead" not in workers["detail"]
+    w.cabal.groups = {"devs": ["wright-a", "lead"]}  # cabal's live group differs from the set file
+    out, err = start(w, worker="group:devs")
+    assert err and "lead" in out and not w.cabal.sends
 
 
 # -- findings from the full reads ---------------------------------------------------------------
