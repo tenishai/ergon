@@ -14,7 +14,10 @@ The order is the design's:
    on this host but which already exists is left as it is. cabal's master key is made once and
    never replaced: cabal couldn't decrypt what it stored with the old one. With a sign-in, so is
    the Work page's session key (`<set>-serve-session`); one that exists without its `key` is
-   refused.
+   refused. With `[cabal] meter = true`, so is each metered seat's meter key
+   (`<set>-meter-<seat>`); one that isn't 16 to 256 letters, digits, `-` and `_` is refused
+   (exit 78). cabal and the seat read that key only when they start, so when a key is made for
+   a set that already runs, cabal and that seat are restarted after the files go in.
 4. A Job runs again only when something else changed, its own spec
    changed or it hasn't completed: the render Job rewrites the Fates that seats read. Such a Job
    is deleted first, since a Job can't be changed in place. Then every file is applied in name
