@@ -88,8 +88,9 @@ ergon derives the matching `cleanup_command` from `prepare_command` so each revi
 removed when its step ends; it warns if it can't. `ergon render` doesn't derive one, so a rendered set
 gives `cleanup_command` itself, as the example in [11 First install](11-first-install.md) does.
 
-The GitHub token belongs to the reviewer account, the one you name with `ergon init --reviewer`
-(`prudence-tenishai`, our own, if you leave it out): a classic token with `repo` scope, or a
+The GitHub token belongs to the reviewer account, the one `[cabal.review] review_logins` names for
+`prudence`. `ergon init --bento` fills that in from `--reviewer`; in any other set, add it yourself,
+because cabal's own default is our account. The token is a classic one with `repo` scope, or a
 fine-grained one with pull requests and issues read/write and contents read, for an organization's
 repos the account is a member of. Every runner posts as that account, so its review is what counts as
 the approval.

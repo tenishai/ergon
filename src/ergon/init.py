@@ -282,7 +282,7 @@ def bento_set_file(b: BentoAnswers) -> str:
 def gather_bento(*, name: str | None, image: str, watch: list[str] | None, post: bool | None,
                  reviewer: str | None, interactive: bool) -> BentoAnswers:
     if ":" not in image.rsplit("/", 1)[-1] and "@" not in image:
-        raise InitError(f"--bento {image!r}: name a tag, e.g. ghcr.io/tenishai/ergon:v0.2.0")
+        raise InitError(f"--bento {image!r}: name a tag, e.g. ghcr.io/tenishai/ergon:v0.3.0")
     if watch is None:
         got = _ask("GitHub repos the Fates review, owner/name, comma-separated", "") if interactive else ""
         watch = [r for r in re.split(r"[\s,]+", got) if r]

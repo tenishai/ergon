@@ -30,7 +30,7 @@ github_token_env = "GH_TOKEN"
 seats_default = ["constance", "temperance", "prudence"]  # the review order
 seat_kinds = { constance = "prepass", temperance = "prepass", prudence = "github_review" }
 # The GitHub login Prudence posts as: whose review on the PR counts as hers. It must be the
-# account that owns the gh-token above. Default "prudence-tenishai".
+# account that owns the gh-token above. Set it: cabal's own default is our account.
 review_logins = { prudence = "<reviewer account login>" }
 prepare_command = ["env", "FATES_WORKSPACES=/data/fates/workspaces", "/data/fates/fates/agents-builtin/scripts/fates-dispatch.sh", "--prepare-only", "--notes", "{notes}", "--prepass", "{prepass}", "--prepass-dir", "{prepass_dir}", "{seat}", "{repo}", "{pr}", "{sha}"]
 cleanup_command = ["env", "FATES_WORKSPACES=/data/fates/workspaces", "/data/fates/fates/agents-builtin/scripts/fates-cleanup.sh", "{workspace}"]
