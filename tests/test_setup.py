@@ -306,7 +306,7 @@ class RenderingRunner(Runner):
             self.calls.append((argv, stdin, env))
             k8s.write(load(argv[4]), "all", Path(argv[-1]))
             return subprocess.CompletedProcess(argv, 0, b"", b"")
-        return super().__call__(argv, stdin, env)
+        return super().__call__(argv, stdin, env, timeout)
 
 
 def rendering_helper(tmp_path, fail="", code=1, existing=()):
@@ -741,7 +741,7 @@ def test_without_the_setting_the_api_server_is_read_from_the_cluster_for_each_pl
                 body = {"items": [{"addressType": "IPv4", "endpoints": [{"addresses": [self.addr]}],
                                    "ports": [{"port": 6443}]}]}
                 return subprocess.CompletedProcess(argv, 0, json.dumps(body).encode(), b"")
-            return super().__call__(argv, stdin, env)
+            return super().__call__(argv, stdin, env, timeout)
 
     runner = Slices()
     h = setup.Helper(settings(tmp_path, api_server=""), setup.Store(tmp_path / "state", Clock()), runner=runner,
@@ -830,7 +830,7 @@ def test_no_plan_is_proposed_or_approved_while_another_runs(tmp_path):
             if argv[3:4] == ["apply"]:
                 started.set()
                 gate.wait(10)
-            return super().__call__(argv, stdin, env)
+            return super().__call__(argv, stdin, env, timeout)
 
     h = setup.Helper(settings(tmp_path), setup.Store(tmp_path / "state", Clock()), runner=Blocking(),
                      github=lambda token, repos: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
