@@ -56,8 +56,8 @@ The page also shows two things for the person to do:
   Anthropic API account instead of a Claude subscription. The sign-in is theirs to do; you can't
   do it for them.
 
-To change things later, propose `add_developers`, `remove_developers`, `change_repos` or
-`remove_ergon` the same way. Removing keeps the data unless they tick "delete data" on the page.
+To change things later, propose `add_developers`, `remove_developers`, `change_repos`,
+`update_ergon` (after the box was upgraded) or `remove_ergon` the same way. Removing keeps the data unless they tick "delete data" on the page.
 
 ## 3. On their machine
 

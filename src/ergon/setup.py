@@ -54,11 +54,14 @@ from .k8s_apply import (GENS_SUFFIX, ApplyError, bump_gens, exists, read_gens_cm
 
 log = logging.getLogger(__name__)
 
-ACTIONS = ("install_ergon", "remove_ergon", "add_developers", "remove_developers", "change_repos")
+ACTIONS = ("install_ergon", "remove_ergon", "add_developers", "remove_developers", "change_repos",
+           "update_ergon")
 #: What a worker runs on. "box": the box's own model, through pi (developers) and litellm (the
 #: Fates). "claude": Claude Code on the person's own login, signed in once per worker.
 ENGINES = ("box", "claude")
 PLAN_TTL_S = 3600
+#: What status says for the running version when the cluster didn't give it.
+UNREAD = "couldn't be read"
 #: How long a plan that replaces the GitHub token lets running reviews finish before it restarts
 #: what reads the token (`ergon apply --drain --timeout`).
 DRAIN_S = 600
@@ -67,6 +70,8 @@ READY_S = 600
 #: The longest one command may take: `ergon apply` can wait for a drain, a cabal restart, a second
 #: drain and the render Job in turn.
 COMMAND_S = 3600
+#: How long setup_status waits for the cluster to say which version runs.
+STATUS_S = 10
 #: External Secrets' refreshInterval for the ExternalSecrets sero makes (sero's default), and the
 #: shorter one while a replaced value is on its way (sero's sync takes `refresh_interval`).
 REFRESH, FAST_REFRESH = "1h", "1m"
@@ -265,6 +270,13 @@ def plan_text(plan: dict[str, Any], installed: dict[str, Any] | None) -> str:
     return plan.get("this_plan") or describe(plan, installed)
 
 
+def version_of(image: str) -> str:
+    """An image's tag, as people name a version; the whole reference when it has none."""
+    ref = image.split("@", 1)[0]
+    name, sep, tag = ref.rpartition(":")
+    return tag if sep and name and "/" not in tag else image
+
+
 def describe(plan: dict[str, Any], installed: dict[str, Any] | None) -> str:
     """The plan in one sentence: what will change."""
     a, n, repos = plan["action"], plan.get("developers") or 0, plan.get("repos") or []
@@ -281,6 +293,12 @@ def describe(plan: dict[str, Any], installed: dict[str, Any] | None) -> str:
                 f"making {have + n}.")
     if a == "remove_developers":
         return f"Removes {n} developer{'s' if n != 1 else ''}, leaving {max(0, have - n)}."
+    if a == "update_ergon":
+        was, to = plan.get("from_image"), version_of(plan.get("image") or "")
+        keep = "Its repos, developers and data stay as they are."
+        if was and was == plan.get("image"):
+            return f"ergon is already at {to}; this puts the same version in again. {keep}"
+        return f"Updates ergon{f' from {version_of(was)}' if was else ''} to {to}. {keep}"
     return f"ergon will work on {_repos_text(repos)}."
 
 
@@ -333,6 +351,21 @@ class Helper:
     def link(self, plan_id: str) -> str:
         return f"{self.s.public_url}/plans/{plan_id}"
 
+    def installed_image(self) -> str | None:
+        """The image ergon runs now, read from the cluster, so it's right after a failed plan too.
+        None when it isn't there or can't be read."""
+        try:
+            # Not kubectl's --request-timeout: with it, kubectl in a pod doesn't use the pod's own login.
+            r = self.run(["kubectl", "-n", self.s.set_name, "get", f"deploy/{SERVE}", "--ignore-not-found", "-o",
+                          "jsonpath={.spec.template.spec.containers[0].image}"], None, None, STATUS_S)
+        except (OSError, subprocess.SubprocessError) as e:
+            log.warning("reading ergon's image failed: %s", e.__class__.__name__)
+            return None
+        if r.returncode != 0:
+            log.warning("reading ergon's image failed: %s", (r.stderr or b"").decode(errors="replace")[-300:])
+            return None
+        return (r.stdout or b"").decode().strip() or None
+
     # setup_status
     def status(self) -> dict[str, Any]:
         data = self.store.read()
@@ -348,8 +381,16 @@ class Helper:
             "box_model": self.model_state(),
             "open_plan": open_plan,
         }
+        runs = self.installed_image() if inst else None
+        if inst:
+            out["ergon_version"] = version_of(runs) if runs else UNREAD
+            out["this_box_brings"] = version_of(self.s.image) if self.s.image else None
+            out["update_available"] = bool(runs and self.s.image and runs != self.s.image)
         if open_plan:
             out["next"] = f"Plan {open_plan} is waiting for approval at {self.link(open_plan)}."
+        elif out.get("update_available"):
+            out["next"] = (f"ergon is installed at {out['ergon_version']} and this box brings {out['this_box_brings']}. "
+                           "propose_plan with action update_ergon updates it.")
         elif inst:
             out["next"] = "ergon is installed. For developers or other repos, call propose_plan."
         else:
@@ -369,9 +410,18 @@ class Helper:
             raise SetupError(f"engine must be one of {', '.join(ENGINES)}, or left out to pick on the page")
         if engine == "box" and not self.s.has_box_model:
             raise SetupError("this box has no model of its own set up; leave engine out, or use claude")
+        if action == "update_ergon" and (repos or n):
+            raise SetupError("update_ergon changes the version only; leave repos and developers out, and use "
+                             "change_repos, add_developers or remove_developers for those")
+        if action == "update_ergon" and not self.s.image:
+            raise SetupError("this box has no ergon image set, so there is nothing to update to")
+        runs = self.installed_image() if action == "update_ergon" else None  # before the lock: it asks the cluster
         with self.store.lock:
             data = self.store.read()
             inst = data.get("installed")
+            if engine is not None and inst and action != "install_ergon" and engine != inst.get("engine"):
+                raise SetupError(f"ergon runs on {_engine_text(inst.get('engine'))}, and {action} can't change that. "
+                                 "To move it, remove ergon and install it again with the other engine")
             if action == "install_ergon" and inst:
                 raise SetupError("ergon is already installed")
             made = _made(data)
@@ -400,6 +450,8 @@ class Helper:
             plan = {"id": pid, "action": action, "repos": repos, "developers": n,
                     "engine": engine if action == "install_ergon" else (inst or {}).get("engine"),
                     "state": WAITING, "created": now, "expires": now + PLAN_TTL_S, "by": by, "steps": []}
+            if action == "update_ergon":
+                plan.update(image=self.s.image, from_image=runs)
             if action in ("install_ergon", "add_developers") and (n or action == "add_developers"):
                 plan["push_key"] = self._push_key()
             data["plans"][pid] = plan
@@ -408,7 +460,8 @@ class Helper:
         return {"plan_id": pid, "state": WAITING, "this_plan": describe(plan, inst),
                 "approve_at": self.link(pid), "expires": "in 1 hour",
                 "note": "Nothing in the cluster has changed yet. The person approves on that page, and "
-                        "enters any token there, never in chat."}
+                        "enters any token there, never in chat. A GitHub token entered there is for "
+                        "ergon and its reviewers: developers don't get it, so they can't open pull requests."}
 
     # plan_status
     def plan_status(self, plan_id: Any) -> dict[str, Any]:
@@ -437,6 +490,29 @@ class Helper:
             out = sorted({*out, *(data.get("installed") or {}).get("repos", [])})
         return out
 
+    def _added_repos(self, plan_id: str, repos: Any) -> list[str]:
+        """The repos this plan adds to an installed ergon."""
+        data = self.store.read()
+        inst = data.get("installed")
+        p = data["plans"].get(plan_id)
+        if not inst or p is None or p["action"] not in ("add_developers", "change_repos"):
+            return []
+        return sorted(set(self._token_repos(plan_id, repos)) - set(inst["repos"]))
+
+    def _check_stored_token(self, repos: list[str]) -> None:
+        """Refuse repos the GitHub token already stored can't work on: the reviewers would fail on them."""
+        try:
+            stored = secret_value(self._kubectl(), self.s.set_name, f"{self.s.set_name}-github", "token")
+        except ApplyError as e:
+            raise SetupError("reading the set's GitHub token Secret failed", str(e)) from None
+        if stored is None:
+            raise SetupError("ergon has no GitHub token stored, so enter one for the reviewers")
+        try:
+            self.github_check(stored.decode().strip(), repos)
+        except SetupError as e:
+            raise SetupError(f"checking the GitHub token ergon already has: {e}. You can enter another on this "
+                             "page") from None
+
     def approve(self, plan_id: str, by: str, *, repos: Any = None, developers: Any = None,
                 engine: Any = None, github_token: str = "", delete_data: bool = False) -> dict[str, Any]:
         """A signed-in person approved the plan on its page, filling in what it left open."""
@@ -450,6 +526,8 @@ class Helper:
                 raise SetupError("that doesn't look like a GitHub token")
             # SetupError when GitHub refuses it, or it can't work on a repo of this plan
             login = self.github_check(token, self._token_repos(plan_id, repos)).get("login")
+        elif added := self._added_repos(plan_id, repos):
+            self._check_stored_token(added)
         with self.store.lock:
             data = self.store.read()
             p = data["plans"].get(plan_id)
@@ -478,6 +556,9 @@ class Helper:
                     raise SetupError("this box has no model of its own set up; pick Claude Code")
                 if not self.s.image:
                     raise SetupError("this box has no ergon image set, so nothing can be installed")
+            if p["action"] == "update_ergon" and p.get("image") != self.s.image:
+                raise SetupError("this box brings another version of ergon than when this plan was made; ask for a "
+                                 "new plan")
             if p["action"] == "remove_ergon":
                 p["delete_data"] = bool(delete_data)
             if p["action"] == "install_ergon" and not token:
@@ -751,7 +832,7 @@ class Helper:
                 wait()
             except ApplyError as e:
                 raise SetupError(f"ergon was applied, but {what}.{self._starting(k, r)} It may still start by "
-                                 "itself; to try again, ask for ergon to work on the same repos.", str(e)) from None
+                                 "itself; to try again, ask to update ergon.", str(e)) from None
         self._step(plan_id, "start", f"cabal and ergon serve are ready.{self._starting(k, r)}")
 
     def _starting(self, k: Any, r: Render) -> str:
@@ -1095,8 +1176,9 @@ def _ergon(argv: list[str]) -> list[str]:
     return [sys.executable, "-c", "import sys; from ergon.cli import main; sys.exit(main(sys.argv[1:]))", *argv]
 
 
-def _run(argv: list[str], stdin: bytes | None, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(argv, input=stdin, capture_output=True, timeout=COMMAND_S,
+def _run(argv: list[str], stdin: bytes | None, env: Mapping[str, str] | None = None,
+         timeout: float = COMMAND_S) -> subprocess.CompletedProcess:
+    return subprocess.run(argv, input=stdin, capture_output=True, timeout=timeout,
                           env={**os.environ, **env} if env else None)
 
 
@@ -1158,6 +1240,10 @@ def _github_check(token: str, repos: list[str]) -> dict[str, Any]:
             if e.code != 404:
                 raise SetupError(f"GitHub answered {e.code} when checking that the token can see {repo}") from None
             found = None
+        if found is None and have is not None and "repo" not in have and "public_repo" in have:
+            raise SetupError(f"that token can't see {repo}. Either the repo is private, which needs a classic token "
+                             "with the repo scope (this one has public_repo only), or its name is wrong or the "
+                             "token's account has no access to it")
         if have is not None and "repo" not in have and not (
                 "public_repo" in have and found is not None and not found.get("private")):
             raise SetupError(f"that token can't work on {repo}: it has no repo scope (it has: "
