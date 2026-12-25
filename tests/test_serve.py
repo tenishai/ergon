@@ -486,6 +486,15 @@ def test_get_work_says_why_a_review_failed_without_the_secret_in_it(world):
     assert out["errors_by_seat"] == {"prudence": "clone failed with [hidden]"}  # not the seat that passed
 
 
+def test_get_work_names_a_failed_reviewer_without_an_error_but_not_one_that_passed(world):
+    failed = dict(RUNS[-1], steps=[step(0, "temperance", "passed", "t-11a"), step(1, "prudence", "failed", "t-11b")])
+    gone = {"conversation": {"state": "failed", "result": None}, "events": []}
+    world.cabal.routes.update({"/reviews/r-fail": {"run": failed}, "/admin/conversations/t-11a": gone,
+                               "/admin/conversations/t-11b": gone})
+    text, err = serve.call_tool(world.housed, world.github, "get_work", {"key": "o/r#11"})
+    assert not err and json.loads(text)["errors_by_seat"] == {"prudence": "cabal recorded no reason"}
+
+
 def test_get_work_gives_a_reviewers_error_while_the_review_runs(world):
     live = dict(RUNS[-1], state="running", steps=[
         step(0, "temperance", "running", "t-11a", attempts=2, last_error="timed out once")])

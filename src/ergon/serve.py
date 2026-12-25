@@ -644,7 +644,7 @@ def _detail(h: Housed, item: dict[str, Any], group: str) -> dict[str, Any]:
                 try:
                     body = cabal.get(f"/admin/conversations/{st['task_id']}")
                     replies[st.get("seat")] = _cut(_reply_text((body.get("conversation") or {}).get("result")))
-                    if st.get("seat") not in failed and _why(body):
+                    if st.get("state") != "passed" and st.get("seat") not in failed and _why(body):
                         failed[st.get("seat")] = _why(body)
                 except CabalError as e:
                     replies[st.get("seat")] = f"(unreadable: {e})"
