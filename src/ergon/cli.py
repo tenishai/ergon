@@ -883,7 +883,7 @@ def main(argv: list[str] | None = None) -> int:
                       help="if cabal has tasks running, stop it taking new work and wait for them first")
     busy.add_argument("--force", action="store_true", help="apply even while tasks run (they fail)")
     ap.add_argument("--timeout", type=float, default=1800, help="seconds --drain waits (default 1800)")
-    ap.add_argument("--no-wait", action="store_true", help="don't wait for the render and register Jobs")
+    ap.add_argument("--no-wait", action="store_true", help="don't wait for the register Job or the restarted pods")
     ap.add_argument("--namespaced-only", action="store_true",
                     help="leave out the Namespaces and admission policy (made from `ergon render "
                          "--cluster-scoped`), for an applier with rights in the set's namespaces only")

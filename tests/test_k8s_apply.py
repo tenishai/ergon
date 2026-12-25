@@ -536,10 +536,22 @@ def test_the_seats_go_in_after_the_render_job_completes_and_inside_the_drain(set
     assert seats and waited < min(seats) and max(seats) < cancel
 
 
-def test_no_wait_says_the_seats_may_start_on_the_old_fates(setup, capsys):
+def test_no_wait_still_waits_for_the_render_job_before_the_seats_and_for_nothing_else(setup):
+    # ergon issue 113: with data kept from an earlier install, a seat finds the old agent.yaml.
     k = FakeKubectl(exists=False, jobs={})
     assert go(setup, k, wait=False) == 0
-    assert "restart them once it completes" in capsys.readouterr().out
+    waited = next(i for i, (a, _) in enumerate(k.calls) if "job/fates-render" in a and any(".type}" in x for x in a))
+    seats = [i for i, (_, stdin) in enumerate(k.calls)
+             if stdin and b"kind: Deployment" in stdin and b"\n  name: temperance\n" in stdin]
+    assert seats and waited < min(seats)
+    assert not k.ran("rollout") and not any("job/fates-register" in a and "get" in a for a, _ in k.calls)
+
+
+def test_no_wait_puts_no_seat_in_when_the_render_job_fails(setup):
+    k = FakeKubectl(exists=False, jobs={}, outcomes={"fates-render": "Failed"})
+    with pytest.raises(k8s_apply.ApplyError, match="fates-render failed"):
+        go(setup, k, wait=False)
+    assert "Deployment/cabal" in k.applied() and "Deployment/temperance" not in k.applied()
 
 
 def test_a_restarted_cabal_is_drained_again_before_the_render_job_and_the_seats(setup):

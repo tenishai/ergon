@@ -837,10 +837,11 @@ def apply(s: Set, profile: str, out: Path, *, drain: bool = False, force: bool =
                     print(f"ergon: deploy/{d} rolls, so it reads the new value")
             if drained and _deploys(files[name], "cabal"):
                 redrain(k, r, timeout)
-            if wait and r.job in job_names and files[name][0]["metadata"]["name"] == r.job:
+            if r.job in job_names and files[name][0]["metadata"]["name"] == r.job:
                 # The Fate seats read what this Job writes, only at start, so they go in after
                 # it completes: a seat rolled before then would start on the old Fates (ergon
-                # issue 177). Still inside the drain, so no review starts on a half-rolled set.
+                # issue 177), with --no-wait too (issue 113). Still inside the drain, so no review
+                # starts on a half-rolled set.
                 wait_job(k, r, r.job)
         if arrived:
             drop_awaited(k, r.ns, gens_configmap(s), arrived)
@@ -856,9 +857,6 @@ def apply(s: Set, profile: str, out: Path, *, drain: bool = False, force: bool =
         if drained:
             undrain(k, r)
     if not wait:
-        if r.job in job_names:
-            print(f"ergon: --no-wait: the Fate seats may start before job/{r.job} rewrites their "
-                  "config; restart them once it completes")
         return 0
     for job in job_names:
         if job != r.job:

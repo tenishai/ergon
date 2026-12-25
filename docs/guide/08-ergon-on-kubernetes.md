@@ -92,7 +92,7 @@ hash of what it reads at start: cabal's `identity.toml`; for a Fate seat, the se
 image the render Job runs; and for `ergon serve`, `serve.toml` and the image. Apply waits for
 the render Job before it puts the seats in. Under
 `--drain` it drains cabal again after cabal restarts, and ends the drain only once the seats are
-back. With `--no-wait` it can't wait for the Job, and it says the seats may need a restart.
+back. `--no-wait` still waits for the render Job, but not for the register Job or the restarted pods.
 
 ## Claude Code seats
 

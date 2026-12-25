@@ -223,7 +223,7 @@ def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: b
         body += f"<p class=note>{E(s['step'])}: {E(s['result'])}</p>"
         if s.get("detail"):
             body += f"<pre>{E(s['detail'])}</pre>"
-    if p["state"] == DONE and p.get("sign_in"):
+    if p["state"] in (DONE, FAILED) and p.get("sign_in"):
         body += ("<p>Each Claude Code worker needs signing in once. On the machine that runs bento:</p><pre>"
                  + "\n".join(E(f"docker exec -it bento kubectl -n {helper.s.set_name} exec -it deploy/{n} -- claude auth login")
                              for n in p["sign_in"]) + "</pre>")

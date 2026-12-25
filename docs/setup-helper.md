@@ -26,6 +26,7 @@ sequenceDiagram
     H->>S: token, push key and sign-in client secret (when sero is configured)
     S->>K: External Secrets makes the Secrets
     H->>K: ergon render, ergon apply --namespaced-only
+    H->>K: wait for cabal, the registration and ergon serve
     P->>C: "done?"
     C->>H: plan_status
 ```
@@ -116,6 +117,12 @@ is never accepted by the other.
    `ERGON_SETUP_OIDC_SECRET_FILE` as `<set>-serve-oidc` (through sero when the box has it). Chat
    then reaches ergon serve with the person's own token, and the Work page signs them in.
 4. **The helper runs** `ergon render --profile all` and `ergon apply --namespaced-only --no-wait`.
+   Apply still waits for the render Job, so the Fates never start on settings from an earlier install.
+5. **The helper waits** until cabal is ready, the workers are registered in it and `ergon serve` is
+   ready, up to 10 minutes for each. Only then is the plan `done`; its last step names any worker
+   still starting. If one of the three isn't ready in time, or the registration fails, the plan is
+   `failed`, and says which one and which pods aren't ready, with Kubernetes' reason. What was
+   applied stays, and may still start by itself. A plan for the same repos tries again.
 
 The helper records, by name, every object a render made and every Secret that apply or the helper
 made, before apply runs. After a successful apply it deletes what an earlier render made and this
