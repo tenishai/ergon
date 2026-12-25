@@ -1278,8 +1278,8 @@ TOOLS: list[dict[str, Any]] = [
      "A PR item's key is owner/repo#N; a task's key is its id.",
      "inputSchema": _schema({"set": _SET}, [])},
     {"name": "get_work", "description": "One work item by key: state, who has it, the PR and its checks, "
-     "and each reviewer's reply (or the task's reply or question). When a review or task failed, "
-     "reason says why.",
+     "and each reviewer's reply (or the task's reply or question). When a review failed, or a task "
+     "failed with no reply, reason says why.",
      "inputSchema": _schema({"key": {"type": "string"}, "set": _SET}, ["key"])},
     {"name": "list_workers", "description": "Each set's work_targets (the names and groups start_work may give "
      "a task), its groups and seats, each seat's status and what it is working on.",
