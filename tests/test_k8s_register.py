@@ -88,3 +88,16 @@ def test_a_failed_graduate_fails_the_job(fake, capsys):
     fake(graduate_rc=1)
     assert kr.main([json.dumps(SEATS)]) == 1
     assert "constance: cbl persona graduate failed" in capsys.readouterr().err
+
+
+def test_a_code_the_login_container_used_first_is_not_a_failure(fake, tmp_path, monkeypatch):
+    (tmp_path / "bootstrap_code").write_text("USED00")
+    cbl = fake(status_rc=1, login_rc=1)
+
+    def call(*args):
+        if args[0] == "login":
+            cbl.rc["status"] = 0  # cabal's own container logged in with it a moment before
+        return cbl(*args)
+    monkeypatch.setattr(kr, "cbl", call)
+    assert kr.main([json.dumps(SEATS)]) == 0
+    assert graduated(cbl) == ["constance", "prudence"]

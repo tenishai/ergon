@@ -29,7 +29,8 @@ class FakeKubectl(k8s_apply.Kubectl):
     FailedCreate messages, and `pods` maps a Job to its pods (name, owner uid, waiting reason)."""
 
     def __init__(self, *, exists=True, secrets=(), diff_rest=0, jobs=None, tasks=(), drain_rc=0, get_fails=(),
-                 outcomes=None, cancel_rc=0, draining=False, events=None, pods=None, values=None):
+                 outcomes=None, cancel_rc=0, draining=False, events=None, pods=None, values=None, login="",
+                 log_in_rc=0):
         super().__init__(["kubectl"])
         self.values = dict(values or {})  # what each Secret holds, for apply's in-memory compare
         self.get_fails = set(get_fails)  # objects whose `get` fails with something other than NotFound
@@ -39,6 +40,7 @@ class FakeKubectl(k8s_apply.Kubectl):
         self.outcomes, self.cancel_rc, self.draining = outcomes or {}, cancel_rc, draining
         self.events, self.pods = events or {}, pods or {}
         self.calls: list[tuple[tuple[str, ...], bytes | None]] = []
+        self.login, self.log_in_rc = login, log_in_rc  # what `cbl status` fails with, "" if it works
         self.held = False  # cabal is draining now; a re-applied cabal Deployment forgets it
         self.held_at_render_wait: list[bool] = []
 
@@ -56,6 +58,10 @@ class FakeKubectl(k8s_apply.Kubectl):
             return 0, (base64.b64encode(v).decode() if v is not None else "")
         if "cbl" in a:
             cmd = a[a.index("cbl") + 1:]
+            if self.login and cmd != ["status"]:
+                return 1, ""  # cabal refuses everything asked with a login that ended
+            if cmd == ["status"]:
+                return (1, self.login) if self.login else (0, "")
             if cmd[:1] == ["tasks"]:
                 return 0, json.dumps({"tasks": self.tasks, "draining": self.draining})
             if cmd[:2] == ["drain", "--cancel"]:
@@ -64,6 +70,10 @@ class FakeKubectl(k8s_apply.Kubectl):
             if cmd[:1] == ["drain"]:
                 self.held = not self.drain_rc
                 return self.drain_rc, json.dumps({"tasks": self.tasks if self.drain_rc else []})
+        if k8s_apply._LOG_IN in a:
+            if not self.log_in_rc:
+                self.login = ""
+            return self.log_in_rc, ""
         if "get" in a and "--ignore-not-found" in a:
             obj = a[a.index("get") + 1]
             if obj in self.get_fails:
@@ -186,11 +196,11 @@ def test_a_directory_that_isnt_the_current_render_is_refused(setup):
     assert k.calls == []
 
 
-def test_nothing_changed_runs_no_job_and_asks_cabal_nothing(setup, capsys):
+def test_nothing_changed_runs_no_job_and_asks_cabal_only_if_its_login_works(setup, capsys):
     k = FakeKubectl(secrets={"fates-cabal"}, tasks=[{"target_agent": "temperance", "task_id": "t1"}],
                     values={"fates-github": GH_MARK.encode()})  # the cluster already holds the token
     assert go(setup, k) == 0
-    assert not k.ran("cbl") and not k.ran("delete") and not k.ran("logs")
+    assert [a[-1] for a, _ in k.calls if "cbl" in a] == ["status"] and not k.ran("restart") and not k.ran("delete") and not k.ran("logs")
     assert "Job/fates-render" not in k.applied()
     assert "kept 15-render-job.yaml (unchanged and completed)" in capsys.readouterr().out
 
@@ -251,7 +261,7 @@ def test_a_drain_that_failed_says_so_not_that_tasks_still_run(setup):
 def test_force_skips_the_check_but_not_the_job_rule(setup):
     k = FakeKubectl(secrets={"fates-cabal"}, diff_rest=1, tasks=[{"task_id": "t1", "target_agent": "prudence"}])
     assert go(setup, k, force=True) == 0
-    assert not k.ran("cbl") and k.ran("delete", "job/fates-render")  # something else changed
+    assert not k.ran("tasks") and not k.ran("drain") and k.ran("delete", "job/fates-render")  # something else changed
     k = FakeKubectl(secrets={"fates-cabal"}, tasks=[{"task_id": "t1", "target_agent": "prudence"}])
     assert go(setup, k, force=True) == 0
     assert not k.ran("delete")  # nothing changed: the completed Job isn't run again
@@ -600,3 +610,54 @@ def test_render_without_out_or_cluster_scoped_is_refused(setup, capsys):
     s, _ = setup
     assert main(["render", str(s.path), "--profile", "fates"]) != 0
     assert "-o DIR" in capsys.readouterr().err
+
+
+# -- a login to cabal that ended (issue 112) ---------------------------------------------
+
+@pytest.mark.parametrize("changed", [0, 1])
+def test_an_ended_login_is_replaced_before_anything_asks_cabal(setup, changed, capsys):
+    k = FakeKubectl(secrets={"fates-cabal"}, diff_rest=changed, login="status failed: token expired")
+    assert go(setup, k) == 0
+    calls = [" ".join(a) for a, _ in k.calls]
+    restart = next(i for i, c in enumerate(calls) if "rollout restart deploy/cabal" in c)
+    log_in = next(i for i, c in enumerate(calls) if k8s_apply._LOG_IN in c)
+    assert "rollout status deploy/cabal" in calls[restart + 1] and restart < log_in
+    assert not any("cbl tasks" in c or c.startswith("apply") for c in calls[:log_in])
+    assert "has ended" in capsys.readouterr().out
+
+
+def test_no_new_login_stops_the_apply_with_nothing_applied(setup):
+    k = FakeKubectl(secrets={"fates-cabal"}, diff_rest=1, login="status failed: token expired", log_in_rc=1)
+    with pytest.raises(k8s_apply.ApplyError, match="gave no new one") as e:
+        go(setup, k)
+    assert e.value.code == 75 and k.applied() == []
+
+
+def test_a_cabal_that_is_down_is_not_restarted_for_a_login(setup):
+    k = FakeKubectl(secrets={"fates-cabal"}, diff_rest=1, login="could not reach daemon at http://127.0.0.1:7400")
+    with pytest.raises(k8s_apply.ApplyError, match="can't ask cabal"):
+        go(setup, k)
+    assert not k.ran("restart") and k.applied() == []
+
+
+@pytest.mark.parametrize("code_after", [0, 1])
+def test_the_log_in_script_trades_the_code_once_cabal_writes_it(tmp_path, code_after):
+    # The real shell script against a cbl that has no login until it is given the right code.
+    cbl = tmp_path / "bin" / "cbl"
+    cbl.parent.mkdir()
+    cbl.write_text('#!/bin/sh\necho "$@" >> "$CABAL_HOME/calls"\n'
+                   'case "$1" in status) [ -f "$CABAL_HOME/in" ];; login) [ "$3" = GOOD ] && touch "$CABAL_HOME/in";; esac\n')
+    cbl.chmod(0o755)
+    (tmp_path / "bin" / "sleep").write_text('#!/bin/sh\nprintf GOOD > "$CABAL_HOME/bootstrap_code"\n')
+    (tmp_path / "bin" / "sleep").chmod(0o755)
+    if not code_after:
+        (tmp_path / "bootstrap_code").write_text("GOOD\n")
+    env = {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "CABAL_HOME": str(tmp_path)}
+    assert subprocess.run(["sh", "-c", k8s_apply._LOG_IN], env=env, timeout=20).returncode == 0
+    assert (tmp_path / "calls").read_text().splitlines()[-1] == "login --code GOOD"
+
+
+def test_force_still_replaces_an_ended_login(setup):
+    k = FakeKubectl(secrets={"fates-cabal"}, login="status failed: token expired")
+    assert go(setup, k, force=True) == 0
+    assert k.login == "" and k.ran("rollout", "restart", "deploy/cabal")

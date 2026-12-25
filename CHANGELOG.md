@@ -5,6 +5,15 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ## Unreleased
 
+### Fixed
+
+- **A set on Kubernetes no longer stops answering after 30 days.** Nothing renewed its login to its own
+  cabal, so the Work page and the work tools failed once it ended, and applying again couldn't repair it.
+  cabal's pod now has a second container, `login`, that renews it about once a week. A set whose login has already ended
+  gets a new one from `ergon apply` (in bento, the next approved plan), which restarts cabal and cuts
+  off tasks running then.
+- `setup_status` says when that login has ended, instead of that cabal doesn't answer.
+
 ## 0.3.0 (2026-12-24)
 
 ### Security

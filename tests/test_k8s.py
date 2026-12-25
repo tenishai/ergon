@@ -146,7 +146,7 @@ def test_cabal_listens_on_the_pod_network_with_the_sets_groups(tmp_path, release
     assert 'host = "0.0.0.0"' in identity and "port = 7400" in identity
     assert '"fates" = ["constance", "temperance", "prudence"]' in identity
     assert '"label" = "ready-for-review"' in identity
-    (cabal,) = pod_specs(files)["cabal"]["containers"]
+    cabal, _login = pod_specs(files)["cabal"]["containers"]
     env = {e["name"]: e for e in cabal["env"]}
     assert env["CABAL_GITHUB_TOKEN"]["valueFrom"]["secretKeyRef"]["name"] == "fates-github"
     assert env["CABAL_MASTER_KEY"]["valueFrom"]["secretKeyRef"] == {"name": "fates-cabal", "key": "master-key"}
@@ -370,8 +370,8 @@ def test_a_seat_mounts_only_its_own_parts_of_the_volume(tmp_path, release, home)
         (init,) = specs[name]["initContainers"]
         assert init["command"] == ["mkdir", "-p", *paths]  # made as uid 10001, not by kubelet as root
     for name in ("cabal", "fates-render"):
-        (c,) = specs[name]["containers"]
-        assert {"name": "data", "mountPath": "/data"} in c["volumeMounts"]
+        for c in specs[name]["containers"]:
+            assert {"name": "data", "mountPath": "/data"} in c["volumeMounts"]
 
 
 def test_prudence_gets_the_images_kubectl_and_no_extra_mount(tmp_path, release, home, capsys):

@@ -202,6 +202,31 @@ def cbl(k: Kubectl, r: Render, *args: str) -> subprocess.CompletedProcess:
                  f"CABAL_URL=http://127.0.0.1:{r.s.cabal_port}", "cbl", *args)
 
 
+#: Trades cabal's bootstrap code for a login, inside cabal's pod. cabal's login container may get
+#: there first, so a login that works ends it too.
+_LOG_IN = ('i=0; while [ $i -lt 60 ]; do cbl status >/dev/null 2>&1 && exit 0; '
+           'code=$(cat "$CABAL_HOME/bootstrap_code" 2>/dev/null) && [ -n "$code" ] && '
+           'cbl login --code "$code" >/dev/null 2>&1 && exit 0; i=$((i+1)); sleep 2; done; exit 1')
+
+
+def revive_login(k: Kubectl, r: Render) -> None:
+    """Give the set a new operator login if its own has ended (ergon issue 112). Every check below
+    asks cabal with it, so a set whose login ended could never be applied again. cabal makes a
+    bootstrap code only at start, so this restarts it, and tasks running then are cut off: with
+    no login there is no way to ask which."""
+    st = cbl(k, r, "status")
+    if st.returncode == 0 or "expired" not in _text(st.stderr) + _text(st.stdout):
+        return
+    print(f"ergon: {r.s.name}'s login to its cabal has ended; restarting cabal for a new one", flush=True)
+    k.run("-n", r.ns, "rollout", "restart", "deploy/cabal", check=True)
+    k.run("-n", r.ns, "rollout", "status", "deploy/cabal", f"--timeout={CABAL_ROLLOUT_S}s", check=True)
+    done = k.run("-n", r.ns, "exec", "deploy/cabal", "--", "env", f"CABAL_HOME={r.state.cabal_home}",
+                 f"CABAL_URL=http://127.0.0.1:{r.s.cabal_port}", "sh", "-c", _LOG_IN)
+    if done.returncode != 0:
+        raise ApplyError(f"{r.s.name}'s login to its cabal has ended, and cabal gave no new one after a restart; "
+                         f"see `kubectl -n {r.ns} logs deploy/cabal`. Nothing was applied.", EX_TEMPFAIL)
+
+
 def _job_files(files: dict[str, list[dict]]) -> list[str]:
     return [n for n in sorted(files) if all(d["kind"] == "Job" for d in files[n])]
 
@@ -785,6 +810,7 @@ def apply(s: Set, profile: str, out: Path, *, drain: bool = False, force: bool =
         jobs = _job_files(files)
         drained = False
     else:
+        revive_login(k, r)
         changed, jobs = plan(k, r, body, files, force=force)
         drained = guard_busy(k, r, changed or bool(owed), jobs, drain=drain, force=force, timeout=timeout,
                              why=owed.describe())
