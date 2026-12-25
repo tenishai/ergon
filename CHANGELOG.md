@@ -12,7 +12,7 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Fixed
 
-- `get_work` gives the reason cabal recorded when a review stops or a task fails, and each reviewer's last error, with anything token- or key-shaped taken out.
+- `get_work` gives the reason cabal recorded when a review stops or a task fails, and the last error of each reviewer that hasn't passed, with anything token- or key-shaped taken out.
 - `start_work` says which names take work in the description of its `worker` field, and again when it refuses one.
 - A developer fetches with prune at the start of a task, and checks GitHub before it says a branch is there.
 - A setup plan that adds a repo checks that the stored GitHub token can work on it, when no new one is entered.

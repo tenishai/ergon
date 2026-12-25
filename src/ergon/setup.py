@@ -63,6 +63,8 @@ ENGINES = ("box", "claude")
 PLAN_TTL_S = 3600
 #: What status says for the running version when the cluster didn't give it.
 UNREAD = "couldn't be read"
+#: And when the cluster answered that ergon isn't there, as after an install that failed early.
+MISSING = "isn't running"
 #: How long a plan that replaces the GitHub token lets running reviews finish before it restarts
 #: what reads the token (`ergon apply --drain --timeout`).
 DRAIN_S = 600
@@ -339,7 +341,7 @@ class Helper:
 
     def installed_image(self) -> str | None:
         """The image ergon runs now, read from the cluster, so it's right after a failed plan too.
-        None when it isn't there or can't be read."""
+        "" when it isn't there, None when it can't be read."""
         try:
             # Not kubectl's --request-timeout: with it, kubectl in a pod doesn't use the pod's own login.
             r = self.run(["kubectl", "-n", self.s.set_name, "get", f"deploy/{SERVE}", "--ignore-not-found", "-o",
@@ -350,7 +352,7 @@ class Helper:
         if r.returncode != 0:
             log.warning("reading ergon's image failed: %s", (r.stderr or b"").decode(errors="replace")[-300:])
             return None
-        return (r.stdout or b"").decode().strip() or None
+        return (r.stdout or b"").decode().strip()
 
     # setup_status
     def status(self) -> dict[str, Any]:
@@ -369,7 +371,7 @@ class Helper:
         }
         runs = self.installed_image() if inst else None
         if inst:
-            out["ergon_version"] = version_of(runs) if runs else UNREAD
+            out["ergon_version"] = version_of(runs) if runs else MISSING if runs == "" else UNREAD
             out["this_box_brings"] = version_of(self.s.image) if self.s.image else None
             out["update_available"] = bool(runs and self.s.image and runs != self.s.image)
         if open_plan:
@@ -377,6 +379,9 @@ class Helper:
         elif out.get("update_available"):
             out["next"] = (f"ergon is installed at {out['ergon_version']} and this box brings {out['this_box_brings']}. "
                            "propose_plan with action update_ergon updates it.")
+        elif runs == "":
+            out["next"] = ("ergon was installed, but its deployment isn't in the cluster. propose_plan with action "
+                           "update_ergon applies it again.")
         elif inst:
             out["next"] = "ergon is installed. For developers or other repos, call propose_plan."
         else:
@@ -437,7 +442,7 @@ class Helper:
                     "engine": engine if action == "install_ergon" else (inst or {}).get("engine"),
                     "state": WAITING, "created": now, "expires": now + PLAN_TTL_S, "by": by, "steps": []}
             if action == "update_ergon":
-                plan.update(image=self.s.image, from_image=runs)
+                plan.update(image=self.s.image, from_image=runs or None)
             if action in ("install_ergon", "add_developers") and (n or action == "add_developers"):
                 plan["push_key"] = self._push_key()
             data["plans"][pid] = plan

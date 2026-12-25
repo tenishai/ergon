@@ -54,12 +54,13 @@ to the helper (its `overlays/ergon/routes.py`), whose `/work` redirects to `/wor
 
 After the box is upgraded, the helper brings a newer ergon than the one that runs. `setup_status`
 reads the running version from the `ergon-serve` Deployment, and gives it with the box's version and
-`update_available`. An `update_ergon` plan applies the set again on the box's version and changes
-nothing else, so repos, developers, data and sign-ins stay. Any other plan that installs or changes
-ergon moves it to the box's version too. The plan takes no token. If tasks are running, it stops
-before it changes anything and says to ask again when they finish. If the box is upgraded between the
-plan and its approval, the approval is refused and a new plan is needed. On the version it already
-has, it applies the same one again, which is how to retry a plan that failed part way.
+`update_available`. If the Deployment isn't there, both the status and the page say so. An
+`update_ergon` plan applies the set again on the box's version and changes nothing else, so repos,
+developers, data and sign-ins stay. Any other plan that installs or changes ergon moves it to the
+box's version too. The plan takes no token. If tasks are running, it stops before it changes
+anything and says to ask again when they finish. If the box is upgraded between the plan and its
+approval, the approval is refused and a new plan is needed. On the version it already has, it
+applies the same one again, which is how to retry a plan that failed part way.
 
 ## A new GitHub token
 
