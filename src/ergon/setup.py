@@ -460,8 +460,8 @@ class Helper:
         return {"plan_id": pid, "state": WAITING, "this_plan": describe(plan, inst),
                 "approve_at": self.link(pid), "expires": "in 1 hour",
                 "note": "Nothing in the cluster has changed yet. The person approves on that page, and "
-                        "enters any token there, never in chat. A GitHub token entered there is for the "
-                        "reviewers only: developers don't get it, so they can't open pull requests."}
+                        "enters any token there, never in chat. A GitHub token entered there is for "
+                        "ergon and its reviewers: developers don't get it, so they can't open pull requests."}
 
     # plan_status
     def plan_status(self, plan_id: Any) -> dict[str, Any]:

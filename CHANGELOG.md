@@ -15,7 +15,7 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 - A setup plan that adds a repo checks that the stored GitHub token can work on it, when no new one is entered.
 - A setup plan refuses an `engine` it can't change, instead of ignoring it.
 - The setup page names both causes when a token with only `public_repo` can't see a repo.
-- The setup tools and page say that the GitHub token goes to the reviewers only, never to the developers.
+- The setup tools and page say that the GitHub token is for ergon and its reviewers, and that developers never get it.
 - **A set on Kubernetes no longer stops answering after 30 days.** Nothing renewed its login to its own
   cabal, so the Work page and the work tools failed once it ended, and applying again couldn't repair it.
   cabal's pod now has a second container, `login`, that renews it about once a week. A set whose login has already ended

@@ -77,8 +77,8 @@ plan, and you never ask for or pass a token: tokens are entered on the plan's pa
 say they approved, call plan_status and report what it says. Once developers are installed, work is
 given to them with ergon's own tools (list_workers, then start_work with a brief and a token budget),
 not these; each task is held to its budget (on Claude Code, for the calls it sends through cabal's
-meter), and a few run at once. The GitHub token entered on the page goes to the reviewers only.
-The developers can clone and push, but never get that token: they can't
+meter), and a few run at once. The GitHub token entered on the page is for ergon itself and the
+reviewers. The developers can clone and push, but never get that token: they can't
 read a private repo's issues or open a pull request. Put the issue's text in the brief (ask the person
 for it), and tell them to open the pull request from the branch the developer pushes."""
 
@@ -271,7 +271,7 @@ def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: b
                    "(fine-grained works only for an organization's repos the account is a member of)"
                    + ("" if req else ", if it changed") + "</label>"
                    f"<input type=password id=token name=github_token autocomplete=off{req}>"
-                   "<p class=note>The reviewers use this token; developers never get it. Its account posts the reviews. GitHub lets nobody approve their own pull "
+                   "<p class=note>ergon and its reviewers use this token; developers never get it. Its account posts the reviews. GitHub lets nobody approve their own pull "
                    "request, so on ones that account opened, the verdict is a comment. For real approvals, use a "
                    "second account's token.</p>"
                    "<p class=note>Entered here only, never in chat. It goes to the set's Secret" + (" through sero" if helper.s.sero_url else "") + ", and is never written to disk.</p>")
