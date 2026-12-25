@@ -64,6 +64,7 @@ pages are `/work/auth/login`, `/work/auth/callback` and `/work/auth/logout`.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import hmac
 import json
@@ -91,6 +92,7 @@ from .cabal_client import Cabal, CabalError
 from .signin import AUTH_PATHS, CALLBACK_PATH, LOGIN_PATH, LOGOUT_PATH, ProviderError, SignIn, SignInError
 from .config import LOOPBACK_HOSTS, ConfigError, Set, is_wright
 from .k8s import SEAT_LABEL, SET_LABEL
+from .scrub import scrub
 from .state import StateDir
 from .suite import claude_logged_in
 
@@ -107,6 +109,9 @@ WINDOW = timedelta(days=7)
 REVIEWS_LIMIT = 100
 #: The most of one reply `get_work` returns.
 REPLY_MAX = 4000
+REASON_MAX = 500
+#: The events cabal records for a task that ended without an answer.
+FAILED_EVENTS = ("dispatch_failure", "dispatch_interrupted")
 TITLE_MAX = 80  # a task's title: its brief's first line, cut
 TASK_ENDED = ("completed", "failed", "canceled", "rejected")
 #: Given but not started: a group task waits here for a free developer. Read from cabal's whole
@@ -162,6 +167,28 @@ def _reply_text(result: Any) -> str:
         return ""  # a task not yet started still carries the brief it was sent, not a reply
     parts = message.get("parts") or []
     return "\n".join(str(p["text"]) for p in parts if isinstance(p, dict) and p.get("text"))
+
+
+def _why(body: dict[str, Any]) -> str:
+    """Why a task cabal shows as failed did: cabal's own reason, or the last error it recorded for a
+    task that never got an answer (a seat that couldn't be reached, say). "" for any other task."""
+    conv = body.get("conversation") or {}
+    if conv.get("state") != "failed":
+        return ""
+    result = conv.get("result") if isinstance(conv.get("result"), dict) else {}
+    said = (result.get("metadata") or {}).get("cabal_reason_message")
+    if not said:
+        errors = [e for e in body.get("events") or [] if e.get("event_type") in FAILED_EVENTS]
+        if errors:
+            last = errors[-1]
+            said = (last.get("payload") or {}).get("error") or (
+                "interrupted by a restart" if last["event_type"] == "dispatch_interrupted" else "")
+    return _reason(said) or ("" if _reply_text(result) else "cabal recorded no reason")
+
+
+def _reason(text: Any) -> str:
+    """A reason or an error as it may be shown: secrets out first, so a cut can't leave part of one."""
+    return _cut(scrub(str(text or "")).strip(), REASON_MAX)
 
 
 def _cut(text: str, n: int = REPLY_MAX) -> str:
@@ -587,12 +614,14 @@ def get_work(housed: list[Housed], github: GitHub, key: str, set: str | None = N
     if "#" not in key:  # a task that is no longer running or waiting: ask cabal for it directly
         for h in _pick(housed, set):
             try:
-                conv = h.cabal().get(f"/admin/conversations/{urllib.parse.quote(key, safe='')}").get("conversation")
+                body = h.cabal().get(f"/admin/conversations/{urllib.parse.quote(key, safe='')}")
             except (SourceError, CabalError):
                 continue
+            conv = body.get("conversation")
             if conv:
+                why = _why(body)
                 return {"set": h.set.name, "key": key, "state": conv.get("state"), "who": conv.get("target_agent"),
-                        "reply": _cut(_reply_text(conv.get("result")))}
+                        "reply": _cut(_reply_text(conv.get("result"))), **({"reason": why} if why else {})}
     raise ToolError(f"no work item {key!r} in flight or done today")
 
 
@@ -605,19 +634,30 @@ def _detail(h: Housed, item: dict[str, Any], group: str) -> dict[str, Any]:
         return out
     if item["kind"] == "pr":
         run = cabal.get(f"/reviews/{item['review']['id']}").get("run") or {}
-        replies = {}
+        replies, failed = {}, {}
         for st in run.get("steps") or []:
+            why = _reason((st.get("outcome") or {}).get("last_error"))
+            if why and st.get("state") != "passed":  # kept on a seat that failed once and then passed
+                failed[st.get("seat")] = why
             if st.get("task_id"):
                 try:
-                    conv = cabal.get(f"/admin/conversations/{st['task_id']}").get("conversation") or {}
-                    replies[st.get("seat")] = _cut(_reply_text(conv.get("result")))
+                    body = cabal.get(f"/admin/conversations/{st['task_id']}")
+                    replies[st.get("seat")] = _cut(_reply_text((body.get("conversation") or {}).get("result")))
+                    if st.get("seat") not in failed and _why(body):
+                        failed[st.get("seat")] = _why(body)
                 except CabalError as e:
                     replies[st.get("seat")] = f"(unreadable: {e})"
         out["replies"] = replies
+        if run.get("reason"):
+            out["reason"] = _reason(run["reason"])
+        if failed:
+            out["errors_by_seat"] = failed
     else:
         try:
-            conv = cabal.get(f"/admin/conversations/{item['key']}").get("conversation") or {}
-            out["reply"] = _cut(_reply_text(conv.get("result")))
+            body = cabal.get(f"/admin/conversations/{item['key']}")
+            out["reply"] = _cut(_reply_text((body.get("conversation") or {}).get("result")))
+            if _why(body):
+                out["reason"] = _why(body)
         except CabalError as e:
             out["errors"] = [str(e)]
     return out
@@ -955,8 +995,10 @@ def start_work(housed: list[Housed], github: GitHub, worker: str, brief: str, bu
         raise ToolError(f"brief must be 1 to {BRIEF_MAX} characters")
     chosen = [h for h in _pick(housed, set) if worker in h.set.serve.work_targets]
     if not chosen:
-        raise ToolError(f"{worker} isn't in [serve] work_targets of {set or 'any set this ergon serves'}; "
-                        "list_workers shows each set's work_targets, and a person adds them to the set file")
+        takes = _takes_work(_pick(housed, set))
+        raise ToolError(f"{worker} isn't in [serve] work_targets of {set or 'any set this ergon serves'}. "
+                        + (f"Use worker: {' or '.join(takes)}" if takes else "It has none, so nobody takes work "
+                           "from here; a person adds them to the set file"))
     if len(chosen) > 1:
         raise ToolError(f"{worker} is in more than one set ({', '.join(h.set.name for h in chosen)}); name one with set")
     h = chosen[0]
@@ -1236,7 +1278,8 @@ TOOLS: list[dict[str, Any]] = [
      "A PR item's key is owner/repo#N; a task's key is its id.",
      "inputSchema": _schema({"set": _SET}, [])},
     {"name": "get_work", "description": "One work item by key: state, who has it, the PR and its checks, "
-     "and each reviewer's reply (or the task's reply or question).",
+     "and each reviewer's reply (or the task's reply or question). When a review or task failed, "
+     "reason says why.",
      "inputSchema": _schema({"key": {"type": "string"}, "set": _SET}, ["key"])},
     {"name": "list_workers", "description": "Each set's work_targets (the names and groups start_work may give "
      "a task), its groups and seats, each seat's status and what it is working on.",
@@ -1247,8 +1290,8 @@ TOOLS: list[dict[str, Any]] = [
     {"name": "cancel", "description": "Stop a PR's open review (key owner/repo#N) or a running task "
      "(key: its id), or free a lost start_work send (key request:<id>, as start_work names it).",
      "inputSchema": _schema({"key": {"type": "string"}, "set": _SET}, ["key"])},
-    {"name": "start_work", "description": "Give a worker a task. worker: a name from list_workers or "
-     "group:<name>. budget: most tokens (input+output) it may use, on any model, up to the set's "
+    {"name": "start_work", "description": "Give a worker a task. worker: one of the set's "
+     "work_targets; group:<name> gives it to a free member. budget: most tokens (input+output) it may use, on any model, up to the set's "
      "max_work_budget. request_id: any new id, 8 to 64 letters, digits, _ . or -; reuse it only to retry. "
      "Refused while the set's token meter is off. Put everything the worker needs in the brief, such as an "
      "issue's text: it may have no GitHub access beyond clone and push.",
@@ -1273,6 +1316,20 @@ _ARGS = {t["name"]: (set(t["inputSchema"]["properties"]), set(t["inputSchema"]["
 _TYPES = {t["name"]: {k: v["type"] for k, v in t["inputSchema"]["properties"].items()} for t in TOOLS}
 #: The tools that act; they're told who asked, and record it.
 _WRITES = frozenset({"request_review", "cancel", "start_work", "answer"})
+
+
+def _takes_work(housed: list[Housed]) -> list[str]:
+    return sorted({t for h in housed for t in h.set.serve.work_targets})
+
+
+def tools(housed: list[Housed]) -> list[dict[str, Any]]:
+    """TOOLS, with start_work's `worker` naming who takes work here, so the first call gets it right."""
+    takes = _takes_work(housed)
+    out = copy.deepcopy(TOOLS)
+    start = next(t for t in out if t["name"] == "start_work")
+    start["inputSchema"]["properties"]["worker"]["description"] = (
+        f"exactly one of: {', '.join(takes)}" if takes else "nobody takes work here yet")
+    return out
 
 
 def _typed(value: Any, kind: str) -> bool:
@@ -1321,7 +1378,7 @@ def handle_rpc(housed: list[Housed], github: GitHub, msg: Any, by: str = "operat
     elif method == "ping":
         result = {}
     elif method == "tools/list":
-        result = {"tools": TOOLS}
+        result = {"tools": tools(housed)}
     elif method == "tools/call":
         if not isinstance(params, dict):
             return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "params must be an object"}}

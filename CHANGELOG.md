@@ -7,6 +7,9 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Fixed
 
+- `get_work` gives the reason when a review or a task fails, with anything token- or key-shaped taken out.
+- `start_work` says which names take work in the tool's own description, and again when it refuses one.
+- A developer fetches with prune at the start of a task, and checks GitHub before it says a branch is there.
 - **A set on Kubernetes no longer stops answering after 30 days.** Nothing renewed its login to its own
   cabal, so the Work page and the work tools failed once it ended, and applying again couldn't repair it.
   cabal's pod now has a second container, `login`, that renews it about once a week. A set whose login has already ended
