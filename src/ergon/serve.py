@@ -1133,10 +1133,15 @@ def setup_status(housed: list[Housed], github: GitHub, set: str | None = None) -
         try:
             h.cabal().get("/admin/groups")
             checks.append(_check("cabal", True, "the set's cabal answers"))
-        except (SourceError, CabalError):
-            checks.append(_check("cabal", False, "the set's cabal doesn't answer",
-                                 f"kubectl -n {s.deploy.namespace} get pods" if cluster and s.deploy
-                                 else f"start the set: ergon up {set_file}"))
+        except (SourceError, CabalError) as e:
+            if e.status == 401:  # cabal is up; only a restart makes it give a new login (ergon issue 112)
+                checks.append(_check("cabal", False, "the set's login to its cabal has ended",
+                                     f"kubectl -n {s.deploy.namespace} rollout restart deploy/cabal (tasks running "
+                                     "then are cut off)" if cluster and s.deploy else f"restart the set: ergon restart {set_file}"))
+            else:
+                checks.append(_check("cabal", False, "the set's cabal doesn't answer",
+                                     f"kubectl -n {s.deploy.namespace} get pods" if cluster and s.deploy
+                                     else f"start the set: ergon up {set_file}"))
         secret = getattr(s, "github_token_secret", None)
         if not secret:
             checks.append(_check("review_token", False, "the set names no GitHub token for its reviews",

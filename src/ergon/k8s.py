@@ -583,8 +583,20 @@ class Render:
             }, [{"name": "config", "configMap": {"name": self.config}}],
                # cabal copies identity.toml at start, so a changed one must roll it (ergon issue 177).
                # Only that file: set.toml is the render Job's, and a restart ends any drain.
-               annotations={CONFIG_HASH: config_hash({"identity.toml": self.identity()})}),
+               # Its login container is named second, so `kubectl exec deploy/cabal` says which it takes.
+               annotations={CONFIG_HASH: config_hash({"identity.toml": self.identity()}),
+                            "kubectl.kubernetes.io/default-container": "cabal"},
+               beside=[self.login_container()]),
         ]
+
+    def login_container(self) -> dict:
+        """Keeps the operator login alive (k8s_login.py, ergon issue 112). It runs in cabal's pod:
+        that pod already holds the login, and nothing new has to reach cabal. It gets none of
+        cabal's Secrets."""
+        return {"name": "login", "image": self.image, "command": ["python", "-m", "ergon.k8s_login"],
+                "env": [{"name": "CABAL_HOME", "value": str(self.state.cabal_home)},
+                        {"name": "CABAL_URL", "value": f"http://127.0.0.1:{self.s.cabal_port}"}],
+                "volumeMounts": [{"name": "data", "mountPath": str(DATA)}]}
 
     def config_data(self) -> dict[str, str]:
         """The set's ConfigMap: cabal's identity.toml, the set file the render Job reads, and with
@@ -1074,9 +1086,9 @@ class Render:
 
     def deployment(self, name: str, labels: dict, container: dict, volumes: list[dict],
                    service_account: str | None = None, init: list[dict] | None = None,
-                   annotations: dict | None = None) -> dict:
-        container = {**container, "securityContext": _container_security()}
-        spec: dict = {"securityContext": _pod_security(), "containers": [container],
+                   annotations: dict | None = None, beside: list[dict] | None = None) -> dict:
+        containers = [{**c, "securityContext": _container_security()} for c in (container, *(beside or []))]
+        spec: dict = {"securityContext": _pod_security(), "containers": containers,
                       **({"initContainers": init} if init else {}),
                       "volumes": [{"name": "data", "persistentVolumeClaim": {"claimName": self.pvc}}, *volumes]}
         if service_account:

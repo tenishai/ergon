@@ -71,6 +71,9 @@ def login(home: str) -> None:
     wait_for(lambda: bool(code()), f"cabal's bootstrap code in {code_file}", WAIT_CODE_S)
     r = cbl("login", "--code", code())
     if r.returncode != 0:
+        if cbl("status").returncode == 0:
+            log("the operator login works")  # cabal's login container (k8s_login.py) used the code first
+            return
         # A code is used once. If it's gone, restarting cabal writes a new one.
         raise Failed(f"cbl login failed (restart cabal for a fresh bootstrap code): {(r.stderr or r.stdout).strip()[-300:]}")
     log("logged in with cabal's bootstrap code")

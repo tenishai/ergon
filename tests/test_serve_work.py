@@ -341,6 +341,17 @@ def test_setup_status_says_when_github_refuses_the_token(tmp_path):
         cabal.close()
 
 
+def test_setup_status_tells_an_ended_login_from_a_cabal_that_is_down(tmp_path, monkeypatch):
+    for status, detail, step in ((401, "the set's login to its cabal has ended", "restart"),
+                                 (None, "the set's cabal doesn't answer", "ergon up")):
+        def refuse(*_a, _s=status, **_k):
+            raise serve.CabalError("no", _s)
+        h = make_housed(tmp_path / str(status), "http://127.0.0.1:9")
+        monkeypatch.setattr(serve.Cabal, "get", refuse)
+        by = {c["check"]: c for c in serve.setup_status([h], GH())["sets"][0]["checks"]}
+        assert by["cabal"]["ok"] is False and by["cabal"]["detail"] == detail and step in by["cabal"]["next"]
+
+
 def test_setup_status_names_no_absolute_path_and_no_raw_error(tmp_path):
     h = make_housed(tmp_path, "http://127.0.0.1:9", meter=False)
     h.set.github_token_secret = "review-token"
