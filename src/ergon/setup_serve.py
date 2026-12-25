@@ -102,7 +102,8 @@ TOOLS: list[dict[str, Any]] = [
                         "The box runs at most setup_status's most_developers in all, counting those already "
                         "installed. Leave out if the person didn't ask for developers."},
          "engine": {"type": "string", "enum": list(ENGINES), "description": "box: the box's own model. claude: "
-                    "Claude Code on the person's own login. For install_ergon only; leave out to pick on the page."}}, ["action"])},
+                    "Claude Code on the person's own login. install_ergon sets it; any other plan "
+                    "refuses one that ergon doesn't already run on. Leave out to pick on the page."}}, ["action"])},
     {"name": "plan_status", "description": "Whether a plan was approved, and how far it has got.",
      "inputSchema": _schema({"plan_id": {"type": "string"}}, ["plan_id"])},
 ]

@@ -1060,7 +1060,8 @@ def test_a_plan_isnt_done_until_ergon_can_be_used(tmp_path, broken, says):
     # It may start by itself, so the page still says how to sign the workers in.
     assert "auth login" in setup_serve.plan_page(h, got["plan_id"], None, False).decode() and "next" in got
     runner.not_ready, runner.register, runner.pods = set(), "Complete", []
-    assert h.approve(h.propose("change_repos", ["acme/shop"])["plan_id"], "a@b")["state"] == setup.DONE
+    assert "ask to update ergon" in last  # and that works, though the install failed
+    assert h.approve(h.propose("update_ergon")["plan_id"], "a@b")["state"] == setup.DONE
 
 
 def test_a_done_plan_names_the_workers_still_starting(tmp_path):

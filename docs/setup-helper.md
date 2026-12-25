@@ -38,7 +38,7 @@ sequenceDiagram
 | Tool | What it does |
 |---|---|
 | `setup_status` | What's installed (version, repos, developers, engine), whether this box brings another version, the open plan, the limits, which engines this box offers, and whether the box's model answers. Read only. |
-| `propose_plan` | `action` is one of `install_ergon`, `remove_ergon`, `add_developers`, `remove_developers`, `change_repos` and `update_ergon`; `repos`, `developers` and `engine` (`box` or `claude`, for an install only) are optional. It changes nothing in the cluster. It writes the plan to the helper's record, and when developers are asked for and the set has no push key yet, it makes one (see below). It returns the plan's link, a one-sentence summary and when it expires (an hour). A new plan replaces the open one. |
+| `propose_plan` | `action` is one of `install_ergon`, `remove_ergon`, `add_developers`, `remove_developers`, `change_repos` and `update_ergon`; `repos`, `developers` and `engine` (`box` or `claude`) are optional. Only an install sets the engine: any other plan refuses one that ergon doesn't already run on. It changes nothing in the cluster. It writes the plan to the helper's record, and when developers are asked for and the set has no push key yet, it makes one (see below). It returns the plan's link, a one-sentence summary and when it expires (an hour). A new plan replaces the open one. |
 | `plan_status` | One plan's state and the steps it has run. |
 
 There is no approve tool, so a model can't approve a plan.
