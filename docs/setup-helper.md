@@ -37,8 +37,8 @@ sequenceDiagram
 
 | Tool | What it does |
 |---|---|
-| `setup_status` | What's installed (repos, developers, engine), the open plan, the limits, which engines this box offers, and whether the box's model answers. Read only. |
-| `propose_plan` | `action` is one of `install_ergon`, `remove_ergon`, `add_developers`, `remove_developers` and `change_repos`; `repos`, `developers` and `engine` (`box` or `claude`) are optional. It changes nothing in the cluster. It writes the plan to the helper's record, and when developers are asked for and the set has no push key yet, it makes one (see below). It returns the plan's link, a one-sentence summary and when it expires (an hour). A new plan replaces the open one. |
+| `setup_status` | What's installed (version, repos, developers, engine), whether this box brings another version, the open plan, the limits, which engines this box offers, and whether the box's model answers. Read only. |
+| `propose_plan` | `action` is one of `install_ergon`, `remove_ergon`, `add_developers`, `remove_developers`, `change_repos` and `update_ergon`; `repos`, `developers` and `engine` (`box` or `claude`, for an install only) are optional. It changes nothing in the cluster. It writes the plan to the helper's record, and when developers are asked for and the set has no push key yet, it makes one (see below). It returns the plan's link, a one-sentence summary and when it expires (an hour). A new plan replaces the open one. |
 | `plan_status` | One plan's state and the steps it has run. |
 
 There is no approve tool, so a model can't approve a plan.
@@ -49,6 +49,17 @@ field, the push key to add to the repos as a deploy key, and after an install on
 command that signs each seat in. bento routes `/work` to `ergon serve` and, at a lower priority,
 to the helper (its `overlays/ergon/routes.py`), whose `/work` redirects to `/work/setup`.
 `/work/setup/healthz` answers 200.
+
+## Updating ergon
+
+After the box is upgraded, the helper brings a newer ergon than the one that runs. `setup_status`
+reads the running version from the `ergon-serve` Deployment, and gives it with the box's version and
+`update_available`. An `update_ergon` plan applies the set again on the box's version and changes
+nothing else, so repos, developers, data and sign-ins stay. Any other plan that installs or changes
+ergon moves it to the box's version too. The plan takes no token. If tasks are running, it stops
+before it changes anything and says to ask again when they finish. If the box is upgraded between the
+plan and its approval, the approval is refused and a new plan is needed. On the version it already
+has, it applies the same one again, which is how to retry a plan that failed part way.
 
 ## A new GitHub token
 
@@ -73,6 +84,9 @@ plan says cabal and ergon serve still use the old token. The helper remembers th
 owed: the next plan that installs or changes ergon waits up to 2 minutes for the value, drains
 the same way, and restarts them once the value has arrived. Removing ergon doesn't apply, so it
 never restarts anything; with its data, the generations ConfigMap goes too.
+
+When a plan adds a repo and no token is entered, the helper checks that the stored token can work on
+the added repo, and refuses the approval with the reason if it can't.
 
 Use a classic token with `repo` scope (`public_repo` is enough if every repo is public), or a
 fine-grained token if the repos belong
@@ -122,7 +136,7 @@ is never accepted by the other.
    ready, up to 10 minutes for each. Only then is the plan `done`; its last step names any worker
    still starting. If one of the three isn't ready in time, or the registration fails, the plan is
    `failed`, and says which one and which pods aren't ready, with Kubernetes' reason. What was
-   applied stays, and may still start by itself. A plan for the same repos tries again.
+   applied stays, and may still start by itself. An `update_ergon` plan tries again.
 
 The helper records, by name, every object a render made and every Secret that apply or the helper
 made, before apply runs. After a successful apply it deletes what an earlier render made and this

@@ -46,6 +46,7 @@ class Runner:
         self.not_ready: set[str] = set()  # Deployments whose rollout doesn't finish
         self.register = "Complete"  # how the register Job ended
         self.pods: list[dict] = []
+        self.image: str | None = "ghcr.io/tenishai/ergon:v0.3.0"  # what ergon-serve runs; None: can't be read
 
     def __call__(self, argv, stdin, env=None):
         self.calls.append((argv, stdin, env))
@@ -64,6 +65,10 @@ class Runner:
                 out = self.register.encode()
             elif obj == "pods":
                 out = json.dumps({"items": self.pods}).encode()
+            elif obj == "deploy/ergon-serve" and "--ignore-not-found" in argv:
+                if self.image is None:
+                    return subprocess.CompletedProcess(argv, 1, b"", b"Unable to connect to the server")
+                out = self.image.encode()
             elif obj == "deploy/cabal":
                 out = b"deployment.apps/cabal\n" if self.running else b""
             elif obj.startswith("secret/") and argv[-2:] == ["-o", "name"]:
@@ -584,7 +589,8 @@ def test_every_plan_writes_the_api_server_bento_passes_now_never_the_one_from_in
                          github=lambda token, repos: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
     first.approve(first.propose("install_ergon", ["acme/shop"])["plan_id"], "a@b", github_token=TOKEN, engine="claude")
     assert 'api_server = "10.43.0.1:443"' in first.set_file().read_text()
-    later = setup.Helper(settings(tmp_path, api_server="10.43.9.9:6443"), store, runner=Runner(),
+    later = setup.Helper(settings(tmp_path, api_server="10.43.9.9:6443"), store,
+                         runner=Runner(values={"ergon-github": TOKEN.encode()}),
                          github=lambda token, repos: {"login": "reviewer-bot"}, background=False, probe=lambda url: "ready")
     later.approve(later.propose("change_repos", ["acme/other"])["plan_id"], "a@b")
     text = later.set_file().read_text()
@@ -1318,3 +1324,112 @@ def test_the_page_says_a_refused_token_used_up_the_code(helper, github_api, capl
     finally:
         server.shutdown()
         server.server_close()
+
+
+OLD, NEW = "ghcr.io/tenishai/ergon:v0.3.0", "ghcr.io/tenishai/ergon:v0.3.1"
+
+
+@pytest.fixture
+def upgraded(tmp_path):
+    """ergon installed at OLD with two developers, in a box that now brings NEW."""
+    store, runner = setup.Store(tmp_path / "state", Clock()), Runner()
+
+    def box(image):
+        return setup.Helper(settings(tmp_path, image=image), store, runner=runner, background=False,
+                            github=lambda token, repos: {"login": "reviewer-bot"}, probe=lambda url: "ready")
+    h = box(OLD)
+    h.approve(h.propose("install_ergon", ["acme/shop"], 2)["plan_id"], "a@b", github_token=TOKEN, engine="box")
+    return box(NEW), runner
+
+
+def test_status_and_the_page_say_the_box_brings_another_version(upgraded):
+    h, runner = upgraded
+    st = h.status()
+    assert (st["ergon_version"], st["this_box_brings"], st["update_available"]) == ("v0.3.0", "v0.3.1", True)
+    assert "update_ergon" in st["next"]
+    assert b"It runs v0.3.0, and this box brings v0.3.1" in setup_serve.home_page(h, None)
+    runner.image = NEW
+    st = h.status()
+    assert st["update_available"] is False and "update_ergon" not in st["next"]
+    runner.image = None  # the cluster doesn't answer: said, never guessed
+    st = h.status()
+    assert st["ergon_version"] == "couldn't be read" and st["update_available"] is False
+
+
+def test_an_update_moves_the_version_and_nothing_else(upgraded):
+    h, _ = upgraded
+    before = h.store.read()["installed"]
+    assert f'image = "{OLD}"' in h.set_file().read_text()
+    got = h.propose("update_ergon")
+    assert got["this_plan"].startswith("Updates ergon from v0.3.0 to v0.3.1.")
+    assert b"name=github_token" not in setup_serve.plan_page(h, got["plan_id"], None, False)
+    assert h.approve(got["plan_id"], "a@b")["state"] == setup.DONE
+    text = h.set_file().read_text()
+    assert f'image = "{NEW}"' in text and OLD not in text and f'wright_image = "{NEW}-dev"' in text
+    assert h.store.read()["installed"] == before
+
+
+def test_an_update_on_the_same_version_puts_it_in_again(upgraded):
+    h, runner = upgraded
+    runner.image = NEW
+    got = h.propose("update_ergon")
+    assert "already at v0.3.1" in got["this_plan"]
+    assert h.approve(got["plan_id"], "a@b")["state"] == setup.DONE
+
+
+def test_an_update_is_refused_when_it_would_do_something_else(upgraded):
+    h, _ = upgraded
+    for repos, n in ((["acme/other"], None), (None, 1)):
+        with pytest.raises(setup.SetupError, match="changes the version only"):
+            h.propose("update_ergon", repos, n)
+    pid = h.propose("update_ergon")["plan_id"]
+    h.s = setup.dataclasses.replace(h.s, image="ghcr.io/tenishai/ergon:v0.3.2")  # upgraded again meanwhile
+    with pytest.raises(setup.SetupError, match="brings another version"):
+        h.approve(pid, "a@b")
+    with pytest.raises(setup.SetupError, match="no ergon image"):
+        h.s = setup.dataclasses.replace(h.s, image="")
+        h.propose("update_ergon")
+
+
+@pytest.mark.parametrize("image, want", [
+    (OLD, "v0.3.0"), ("localhost:5000/ergon", "localhost:5000/ergon"), ("localhost:5000/ergon:x-dev", "x-dev"),
+    ("ergon:v1@sha256:abc", "v1"), ("ergon@sha256:abc", "ergon@sha256:abc")])
+def test_a_version_is_the_images_tag(image, want):
+    assert setup.version_of(image) == want
+
+
+def test_an_engine_is_refused_where_it_cant_change(upgraded):
+    h, _ = upgraded
+    for action, n in (("add_developers", 1), ("change_repos", None), ("update_ergon", None)):
+        with pytest.raises(setup.SetupError, match="remove ergon and install it again"):
+            h.propose(action, ["acme/x"] if action == "change_repos" else None, n, "claude")
+    assert h.propose("add_developers", None, 1, "box")["state"] == setup.WAITING  # what it runs on already
+
+
+def test_an_added_repo_is_checked_with_the_stored_token(helper, github_api):
+    helper.github_check = setup._github_check
+    helper.approve(helper.propose("install_ergon", ["acme/shop"])["plan_id"], "a@b", engine="box", github_token=TOKEN)
+    calls, asked = len(helper.runner_calls), github_api.asked
+    asked.clear()
+    pid = helper.propose("change_repos", ["acme/shop", "acme/api"])["plan_id"]
+    with pytest.raises(setup.SetupError, match="token ergon already has: that token can't see acme/api") as e:
+        helper.approve(pid, "a@b")
+    assert TOKEN not in str(e.value) and helper.plan_status(pid)["state"] == setup.WAITING
+    assert not any("apply" in c[0] for c in helper.runner_calls[calls:])
+    assert asked == ["/user", "/repos/acme/api"]  # only the added one
+    github_api.repos = {"acme/shop": True, "acme/api": True}
+    assert helper.approve(pid, "a@b")["state"] == setup.DONE
+    asked.clear()
+    helper.approve(helper.propose("change_repos", ["acme/shop"])["plan_id"], "a@b")
+    assert asked == []  # nothing added, so GitHub isn't asked
+
+
+def test_a_public_repo_token_that_cant_see_a_repo_gets_both_causes(github_api):
+    github_api.scopes, github_api.repos = "public_repo", {}
+    with pytest.raises(setup.SetupError, match="is private, which needs .* repo scope .*its name is wrong"):
+        setup._github_check(TOKEN, ["acme/shop"])
+
+
+def test_chat_is_told_the_token_is_for_the_reviewers_only(helper):
+    assert "developers don't get it" in helper.propose("install_ergon", None, 1)["note"]
+    assert "never get that token" in setup_serve.INSTRUCTIONS
