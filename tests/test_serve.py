@@ -466,3 +466,62 @@ def test_pods_never_go_through_the_proxy(tmp_path, monkeypatch):
         assert serve.Pods(sa_dir=tmp_path, api=api.url).list("fates", "x=y") == [{"metadata": {"name": "p"}}]
     finally:
         api.close()
+
+
+KEY = "ghp_" + "LEAKYtoken0123456789abcdefLEAKY01234"
+
+
+def test_get_work_says_why_a_review_failed_without_the_secret_in_it(world):
+    failed = dict(RUNS[-1], reason=f"prudence: clone failed: https://x-access-token:{KEY}@github.com/o/r", steps=[
+        step(0, "temperance", "passed", "t-11a", attempts=1, last_error="timed out once"),
+        step(1, "prudence", "failed", "t-11b", attempts=3, last_error=f"clone failed with {KEY}")])
+    world.cabal.routes.update({
+        "/reviews/r-fail": {"run": failed},
+        "/admin/conversations/t-11a": {"conversation": {"state": "completed", "result": a2a("0 WRONG")}},
+        "/admin/conversations/t-11b": {"conversation": {"state": "failed", "result": None}, "events": []}})
+    text, err = serve.call_tool(world.housed, world.github, "get_work", {"key": "o/r#11"})
+    out = json.loads(text)
+    assert not err and KEY not in text
+    assert out["reason"].startswith("prudence: clone failed: https://[hidden]@github.com")
+    assert out["errors_by_seat"] == {"prudence": "clone failed with [hidden]"}  # not the seat that passed
+
+
+def test_get_work_names_a_failed_reviewer_without_an_error_but_not_one_that_passed(world):
+    failed = dict(RUNS[-1], steps=[step(0, "temperance", "passed", "t-11a"), step(1, "prudence", "failed", "t-11b")])
+    gone = {"conversation": {"state": "failed", "result": None}, "events": []}
+    world.cabal.routes.update({"/reviews/r-fail": {"run": failed}, "/admin/conversations/t-11a": gone,
+                               "/admin/conversations/t-11b": gone})
+    text, err = serve.call_tool(world.housed, world.github, "get_work", {"key": "o/r#11"})
+    assert not err and json.loads(text)["errors_by_seat"] == {"prudence": "cabal recorded no reason"}
+
+
+def test_get_work_gives_a_reviewers_error_while_the_review_runs(world):
+    live = dict(RUNS[-1], state="running", steps=[
+        step(0, "temperance", "running", "t-11a", attempts=2, last_error="timed out once")])
+    world.cabal.routes.update({
+        "/reviews/r-fail": {"run": live},
+        "/admin/conversations/t-11a": {"conversation": {"state": "working", "result": None}, "events": []}})
+    text, err = serve.call_tool(world.housed, world.github, "get_work", {"key": "o/r#11"})
+    out = json.loads(text)
+    assert not err and out["errors_by_seat"] == {"temperance": "timed out once"} and "reason" not in out
+
+
+@pytest.mark.parametrize("body, why", [
+    ({"events": [{"event_type": "dispatch_failure", "payload": {"error": "old"}},
+                 {"event_type": "dispatch_failure", "payload": {"error": "remote dispatch: connection refused"}},
+                 {"event_type": "trace", "payload": {"error": "not this"}}]}, "remote dispatch: connection refused"),
+    ({"events": [{"event_type": "dispatch_interrupted", "payload": {}}]}, "interrupted by a restart"),
+    ({"result": {"metadata": {"cabal_reason_message": "out of budget"}},
+      "events": [{"event_type": "dispatch_failure", "payload": {"error": "403"}}]}, "out of budget"),
+    ({"events": []}, "cabal recorded no reason"),
+    ({"result": a2a("I couldn't build it")}, None),  # its reply says it
+    ({"result": a2a("half done"), "events": [{"event_type": "dispatch_failure", "payload": {"error": "reset"}}]}, "reset"),
+    ({"result": dict(a2a("half done"), metadata={"cabal_reason_message": "out of budget"})}, "out of budget"),
+    ({"state": "completed", "events": [{"event_type": "dispatch_failure", "payload": {"error": "x"}}]}, None),
+])
+def test_get_work_says_why_a_task_failed(world, body, why):
+    world.cabal.routes["/admin/conversations/t-bad"] = {
+        "conversation": {"state": body.get("state", "failed"), "target_agent": "wright-a", "result": body.get("result")},
+        "events": body.get("events", [])}
+    text, err = serve.call_tool(world.housed, world.github, "get_work", {"key": "t-bad"})
+    assert not err and json.loads(text).get("reason") == why

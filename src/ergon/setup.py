@@ -51,6 +51,7 @@ from typing import Any
 from .k8s import SERVE, SET_LABEL, Render, cluster_scoped, secret_names, serve_secret
 from .k8s_apply import (GENS_SUFFIX, ApplyError, bump_gens, exists, read_gens_cm, same_value, secret_value,
                         secret_version, still_awaited, wait_job)
+from .scrub import scrub
 
 log = logging.getLogger(__name__)
 
@@ -193,21 +194,6 @@ def settings_from(env: Mapping[str, str] | None = None) -> Settings:
 
 def _blank() -> dict[str, Any]:
     return {"installed": None, "plans": {}, "made": _no_made()}
-
-
-_SECRETISH = re.compile(
-    r"(gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,}|(?i:bearer)\s+\S+"
-    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$))", re.S)
-
-
-def scrub(text: str, known: tuple[str, ...] = ()) -> str:
-    """Raw command output with anything token- or key-shaped, and any value the helper is handling,
-    replaced by "[hidden]". It goes on a page that, on a box with no sign-in, anyone on the machine
-    can open."""
-    for v in known:
-        if v and len(v) >= 6:
-            text = text.replace(v, "[hidden]")
-    return _SECRETISH.sub("[hidden]", text)
 
 
 def _no_made() -> dict[str, list]:

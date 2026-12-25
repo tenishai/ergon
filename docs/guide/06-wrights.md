@@ -11,11 +11,13 @@ Its instructions (`persona.md`) tell it to:
 
 1. Read the task's brief first, and follow the rules and pitfalls it carries.
 2. Work in its own directory, cloning the repo there if it doesn't have it.
-3. Make a branch named for the task and keep the change small.
-4. Run the tests for the code it touched, not the whole suite unless the brief asks.
-5. Push with a plain `git push -u origin <branch>`: never force-push, never push to main.
-6. Open a pull request only if the brief asks and it has a way to.
-7. End by stating the branch, the commit sha, and the test command it ran with its result.
+3. Fetch with prune in a clone it already has, and start from the default branch as it is on GitHub.
+4. Make a branch named for the task and keep the change small.
+5. Run the tests for the code it touched, not the whole suite unless the brief asks.
+6. Push with a plain `git push -u origin <branch>`: never force-push, never push to main.
+7. Say a branch is on GitHub only after `git ls-remote` lists it.
+8. Open a pull request only if the brief asks and it has a way to.
+9. End by stating the branch, the commit sha, and the test command it ran with its result.
 
 These are instructions, not enforcement. What actually stops a bad push is the repo's own branch
 protection, and on Kubernetes the deploy key you give the seat.
