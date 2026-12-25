@@ -49,6 +49,7 @@ from .setup import (
     DONE,
     ENGINES,
     FAILED,
+    MISSING,
     OPEN,
     RUNNING,
     UNREAD,
@@ -204,6 +205,9 @@ def home_page(helper: Helper, who: str | None) -> bytes:
                  "Chat: &ldquo;update ergon&rdquo;.</p>")
     elif st["ergon_installed"] and st["ergon_version"] == UNREAD:
         body += "<p>The version it runs couldn't be read just now, so this page can't say if there is an update.</p>"
+    elif st["ergon_installed"] and st["ergon_version"] == MISSING and not st["open_plan"]:
+        body += ("<p>ergon was installed, but its deployment isn't in the cluster. To apply it again, ask in Chat: "
+                 "&ldquo;update ergon&rdquo;.</p>")
     if st["open_plan"]:
         pid = st["open_plan"]
         body += f"<p>A plan is waiting for you: <a href='{PREFIX}/plans/{E(pid)}'>plan {E(pid)}</a>.</p>"

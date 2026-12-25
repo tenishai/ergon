@@ -1358,6 +1358,13 @@ def test_status_and_the_page_say_the_box_brings_another_version(upgraded):
     st = h.status()
     assert st["ergon_version"] == "couldn't be read" and st["update_available"] is False
     assert b"The version it runs couldn't be read" in setup_serve.home_page(h, None)
+    runner.image = ""  # it answered that ergon isn't there, as after an install that failed early
+    st = h.status()
+    assert st["ergon_version"] == "isn't running" and st["update_available"] is False and "update_ergon" in st["next"]
+    assert b"its deployment isn't in the cluster" in setup_serve.home_page(h, None)
+    pid = h.propose("update_ergon")["plan_id"]  # and the plan it names is accepted
+    assert "from_image" not in h.store.read()["plans"][pid] or h.store.read()["plans"][pid]["from_image"] is None
+    assert b"its deployment isn't in the cluster" not in setup_serve.home_page(h, None)  # the plan is said instead
 
 
 def test_an_update_moves_the_version_and_nothing_else(upgraded):
