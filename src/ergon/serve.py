@@ -170,8 +170,9 @@ def _reply_text(result: Any) -> str:
 
 
 def _why(body: dict[str, Any]) -> str:
-    """Why a task cabal shows as failed did: cabal's own reason, or the last error it recorded for a
-    task that never got an answer (a seat that couldn't be reached, say). "" for any other task."""
+    """Why a task cabal shows as failed did: cabal's own reason, or the last error it recorded for it (a
+    seat that couldn't be reached, say), whether or not it replied. With neither, a task that did reply
+    gives "", because its reply says why. "" for a task that didn't fail."""
     conv = body.get("conversation") or {}
     if conv.get("state") != "failed":
         return ""
@@ -1278,8 +1279,8 @@ TOOLS: list[dict[str, Any]] = [
      "A PR item's key is owner/repo#N; a task's key is its id.",
      "inputSchema": _schema({"set": _SET}, [])},
     {"name": "get_work", "description": "One work item by key: state, who has it, the PR and its checks, "
-     "and each reviewer's reply (or the task's reply or question). When a review failed, or a task "
-     "failed with no reply, reason says why.",
+     "and each reviewer's reply (or the task's reply or question). reason says why a review stopped "
+     "or a task failed, errors_by_seat which reviewer had an error.",
      "inputSchema": _schema({"key": {"type": "string"}, "set": _SET}, ["key"])},
     {"name": "list_workers", "description": "Each set's work_targets (the names and groups start_work may give "
      "a task), its groups and seats, each seat's status and what it is working on.",

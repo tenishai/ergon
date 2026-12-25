@@ -486,6 +486,17 @@ def test_get_work_says_why_a_review_failed_without_the_secret_in_it(world):
     assert out["errors_by_seat"] == {"prudence": "clone failed with [hidden]"}  # not the seat that passed
 
 
+def test_get_work_gives_a_reviewers_error_while_the_review_runs(world):
+    live = dict(RUNS[-1], state="running", steps=[
+        step(0, "temperance", "running", "t-11a", attempts=2, last_error="timed out once")])
+    world.cabal.routes.update({
+        "/reviews/r-fail": {"run": live},
+        "/admin/conversations/t-11a": {"conversation": {"state": "working", "result": None}, "events": []}})
+    text, err = serve.call_tool(world.housed, world.github, "get_work", {"key": "o/r#11"})
+    out = json.loads(text)
+    assert not err and out["errors_by_seat"] == {"temperance": "timed out once"} and "reason" not in out
+
+
 @pytest.mark.parametrize("body, why", [
     ({"events": [{"event_type": "dispatch_failure", "payload": {"error": "old"}},
                  {"event_type": "dispatch_failure", "payload": {"error": "remote dispatch: connection refused"}},
@@ -495,6 +506,8 @@ def test_get_work_says_why_a_review_failed_without_the_secret_in_it(world):
       "events": [{"event_type": "dispatch_failure", "payload": {"error": "403"}}]}, "out of budget"),
     ({"events": []}, "cabal recorded no reason"),
     ({"result": a2a("I couldn't build it")}, None),  # its reply says it
+    ({"result": a2a("half done"), "events": [{"event_type": "dispatch_failure", "payload": {"error": "reset"}}]}, "reset"),
+    ({"result": dict(a2a("half done"), metadata={"cabal_reason_message": "out of budget"})}, "out of budget"),
     ({"state": "completed", "events": [{"event_type": "dispatch_failure", "payload": {"error": "x"}}]}, None),
 ])
 def test_get_work_says_why_a_task_failed(world, body, why):
