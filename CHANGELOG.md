@@ -13,6 +13,11 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   gets a new one from `ergon apply` (in bento, the next approved plan), which restarts cabal and cuts
   off tasks running then.
 - `setup_status` says when that login has ended, instead of that cabal doesn't answer.
+- **A setup plan is `done` only once ergon can be used.** It was marked done as soon as the manifests were
+  sent, even when the image couldn't be pulled. The helper now waits for cabal, the workers'
+  registration and `ergon serve`, and otherwise the plan fails and names what isn't ready.
+- **The Fates no longer start on settings from an earlier install.** `ergon apply --no-wait`, which setup
+  plans use, now waits for the render Job before it puts them in.
 
 ## 0.3.0 (2026-12-24)
 

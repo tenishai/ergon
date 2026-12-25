@@ -48,9 +48,9 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
-from .k8s import Render, cluster_scoped, secret_names, serve_secret
+from .k8s import SERVE, SET_LABEL, Render, cluster_scoped, secret_names, serve_secret
 from .k8s_apply import (GENS_SUFFIX, ApplyError, bump_gens, exists, read_gens_cm, same_value, secret_value,
-                        secret_version, still_awaited)
+                        secret_version, still_awaited, wait_job)
 
 log = logging.getLogger(__name__)
 
@@ -62,6 +62,11 @@ PLAN_TTL_S = 3600
 #: How long a plan that replaces the GitHub token lets running reviews finish before it restarts
 #: what reads the token (`ergon apply --drain --timeout`).
 DRAIN_S = 600
+#: How long a plan waits for each of cabal and ergon serve to be ready, once applied.
+READY_S = 600
+#: The longest one command may take: `ergon apply` can wait for a drain, a cabal restart, a second
+#: drain and the render Job in turn.
+COMMAND_S = 3600
 #: External Secrets' refreshInterval for the ExternalSecrets sero makes (sero's default), and the
 #: shorter one while a replaced value is on its way (sero's sync takes `refresh_interval`).
 REFRESH, FAST_REFRESH = "1h", "1m"
@@ -415,7 +420,7 @@ class Helper:
                "approve_at": self.link(p["id"])}
         if p["steps"]:
             out["steps"] = [f"{s['step']}: {s['result']}" for s in p["steps"]]
-        if p["state"] == DONE and p.get("sign_in"):
+        if p["state"] in (DONE, FAILED) and p.get("sign_in"):  # set once ergon was applied
             out["next"] = "Each Claude Code worker needs signing in once; the plan's page says how."
         return out
 
@@ -637,20 +642,23 @@ class Helper:
                     self._step(plan_id, "push key", "stored through sero, one Secret per developer")
                 self._apply(plan_id, after, p.get("github_login") or (inst or {}).get("github_login"),
                             drain=owed)
-                if owed and self._awaited():
-                    self._step(plan_id, "restart", "the new GitHub token hasn't reached the cluster yet, so "
-                               "cabal and ergon serve still use the old one; the next plan that installs or "
-                               "changes ergon restarts them once it has")
-                elif owed:
+                awaited = owed and self._awaited()
+                if owed and not awaited:  # apply rolled them, so no later plan owes it
                     self._owed(False)
-                    self._step(plan_id, "restart", "cabal and ergon serve were restarted, so they use the new "
-                               "GitHub token")
                 after["github_login"] = p.get("github_login") or (inst or {}).get("github_login")
                 if after["engine"] == "claude":
                     with self.store.lock:
                         d = self.store.read()
                         d["plans"][plan_id]["sign_in"] = self.seat_names(after)
                         self.store.write(d)
+                self._ready(plan_id)
+                if awaited:
+                    self._step(plan_id, "restart", "the new GitHub token hasn't reached the cluster yet, so "
+                               "cabal and ergon serve still use the old one; the next plan that installs or "
+                               "changes ergon restarts them once it has")
+                elif owed:
+                    self._step(plan_id, "restart", "cabal and ergon serve were restarted, so they use the new "
+                               "GitHub token")
                 self._finish(plan_id, DONE, after)
             except Exception as e:  # noqa: BLE001 -- the page reports it; the helper stays up
                 log.exception("plan %s failed", plan_id)
@@ -725,6 +733,47 @@ class Helper:
                                  "when they finish.", e.detail) from None
             raise
         self._prune(plan_id, old_objects, objects, wanted)
+
+    def _ready(self, plan_id: str) -> None:
+        """Wait until the set can be used: cabal is ready, the workers are registered in it, and ergon
+        serve is ready. Apply runs with --no-wait and this comes after the cleanup, so a slow start
+        never leaves a removed developer running."""
+        from .config import load
+        self._step(plan_id, "start", "waiting for cabal, the workers' registration and ergon serve")
+        k, r = self._kubectl(), Render(load(self.set_file(), bind_all=True), "all")
+
+        def rolled(name: str) -> None:
+            k.run("-n", r.ns, "rollout", "status", f"deploy/{name}", f"--timeout={READY_S}s", check=True)
+        for what, wait in (("cabal isn't ready", lambda: rolled("cabal")),
+                           ("the workers aren't registered in cabal", lambda: wait_job(k, r, r.register)),
+                           ("ergon serve isn't ready", lambda: rolled(SERVE))):
+            try:
+                wait()
+            except ApplyError as e:
+                raise SetupError(f"ergon was applied, but {what}.{self._starting(k, r)} It may still start by "
+                                 "itself; to try again, ask for ergon to work on the same repos.", str(e)) from None
+        self._step(plan_id, "start", f"cabal and ergon serve are ready.{self._starting(k, r)}")
+
+    def _starting(self, k: Any, r: Render) -> str:
+        """The set's pods that aren't ready, each with Kubernetes' reason, as a sentence; "" for none."""
+        got = k.run("-n", r.ns, "get", "pods", "-l", f"{SET_LABEL}={self.s.set_name}", "-o", "json")
+        try:
+            pods = json.loads(got.stdout or b"{}").get("items") or [] if got.returncode == 0 else []
+        except json.JSONDecodeError:
+            pods = []
+        out = []
+        for pod in pods:
+            meta, st = pod["metadata"], pod.get("status") or {}
+            if meta.get("deletionTimestamp") or st.get("phase") == "Succeeded" or any(
+                    c["type"] == "Ready" and c["status"] == "True" for c in st.get("conditions") or []):
+                continue
+            states = [c.get("state") or {} for c in (st.get("initContainerStatuses") or [])
+                      + (st.get("containerStatuses") or [])]
+            why = [s["waiting"]["reason"] for s in states if (s.get("waiting") or {}).get("reason")]
+            # PodInitializing only says another container comes first; that one's reason is the news.
+            why = [w for w in why if w != "PodInitializing"] or why or [st.get("phase") or "Unknown"]
+            out.append(f"{meta['labels'].get('app', meta['name'])} ({why[0]})")
+        return f" Not ready: {', '.join(sorted(set(out)))}." if out else ""
 
     def _ergon_step(self, plan_id: str, argv: list[str], what: str) -> None:
         r = self.run(_ergon(argv), None, {"ERGON_HOME": str(ergon_home(self.s))})
@@ -1047,7 +1096,7 @@ def _ergon(argv: list[str]) -> list[str]:
 
 
 def _run(argv: list[str], stdin: bytes | None, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(argv, input=stdin, capture_output=True, timeout=1800,
+    return subprocess.run(argv, input=stdin, capture_output=True, timeout=COMMAND_S,
                           env={**os.environ, **env} if env else None)
 
 

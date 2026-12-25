@@ -43,6 +43,9 @@ class Runner:
         self.awaiting: dict[str, str] = {}  # the ConfigMap's "<secret>.awaiting" entries
         self.versions: dict[str, int] = {}  # each Secret's resourceVersion
         self.cm_version = 1
+        self.not_ready: set[str] = set()  # Deployments whose rollout doesn't finish
+        self.register = "Complete"  # how the register Job ended
+        self.pods: list[dict] = []
 
     def __call__(self, argv, stdin, env=None):
         self.calls.append((argv, stdin, env))
@@ -57,6 +60,10 @@ class Runner:
                     if data else b""
             elif "jsonpath={.metadata.resourceVersion}" in argv:
                 out = str(self.versions.get(obj.removeprefix("secret/"), 1)).encode()
+            elif obj.startswith("job/"):
+                out = self.register.encode()
+            elif obj == "pods":
+                out = json.dumps({"items": self.pods}).encode()
             elif obj == "deploy/cabal":
                 out = b"deployment.apps/cabal\n" if self.running else b""
             elif obj.startswith("secret/") and argv[-2:] == ["-o", "name"]:
@@ -64,6 +71,8 @@ class Runner:
             else:
                 out = f"{argv[4]}\n".encode()
             return subprocess.CompletedProcess(argv, 0, out, b"")
+        if "rollout" in argv and argv[-2].removeprefix("deploy/") in self.not_ready:
+            return subprocess.CompletedProcess(argv, 1, b"", b"error: timed out waiting for the condition")
         if argv[:2] == ["kubectl", "create"] or argv[:2] == ["kubectl", "replace"]:
             doc = json.loads(stdin)
             self.cm_version += 1
@@ -1017,6 +1026,51 @@ def test_a_new_token_raises_its_generation_before_it_is_stored_and_apply_drains(
     assert any("restart for the new one once running reviews finish" in s for s in got["steps"])
     assert "were restarted, so they use the new GitHub token" in got["steps"][-1]
     assert not h._owed()
+
+
+def pod(app, reason="", ready=False, **meta):
+    waiting = [{"state": {"waiting": {"reason": reason}}}] if reason else []
+    return {"metadata": {"name": f"{app}-x", "labels": {"app": app}, **meta},
+            "status": {"phase": "Pending", "containerStatuses": waiting,
+                       "conditions": [{"type": "Ready", "status": str(ready)}]}}
+
+
+@pytest.mark.parametrize("broken, says", [
+    ("cabal", "cabal isn't ready"), ("register", "the workers aren't registered"), ("serve", "ergon serve isn't ready")])
+def test_a_plan_isnt_done_until_ergon_can_be_used(tmp_path, broken, says):
+    h, runner = rendering_helper(tmp_path)
+    if broken == "register":
+        runner.register = "Failed"
+    else:
+        runner.not_ready = {"cabal" if broken == "cabal" else setup.SERVE}
+    runner.pods = [pod("cabal", "ImagePullBackOff"), pod("constance", ready=True),
+                   pod("old", "ErrImagePull", deletionTimestamp="2026-12-25T00:00:00Z")]
+    got = h.approve(h.propose("install_ergon", ["acme/shop"])["plan_id"], "a@b", github_token=TOKEN, engine="claude")
+    last = got["steps"][-1]
+    assert got["state"] == setup.FAILED and says in last and "Not ready: cabal (ImagePullBackOff)." in last
+    assert h.status()["ergon_installed"]  # it was applied, so it can be changed or removed
+    # It may start by itself, so the page still says how to sign the workers in.
+    assert "auth login" in setup_serve.plan_page(h, got["plan_id"], None, False).decode() and "next" in got
+    runner.not_ready, runner.register, runner.pods = set(), "Complete", []
+    assert h.approve(h.propose("change_repos", ["acme/shop"])["plan_id"], "a@b")["state"] == setup.DONE
+
+
+def test_a_done_plan_names_the_workers_still_starting(tmp_path):
+    h, runner = rendering_helper(tmp_path)
+    runner.pods = [pod("cabal", ready=True), pod("developer-1", "ContainerCreating")]
+    got = h.approve(h.propose("install_ergon", ["acme/shop"], 1)["plan_id"], "a@b", github_token=TOKEN, engine="claude")
+    assert got["state"] == setup.DONE
+    assert got["steps"][-1] == "start: cabal and ergon serve are ready. Not ready: developer-1 (ContainerCreating)."
+
+
+def test_a_slow_start_leaves_no_removed_developer_and_owes_no_second_restart(tmp_path):
+    h, runner = rendering_helper(tmp_path)
+    h.approve(h.propose("install_ergon", ["acme/shop"], 1)["plan_id"], "a@b", github_token=TOKEN, engine="claude")
+    runner.running, runner.not_ready = True, {"cabal"}
+    runner.calls.clear()
+    got = h.approve(h.propose("remove_developers", None, 1)["plan_id"], "a@b", github_token=NEW_TOKEN)
+    assert got["state"] == setup.FAILED and ("Deployment", "developer-1") in deleted(runner)
+    assert not h._owed() and not any("were restarted" in s for s in got["steps"])
 
 
 def test_a_new_token_with_reviews_still_running_says_it_is_stored_and_the_restart_owed(tmp_path):
