@@ -5,6 +5,10 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ## Unreleased
 
+### Changed
+
+- ergon pins kobo 0.3.138 (was 0.3.137).
+
 ### Fixed
 
 - **A set on Kubernetes no longer stops answering after 30 days.** Nothing renewed its login to its own
