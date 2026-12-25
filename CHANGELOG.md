@@ -5,6 +5,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ## Unreleased
 
+## 0.4.0 (2026-12-25)
+
 ### Changed
 
 - ergon pins kobo 0.3.138 (was 0.3.137).
