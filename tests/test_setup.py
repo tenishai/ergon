@@ -1354,6 +1354,7 @@ def test_status_and_the_page_say_the_box_brings_another_version(upgraded):
     runner.image = None  # the cluster doesn't answer: said, never guessed
     st = h.status()
     assert st["ergon_version"] == "couldn't be read" and st["update_available"] is False
+    assert b"The version it runs couldn't be read" in setup_serve.home_page(h, None)
 
 
 def test_an_update_moves_the_version_and_nothing_else(upgraded):

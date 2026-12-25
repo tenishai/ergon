@@ -51,6 +51,7 @@ from .setup import (
     FAILED,
     OPEN,
     RUNNING,
+    UNREAD,
     Helper,
     SetupError,
     plan_text,
@@ -200,6 +201,8 @@ def home_page(helper: Helper, who: str | None) -> bytes:
     if st.get("update_available"):
         body += (f"<p>It runs {E(st['ergon_version'])}, and this box brings {E(st['this_box_brings'])}. To update, ask in "
                  "Chat: &ldquo;update ergon&rdquo;.</p>")
+    elif st["ergon_installed"] and st["ergon_version"] == UNREAD:
+        body += "<p>The version it runs couldn't be read just now, so this page can't say if there is an update.</p>"
     if st["open_plan"]:
         pid = st["open_plan"]
         body += f"<p>A plan is waiting for you: <a href='{PREFIX}/plans/{E(pid)}'>plan {E(pid)}</a>.</p>"

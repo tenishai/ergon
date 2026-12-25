@@ -60,6 +60,8 @@ ACTIONS = ("install_ergon", "remove_ergon", "add_developers", "remove_developers
 #: Fates). "claude": Claude Code on the person's own login, signed in once per worker.
 ENGINES = ("box", "claude")
 PLAN_TTL_S = 3600
+#: What status says for the running version when the cluster didn't give it.
+UNREAD = "couldn't be read"
 #: How long a plan that replaces the GitHub token lets running reviews finish before it restarts
 #: what reads the token (`ergon apply --drain --timeout`).
 DRAIN_S = 600
@@ -378,7 +380,7 @@ class Helper:
         }
         runs = self.installed_image() if inst else None
         if inst:
-            out["ergon_version"] = version_of(runs) if runs else "couldn't be read"
+            out["ergon_version"] = version_of(runs) if runs else UNREAD
             out["this_box_brings"] = version_of(self.s.image) if self.s.image else None
             out["update_available"] = bool(runs and self.s.image and runs != self.s.image)
         if open_plan:
