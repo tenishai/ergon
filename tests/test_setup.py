@@ -48,7 +48,7 @@ class Runner:
         self.pods: list[dict] = []
         self.image: str | None = "ghcr.io/tenishai/ergon:v0.3.0"  # what ergon-serve runs; None: can't be read
 
-    def __call__(self, argv, stdin, env=None):
+    def __call__(self, argv, stdin, env=None, timeout=None):
         self.calls.append((argv, stdin, env))
         if argv[:1] == ["kubectl"] and "get" in argv:
             obj = argv[argv.index("get") + 1]
@@ -66,6 +66,8 @@ class Runner:
             elif obj == "pods":
                 out = json.dumps({"items": self.pods}).encode()
             elif obj == "deploy/ergon-serve" and "--ignore-not-found" in argv:
+                assert not any(x.startswith("--request-timeout") for x in argv)  # in a pod, kubectl then has no login
+                assert timeout == setup.STATUS_S  # Chat waits for the answer
                 if self.image is None:
                     return subprocess.CompletedProcess(argv, 1, b"", b"Unable to connect to the server")
                 out = self.image.encode()
@@ -291,7 +293,7 @@ class RenderingRunner(Runner):
         self.fail, self.code, self.existing = fail, code, existing
         self.err = b""  # what the failing step prints; default: a line with values it must not show
 
-    def __call__(self, argv, stdin, env=None):
+    def __call__(self, argv, stdin, env=None, timeout=None):
         from ergon import k8s
         if argv[:2] == [sys.executable, "-c"] and argv[3:4] == [self.fail]:
             self.calls.append((argv, stdin, env))
@@ -733,7 +735,7 @@ def test_without_the_setting_the_api_server_is_read_from_the_cluster_for_each_pl
     class Slices(Runner):
         addr = "10.43.0.1"
 
-        def __call__(self, argv, stdin, env=None):
+        def __call__(self, argv, stdin, env=None, timeout=None):
             if argv[1:3] == ["get", "endpointslices"]:
                 self.calls.append((argv, stdin, env))
                 body = {"items": [{"addressType": "IPv4", "endpoints": [{"addresses": [self.addr]}],
@@ -824,7 +826,7 @@ def test_no_plan_is_proposed_or_approved_while_another_runs(tmp_path):
     gate, started = threading.Event(), threading.Event()
 
     class Blocking(Runner):
-        def __call__(self, argv, stdin, env=None):
+        def __call__(self, argv, stdin, env=None, timeout=None):
             if argv[3:4] == ["apply"]:
                 started.set()
                 gate.wait(10)

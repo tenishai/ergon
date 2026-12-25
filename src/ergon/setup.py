@@ -70,6 +70,8 @@ READY_S = 600
 #: The longest one command may take: `ergon apply` can wait for a drain, a cabal restart, a second
 #: drain and the render Job in turn.
 COMMAND_S = 3600
+#: How long setup_status waits for the cluster to say which version runs.
+STATUS_S = 10
 #: External Secrets' refreshInterval for the ExternalSecrets sero makes (sero's default), and the
 #: shorter one while a replaced value is on its way (sero's sync takes `refresh_interval`).
 REFRESH, FAST_REFRESH = "1h", "1m"
@@ -353,8 +355,9 @@ class Helper:
         """The image ergon runs now, read from the cluster, so it's right after a failed plan too.
         None when it isn't there or can't be read."""
         try:
-            r = self.run(["kubectl", "-n", self.s.set_name, "get", f"deploy/{SERVE}", "--ignore-not-found",
-                          "--request-timeout=5s", "-o", "jsonpath={.spec.template.spec.containers[0].image}"], None)
+            # Not kubectl's --request-timeout: with it, kubectl in a pod doesn't use the pod's own login.
+            r = self.run(["kubectl", "-n", self.s.set_name, "get", f"deploy/{SERVE}", "--ignore-not-found", "-o",
+                          "jsonpath={.spec.template.spec.containers[0].image}"], None, None, STATUS_S)
         except (OSError, subprocess.SubprocessError) as e:
             log.warning("reading ergon's image failed: %s", e.__class__.__name__)
             return None
@@ -1173,8 +1176,9 @@ def _ergon(argv: list[str]) -> list[str]:
     return [sys.executable, "-c", "import sys; from ergon.cli import main; sys.exit(main(sys.argv[1:]))", *argv]
 
 
-def _run(argv: list[str], stdin: bytes | None, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(argv, input=stdin, capture_output=True, timeout=COMMAND_S,
+def _run(argv: list[str], stdin: bytes | None, env: Mapping[str, str] | None = None,
+         timeout: float = COMMAND_S) -> subprocess.CompletedProcess:
+    return subprocess.run(argv, input=stdin, capture_output=True, timeout=timeout,
                           env={**os.environ, **env} if env else None)
 
 
