@@ -51,6 +51,7 @@ from .setup import (
     FAILED,
     OPEN,
     RUNNING,
+    UNREAD,
     Helper,
     SetupError,
     plan_text,
@@ -69,14 +70,15 @@ PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26")
 
 INSTRUCTIONS = """These tools set up ergon on this box: developers that write code on GitHub repos, and
 reviewers that check pull requests. Call setup_status first; never guess what is installed. To set
-up ergon or add developers, call propose_plan. It changes nothing in the cluster (it only makes a push key when developers are asked
+up ergon, add developers or update ergon, call propose_plan. It changes nothing in the cluster (it only makes a push key when developers are asked
 for): it returns a link where the person approves. Give them that exact link and say in a sentence what the plan does, then wait. Leave repos
 out unless the person wrote one; they can pick it on the page. A couple means 2. You can't approve a
 plan, and you never ask for or pass a token: tokens are entered on the plan's page only. When they
 say they approved, call plan_status and report what it says. Once developers are installed, work is
 given to them with ergon's own tools (list_workers, then start_work with a brief and a token budget),
 not these; each task is held to its budget (on Claude Code, for the calls it sends through cabal's
-meter), and a few run at once. The developers can clone and push, but have no GitHub token: they can't
+meter), and a few run at once. The GitHub token entered on the page is for ergon itself and the
+reviewers. The developers can clone and push, but never get that token: they can't
 read a private repo's issues or open a pull request. Put the issue's text in the brief (ask the person
 for it), and tell them to open the pull request from the branch the developer pushes."""
 
@@ -86,11 +88,12 @@ def _schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
 
 
 TOOLS: list[dict[str, Any]] = [
-    {"name": "setup_status", "description": "Whether ergon is installed on this box: its repos, developers and engine, any "
-     "open plan, what's missing, and the limits. Read only.",
+    {"name": "setup_status", "description": "Whether ergon is installed on this box: its version and whether this box brings "
+     "another, its repos, developers and engine, any open plan, what's missing, and the limits. Read only.",
      "inputSchema": _schema({}, [])},
     {"name": "propose_plan", "description": "Write a plan for a change to ergon. Changes nothing in the cluster until a "
-     "person approves it on the page it links to. A new plan replaces the open one.",
+     "person approves it on the page it links to. A new plan replaces the open one. "
+     "update_ergon moves an installed ergon to the version this box brings and takes nothing else.",
      "inputSchema": _schema({
          "action": {"type": "string", "enum": list(ACTIONS)},
          "repos": {"type": "array", "items": {"type": "string"}, "description": "GitHub repos as owner/name, "
@@ -99,7 +102,8 @@ TOOLS: list[dict[str, Any]] = [
                         "The box runs at most setup_status's most_developers in all, counting those already "
                         "installed. Leave out if the person didn't ask for developers."},
          "engine": {"type": "string", "enum": list(ENGINES), "description": "box: the box's own model. claude: "
-                    "Claude Code on the person's own login. Leave out to pick on the page."}}, ["action"])},
+                    "Claude Code on the person's own login. install_ergon sets it; any other plan "
+                    "refuses one that ergon doesn't already run on. Leave out to pick on the page."}}, ["action"])},
     {"name": "plan_status", "description": "Whether a plan was approved, and how far it has got.",
      "inputSchema": _schema({"plan_id": {"type": "string"}}, ["plan_id"])},
 ]
@@ -195,6 +199,11 @@ def home_page(helper: Helper, who: str | None) -> bytes:
                      "repo's issues, so paste the issue's text into your request.</p>")
     else:
         body = "<p>ergon is not installed. Ask in Chat, for example &ldquo;can we set up ergon?&rdquo;</p>"
+    if st.get("update_available"):
+        body += (f"<p>It runs {E(st['ergon_version'])}, and this box brings {E(st['this_box_brings'])}. To update, ask in "
+                 "Chat: &ldquo;update ergon&rdquo;.</p>")
+    elif st["ergon_installed"] and st["ergon_version"] == UNREAD:
+        body += "<p>The version it runs couldn't be read just now, so this page can't say if there is an update.</p>"
     if st["open_plan"]:
         pid = st["open_plan"]
         body += f"<p>A plan is waiting for you: <a href='{PREFIX}/plans/{E(pid)}'>plan {E(pid)}</a>.</p>"
@@ -262,7 +271,7 @@ def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: b
                    "(fine-grained works only for an organization's repos the account is a member of)"
                    + ("" if req else ", if it changed") + "</label>"
                    f"<input type=password id=token name=github_token autocomplete=off{req}>"
-                   "<p class=note>The token's account posts the reviews. GitHub lets nobody approve their own pull "
+                   "<p class=note>ergon and its reviewers use this token; developers never get it. Its account posts the reviews. GitHub lets nobody approve their own pull "
                    "request, so on ones that account opened, the verdict is a comment. For real approvals, use a "
                    "second account's token.</p>"
                    "<p class=note>Entered here only, never in chat. It goes to the set's Secret" + (" through sero" if helper.s.sero_url else "") + ", and is never written to disk.</p>")
