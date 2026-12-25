@@ -9,8 +9,20 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 - ergon pins kobo 0.3.138 (was 0.3.137).
 
+### Added
+
+- **Update ergon from Chat.** After the box is upgraded, `setup_status` and the setup page say that ergon is on
+  another version than the box brings, and the setup helper has an `update_ergon` plan that moves it there.
+
 ### Fixed
 
+- `get_work` gives the reason cabal recorded when a review stops or a task fails, and each reviewer's last error, with anything token- or key-shaped taken out.
+- `start_work` says which names take work in the description of its `worker` field, and again when it refuses one.
+- A developer fetches with prune at the start of a task, and checks GitHub before it says a branch is there.
+- A setup plan that adds a repo checks that the stored GitHub token can work on it, when no new one is entered.
+- A setup plan refuses an `engine` it can't change, instead of ignoring it.
+- The setup page names both causes when a token with only `public_repo` can't see a repo.
+- The setup tools and page say that the GitHub token is for ergon and its reviewers, and that developers never get it.
 - **A set on Kubernetes no longer stops answering after 30 days.** Nothing renewed its login to its own
   cabal, so the Work page and the work tools failed once it ended, and applying again couldn't repair it.
   cabal's pod now has a second container, `login`, that renews it about once a week. A set whose login has already ended

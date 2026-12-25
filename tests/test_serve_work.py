@@ -739,3 +739,19 @@ def test_a_waiting_task_start_work_didnt_give_isnt_shown_as_waiting_for_a_develo
     # A [[schedule]]'s task waits for its start time, not for a developer.
     w.cabal.tasks["sched-1"] = {"task_id": "sched-1", "state": "scheduled", "target_agent": "wright-a"}
     assert _groups(w)["in_progress"] == []
+
+
+def test_a_failed_task_from_chat_says_why(w):
+    start(w)
+    w.cabal.tasks["task-1"].update(state="failed", result={"metadata": {"cabal_reason_message": "the budget is spent"}})
+    out, err = call(w, "get_work", key="task-1")
+    assert not err and out["reason"] == "the budget is spent"
+
+
+def test_the_tool_list_and_a_refusal_name_who_takes_work(w):
+    got = serve.handle_rpc(w.housed, None, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, by="ana@example.com")
+    tool = next(t for t in got["result"]["tools"] if t["name"] == "start_work")
+    assert tool["inputSchema"]["properties"]["worker"]["description"] == "exactly one of: group:devs, wright-a"
+    assert "description" not in next(t for t in serve.TOOLS if t["name"] == "start_work")["inputSchema"]["properties"]["worker"]
+    out, err = start(w, worker="wright-b")
+    assert err and "Use worker: group:devs or wright-a" in out and w.cabal.sends == []
