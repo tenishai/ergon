@@ -720,7 +720,7 @@ class Ledger:
         if open_tasks:
             out["next"] = (
                 f"The run is finished and this cannot be undone. {len(open_tasks)} task(s) of the run are still open "
-                "(running or scheduled). Once your turn ends, ergon stops waiting: it drains for up to 60 seconds, then "
+                "(submitted, working or scheduled). Once your turn ends, ergon stops waiting: it drains for up to 60 seconds, then "
                 "stops the agents, and what is not done by then is lost. End your turn now with the summary as your whole reply."
             )
         elif unknown:
@@ -814,7 +814,7 @@ _TOOLS: list[dict[str, Any]] = [
      "inputSchema": _schema({"question": _S, "for_whom": _S}, ["question", "for_whom"])},
     {"name": "brief", "description": "The run's brief and its done-check ([done] repo and check), and the run id. Call it first in every wake, before you decide anything: a wake after the first carries only its own text, not the brief.",
      "inputSchema": _schema({}, [])},
-    {"name": "finish", "description": "End the run. Before you call it, check the work against the done-check in `brief`: ergon runs that check when you finish, and a failing one ends the run failed. This is the only thing that ends it: a turn that merely stops does not. It writes the end where ergon reads it, and ergon finishes once your turn has stopped and none of your other wakes is running. It is final and cannot be withdrawn. While a task of the run is still open (running or scheduled) it is refused, records nothing and names the open tasks: wait for them with wait_for, then call it again. force true finishes anyway and abandons that work: open tasks get up to 60 seconds and are then stopped. End your turn with the summary as your whole reply; ergon builds the report from cabal's state, not from your summary.",
+    {"name": "finish", "description": "End the run. Before you call it, check the work against the done-check in `brief`: ergon runs that check when you finish, and a failing one ends the run failed. This is the only thing that ends it: a turn that merely stops does not. It writes the end where ergon reads it, and ergon finishes once your turn has stopped and none of your other wakes is running. It is final and cannot be withdrawn. While a task of the run is still open (submitted, working or scheduled), or when cabal can't say, it is refused and records nothing; the refusal names the open tasks: wait for them with wait_for, then call it again. force true finishes anyway and abandons that work: open tasks get up to 60 seconds and are then stopped. End your turn with the summary as your whole reply; ergon builds the report from cabal's state, not from your summary.",
      "inputSchema": _schema({"summary": _S, "force": {"type": "boolean"}}, ["summary"])},
     {"name": "consult", "description": "Ask a curator persona; returns its answer, or 'no knowledge: <reason>'.",
      "inputSchema": _schema({"curator": _S, "question": _S}, ["curator", "question"])},
