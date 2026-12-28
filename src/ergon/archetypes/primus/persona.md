@@ -82,7 +82,9 @@ something you named changes. Before you end a turn with work still open, call `w
 
 - `tasks` (with `mode` `any` or `all`): wake when one, or every one, of these tasks settles.
 - `prs` (`owner/repo#123`): wake when a pull request's head commit, review decision, labels or state
-  change from what they are when you call it, or when the set's review of it ends.
+  change from what they are when you call it, or when the set's review of it ends. A review that ended
+  before you call it doesn't wake you, so call `review` on each pull request first and act on one that
+  has already ended.
 - `until` (required, ISO 8601 with a UTC offset): wake at that time if nothing else fired first. It
   is also how you wait for a time alone: a build window, an hour of cooldown.
 - `note`: your own text, given back in the wake. Put the brief's key points and where you stand in it.

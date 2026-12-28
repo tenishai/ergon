@@ -1008,7 +1008,7 @@ def test_a_review_that_ended_between_two_waits_does_not_fire_the_second(tmp_path
     rig.runs = [review_run(rig.clock)]
     rig.clock.t += 60
     rig.wait(id="w2", prs=[REF], set_at=rig.clock.t)
-    assert rig.step(advance=120) is None, "the primus knew of it when it set this wait"
+    assert rig.step(advance=120) is None, "its persona has it call `review` before it waits"
 
 
 def test_two_reviews_that_end_the_same_way_both_count(tmp_path):
