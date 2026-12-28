@@ -816,7 +816,7 @@ _TOOLS: list[dict[str, Any]] = [
                              "prs": {"type": "array", "items": _S, "description": "owner/repo#123"}, "note": _S}, ["until"])},
     {"name": "outcome", "description": "A task's state and whole reply, read from cabal (the inbox cuts replies). task_id may be a unique prefix of at least 6 characters; the answer carries the full id.",
      "inputSchema": _schema({"task_id": _S}, ["task_id"])},
-    {"name": "review", "description": "cabal's newest review of a pull request: its state (queued, running, approved, changes, stopped, failed, canceled, merging, merged, unmerged), the reason, the round, the commit it read, and each review seat's state and reply with its findings. A review a seat stopped is not posted on GitHub: read it here. state is null when cabal has no review of it.",
+    {"name": "review", "description": "cabal's newest review of a pull request: its state (queued, running, approved, changes, stopped, failed, canceled, merging, merged, unmerged), the reason, the round, the commit it read, and each review seat's state and reply with its findings. A review a seat stopped is not posted on GitHub: read it here. A new round needs a new commit and the review label put back on. state is null when cabal has no review of it.",
      "inputSchema": _schema({"pr": {**_S, "description": "owner/repo#123"}}, ["pr"])},
     {"name": "inbox", "description": "The run's tasks that settled or wait for input since your last wake, oldest first: task_id, target, state, the first 300 characters of the reply, reply_chars (its whole length) and updated_at. At most 50 come back; `more` counts the rest. outcome has a whole reply.",
      "inputSchema": _schema({}, [])},
