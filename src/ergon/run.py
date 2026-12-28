@@ -50,7 +50,9 @@ The exit code names the cause class, so a caller decides without parsing text:
         the set is still unanswered before dispatch (that refusal is set-wide): each is listed with its task id and who it is for;
         or the primus went quiet (no finish, nothing of the run open, the primus idle for ERGON_RUN_QUIET_S):
         nothing is drained or stopped, the open questions (the primus's own included) and the report are
-        printed, and the record keeps no outcome, so `ergon run` with the same brief resumes it
+        printed, and the record keeps no outcome, so `ergon run` with the same brief resumes it;
+        or cabal or a child was alive but gave no usable answer for ERGON_RUN_UNANSWERED_S (issue 33): the
+        operator is told, the set is stopped without a drain, and the record keeps no outcome either
     1   the root failed, or a child died, or the root could not be dispatched, or the set could not be brought
         up (a missing binary or login, no operator token for the primus's ledger tools, a dispatch that timed out; the reason says which), or cabal's open
         questions couldn't be read (before dispatch, or after a completed root; after a root
@@ -136,6 +138,7 @@ CHECK_TIMEOUT_S = 1800.0
 QUIET_S = 1800.0  # ERGON_RUN_QUIET_S: how long a primus with nothing open and nothing running may sit before the run exits 75
 QUIET_LOOK_S = 30.0  # how often the quiet look runs at most (it needs the running list and the open tasks)
 UNANSWERED_S = 600.0  # ERGON_RUN_UNANSWERED_S: how long cabal or a child may give no usable answer before the run exits 75
+ROOT_RETRY_S = 2.0  # how soon a failed read of the root is tried again
 ANSWER_LOOK_S = 30.0  # how often the run asks them
 ANSWER_MISSES = 3  # and at least this many looks in a row must have failed, so one long pause isn't a silence
 IDLE_GAP_S = 5.0  # a finish ends the run only when the primus is idle on two looks this far apart
@@ -1123,7 +1126,7 @@ def follow_root(suite, sup: Supervisor, should_stop: Callable[[], bool], brief: 
         if seen["pending"] and now >= seen["retry_at"]:
             root = read_root()
             if root is None:
-                seen["retry_at"] = now + 2.0
+                seen["retry_at"] = now + ROOT_RETRY_S
                 return False
             seen["pending"] = False
             if root.state in STOP_STATES:

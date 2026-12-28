@@ -363,6 +363,7 @@ def test_a_run_ends_75_and_stays_resumable_when_someone_stops_answering(tmp_path
 
 @pytest.mark.parametrize("who", ["cabal", "root", "agent-a"])
 def test_one_answer_starts_the_silence_over(tmp_path, monkeypatch, brief, who):
+    monkeypatch.setattr(run, "ROOT_RETRY_S", 0.1)  # so the root has more than three misses in each silence
     rig = silent_rig(tmp_path, monkeypatch, who, unanswered_s=1.2)
     for at, silent in ((0.8, False), (1.2, True), (2.0, False)):  # two silences, each shorter than the limit
         threading.Timer(at, lambda s=silent: rig.on.update(silent=s)).start()
