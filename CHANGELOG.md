@@ -11,6 +11,11 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   `STATUS: question`. The answers go in a new task that any wright can continue from the branch. Every wright reply now ends
   with a `STATUS:` line.
 
+### Fixed
+
+- A set with a Fate on a model gateway and no `[fates] models` entry for it is refused, and the message names what to add. Before, the
+  set loaded, and every review by that Fate called Anthropic with no key and failed.
+
 ## 0.4.0 (2026-12-25)
 
 ### Changed
