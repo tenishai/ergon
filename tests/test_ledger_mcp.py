@@ -36,6 +36,7 @@ class FakeCabal:
         self.down_agents: set[str] = set()
         self.n = 0
         self.consult_state = "completed"
+        self.consult_reply = "use a lock"
         self.blind = False  # cabal: a task's metadata is empty until it settles (issue 97)
         self.tree_reads: list[str] = []
         self.reviews: list[dict] = []
@@ -157,7 +158,7 @@ def cabal():
                          budget=p["metadata"].get("ergon_budget"), kind=p["metadata"].get("ergon_kind"),
                          parent=p["metadata"].get("cabal_parent_task"))
                 if p["metadata"].get("ergon_kind") == "consult":
-                    fake.tasks[tid].update(state=fake.consult_state, reply="use a lock")
+                    fake.tasks[tid].update(state=fake.consult_state, reply=fake.consult_reply)
                 return self._send(200, {"jsonrpc": "2.0", "id": body["id"], "result": {"task": fake.wire(fake.tasks[tid])}})
             if body["method"] == "GetTask":
                 t = fake.tasks.get(p["id"])
@@ -790,6 +791,13 @@ def test_consult_with_no_curator_is_no_knowledge_not_an_error(cabal):
 
 def test_consult_failed_or_slow_curator_is_no_knowledge(cabal):
     cabal.consult_state = "failed"
+    cabal.consult_reply = "workspace refused: this agent needs a workspace"
+    assert make(cabal).consult("librarian", "q") == (
+        "no knowledge: librarian ended failed: workspace refused: this agent needs a workspace")  # issue 32
+    cabal.consult_reply = "x" * 5000
+    out = make(cabal).consult("librarian", "q")
+    assert out.endswith("...[cut]") and len(out) < 1200
+    cabal.consult_reply = ""
     assert make(cabal).consult("librarian", "q") == "no knowledge: librarian ended failed"
     cabal.consult_state = "working"
     assert "did not answer in time" in make(cabal).consult("librarian", "q")

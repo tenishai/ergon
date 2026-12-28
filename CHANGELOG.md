@@ -21,6 +21,10 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Fixed
 
+- A question from the primus, or its reminder, is no longer sent again and again when ergon can't record that it was sent, such as on a
+  full disk. ergon sends it once, records it when it can, and tells the operator once.
+- `consult` passes on what the curator said when it failed (`workspace refused`, for example). Before, the primus saw only `ended failed`.
+- The setup page also shows the plain `kubectl` command that reads the one-time code, for a helper that runs outside bento.
 - **A primus wake that fails no longer loses what it reported.** In an `ergon run`, settled tasks, answers and pull request changes
   that a failed wake carried were never shown to the primus again. The next wake now repeats them.
 - Prudence's reviews end with the version of her instructions (`persona: sha256:…`). In an ergon set that line always said
