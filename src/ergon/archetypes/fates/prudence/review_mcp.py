@@ -66,21 +66,31 @@ def _env(name: str) -> str:
     return os.environ.get(name, "").strip()
 
 
-def _persona_sha(mode: str) -> str:
-    """12 hex over persona.md and the mode file, as persona_sha in persona-sha.sh computes it
-    (issue 141): hash each file, then the list of hashes. "" when a file can't be read."""
+def _file_sha(name: str) -> str:
+    """SHA-256 of a file beside this one, or "" (and why, on stderr) when it can't be read."""
     try:
-        hashes = [hashlib.sha256((HERE / name).read_bytes()).hexdigest() for name in ("persona.md", f"{mode}.md")]
+        return hashlib.sha256((HERE / name).read_bytes()).hexdigest()
     except OSError as error:
-        print(f"review_mcp: no persona sha, the footer will say unknown: {error}", file=sys.stderr)
+        print(f"review_mcp: the persona footer will say unknown: {error}", file=sys.stderr)
         return ""
-    return hashlib.sha256("".join(f"{h}\n" for h in hashes).encode()).hexdigest()[:12]
 
 
-# Which instructions she runs under. review-daedalus.sh passes the sha; a Prudence who takes
-# her tasks from cabal has no launcher, so it is computed here (issue 338), once, at startup.
-PERSONA_MODE = _env("PRUDENCE_PERSONA_MODE") or "review-only"
-PERSONA_SHA = _env("PRUDENCE_PERSONA_SHA") or _persona_sha(PERSONA_MODE)
+# Which instructions she runs under (issue 141). review-daedalus.sh passes the sha. A Prudence
+# who takes her tasks from cabal has no launcher, so it is computed here (issue 338), each file
+# as of when she got it: daedalus reads persona.md once, when she starts, but the mode file
+# comes with every task's brief, so that one is read when she posts.
+_PERSONA_FILE = "" if _env("PRUDENCE_PERSONA_SHA") else _file_sha("persona.md")
+
+
+def persona_sha(mode: str) -> str:
+    """12 hex, as persona_sha in persona-sha.sh gives: a hash of the two files' hashes."""
+    given = _env("PRUDENCE_PERSONA_SHA")
+    if given:
+        return given
+    mode_file = _file_sha(f"{mode}.md")
+    if not (_PERSONA_FILE and mode_file):
+        return "unknown"
+    return hashlib.sha256(f"{_PERSONA_FILE}\n{mode_file}\n".encode()).hexdigest()[:12]
 
 
 def _status(text: str) -> None:
@@ -178,7 +188,8 @@ def post_review(body: str, repo: str = "", pr: str | int = "", sha: str = "", no
         kept.pop()
         while kept and not kept[-1].strip():
             kept.pop()
-    persona = f"persona: sha256:{PERSONA_SHA or 'unknown'} · mode: {PERSONA_MODE}"
+    mode = _env("PRUDENCE_PERSONA_MODE") or "review-only"
+    persona = f"persona: sha256:{persona_sha(mode)} · mode: {mode}"
     full = "\n".join(kept) + footer + f"\n{persona}\n"
 
     def send(event: str, text: str) -> subprocess.CompletedProcess:

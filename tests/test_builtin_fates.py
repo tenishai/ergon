@@ -208,7 +208,7 @@ def test_prudence_stamps_the_instructions_she_ran_under(tmp_path):
     env = {k: v for k, v in os.environ.items() if not k.startswith("PRUDENCE_")}
 
     def stamp():
-        return subprocess.run([sys.executable, "-c", "import review_mcp; print(review_mcp.PERSONA_SHA)"],
+        return subprocess.run([sys.executable, "-c", "import review_mcp; print(review_mcp.persona_sha('review-only'))"],
                               cwd=root / "prudence", env=env, capture_output=True, text=True, check=True).stdout.strip()
 
     before = stamp()
