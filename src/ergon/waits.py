@@ -11,7 +11,8 @@ new call replaces it), and ends its turn. `ergon run`'s loop owns everything aft
   ones already settled when the wait was set, and ones an earlier wake reported), a pull request's head,
   review decision, labels or state changed from the snapshot taken at the first look, or GitHub shows it
   updated between the wait being set and that look (one `gh api graphql` per pull request every
-  `pr_poll_s`), or `until` passed;
+  `pr_poll_s`), or cabal's newest review of a watched pull request ended (read at the same poll, issue
+  28), or `until` passed;
 - a watched pull request that can't be read (PR_FAILS_TO_REPORT failed reads in a row) wakes the primus
   once, and once more when a read works again, without firing the wait (issue 140); the state carries
   over to a new wait that watches the same ref, so setting the wait again does not repeat the notice;

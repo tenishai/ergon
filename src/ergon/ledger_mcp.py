@@ -42,8 +42,8 @@ arguments the model controls:
 Waiting is code, not model (issue 116). Every task `create_task` sends subscribes cabal's command target
 `cabal:command/ergon-run` (the `[notify.commands]` entry `ergon run` writes), so a settle appends a line
 to runs/<run id>.notices and starts no model. The primus says what it waits for with `wait_for` (task
-settles, pull request changes, a ceiling time) and ends its turn; `ergon run`'s loop watches the notices,
-GitHub and the clock, and wakes the primus with one task that says what changed.
+settles, pull request changes and the end of their reviews, a ceiling time) and ends its turn; `ergon run`'s
+loop watches the notices, GitHub, cabal's reviews and the clock, and wakes the primus with one task that says what changed.
 
 The run's budget is not this server's: `ergon run` puts it on the root (`cabal_root_budget`) and
 cabal's meter refuses model calls once the tree's measured spend reaches it. A task's own `budget`
@@ -628,7 +628,7 @@ class Ledger:
     def wait_for(self, until: str, tasks: list[str] | None = None, mode: str = "any",
                  prs: list[str] | None = None, note: str = "") -> dict[str, Any]:
         """Declare what the primus waits for, then it ends its turn (issue 116). ergon's run loop
-        (code, no model) watches the run's settle notices, the pull requests and the clock, and wakes
+        (code, no model) watches the run's settle notices, the pull requests, cabal's reviews of them and the clock, and wakes
         the primus once when the wait fires; the wait is then cleared. A new call replaces the active
         wait. Written atomically to runs/<run id>.waits, one JSON line.
 
@@ -636,7 +636,8 @@ class Ledger:
         cabal now); a wait already met is refused, since the answer is readable now with `outcome`.
         The pull requests' snapshot (head, review decision, labels, state) is taken by `ergon run`,
         which owns `gh`, at its first look after the wait is written; if GitHub shows the pull request
-        updated after the wait was set but before that look, the wait fires then (issue 125).
+        updated after the wait was set but before that look, the wait fires then (issue 125). It also
+        fires when cabal's newest review of one of them ends (issue 28); `review` reads it.
         PR 2 seam: `answer` (wake on the operator's or the legatus's answer) joins these fields."""
         until_text, until_at = self._check_time(until, "until")
         if until_at <= datetime.now(UTC):
