@@ -33,6 +33,7 @@ from PRUDENCE_GH_TOKEN_FILE and passed to `gh` alone, never to the agent.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -63,6 +64,23 @@ _RUN = Runner("PRUDENCE")  # PRUDENCE_RUNNER, PRUDENCE_WORKSPACES, PRUDENCE_SETU
 
 def _env(name: str) -> str:
     return os.environ.get(name, "").strip()
+
+
+def _persona_sha(mode: str) -> str:
+    """12 hex over persona.md and the mode file, as persona_sha in persona-sha.sh computes it
+    (issue 141): hash each file, then the list of hashes. "" when a file can't be read."""
+    try:
+        hashes = [hashlib.sha256((HERE / name).read_bytes()).hexdigest() for name in ("persona.md", f"{mode}.md")]
+    except OSError as error:
+        print(f"review_mcp: no persona sha, the footer will say unknown: {error}", file=sys.stderr)
+        return ""
+    return hashlib.sha256("".join(f"{h}\n" for h in hashes).encode()).hexdigest()[:12]
+
+
+# Which instructions she runs under. review-daedalus.sh passes the sha; a Prudence who takes
+# her tasks from cabal has no launcher, so it is computed here (issue 338), once, at startup.
+PERSONA_MODE = _env("PRUDENCE_PERSONA_MODE") or "review-only"
+PERSONA_SHA = _env("PRUDENCE_PERSONA_SHA") or _persona_sha(PERSONA_MODE)
 
 
 def _status(text: str) -> None:
@@ -153,14 +171,14 @@ def post_review(body: str, repo: str = "", pr: str | int = "", sha: str = "", no
         f"files read, {'commands run only as a separate user with no credentials' if _runner() else 'no commands run'}; "
         f"{note.strip() or _env('PRUDENCE_FOOTER_NOTE') or 'no Temperance pre-pass ran'}._\n"
     )
-    # The launcher's record of which instructions ran (issue 141), never her prose: any
-    # such line she ended with is dropped. The sha comes from review-daedalus.sh.
+    # The record of which instructions ran (issue 141), never her prose: any such line she
+    # ended with is dropped.
     kept = body.rstrip().split("\n")
     while kept and kept[-1].startswith("persona: sha256:"):
         kept.pop()
         while kept and not kept[-1].strip():
             kept.pop()
-    persona = f"persona: sha256:{_env('PRUDENCE_PERSONA_SHA') or 'unknown'} · mode: {_env('PRUDENCE_PERSONA_MODE') or 'review-only'}"
+    persona = f"persona: sha256:{PERSONA_SHA or 'unknown'} · mode: {PERSONA_MODE}"
     full = "\n".join(kept) + footer + f"\n{persona}\n"
 
     def send(event: str, text: str) -> subprocess.CompletedProcess:

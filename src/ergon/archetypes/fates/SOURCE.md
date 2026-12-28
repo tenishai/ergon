@@ -9,7 +9,8 @@ and licensed with the rest of ergon (see LICENSE at the repository root).
 
 - Only the files the daedalus path loads are here. The Claude Code seat (`launch.sh`,
   `seat.md`, `claude/`) stays in tenishai/agents.
-- One change from the source: each `agent-card.json` names `tenishai` as operator.
+- Two changes from the source: each `agent-card.json` names `tenishai` as operator, and
+  `prudence/review_mcp.py` has the fix for tenishai/agents issue 338, which v0.1.5 lacks.
 - Some references point at files that stay in tenishai/agents: the cards' `spec` fields
   (`../CONSTANCE-SPEC.md`, `../TEMPERANCE-SPEC.md`), `REVIEW-PROCESS.md` in Prudence's
   persona, and the `*-daedalus.sh` launchers named in comments. None of them is loaded

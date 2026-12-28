@@ -11,6 +11,11 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   `STATUS: question`. The answers go in a new task that any wright can continue from the branch. Every wright reply now ends
   with a `STATUS:` line.
 
+### Fixed
+
+- Prudence's reviews end with the version of her instructions (`persona: sha256:…`). In an ergon set that line always said
+  `unknown`.
+
 ## 0.4.0 (2026-12-25)
 
 ### Changed
