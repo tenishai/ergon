@@ -43,6 +43,8 @@ class Rig:
         self.drains = 0
         self.root = root
         self.busy_fn = lambda: False
+        self.ready = None  # the child's readiness probe
+        self.root_read_fn = lambda: None  # raise here to fail `cbl task` for the root
         self.open_fn = lambda: []  # ids of the root's open descendants (working), or rows as the tree gives them
         self.tree_budget: int | None = None  # the root's `root_budget`
         self.spend_fn = lambda: {}  # the metered spend charged to the root
@@ -60,7 +62,7 @@ class Rig:
                 self.sup, self.notice_file = sup, notice_file
 
             def up(self):
-                self.sup.start(ChildSpec("agent-a", [sys.executable, FAKECHILD, "hang"], dict(os.environ)))
+                self.sup.start(ChildSpec("agent-a", [sys.executable, FAKECHILD, "hang"], dict(os.environ), ready=rig.ready))
 
             def cbl(self, *args, timeout=30):
                 rig.calls.append(args)
@@ -74,6 +76,7 @@ class Rig:
                         return json.dumps({"id": "root-1", "status": {"state": "TASK_STATE_WORKING"}})
                     return json.dumps({"id": "nudge-1", "status": {"state": "TASK_STATE_SUBMITTED"}})
                 if args[0] == "task":
+                    rig.root_read_fn()
                     return json.dumps({"id": args[1], "status": {"state": f"TASK_STATE_{rig.root}"},
                                        "metadata": rig.task_meta.get(args[1], {})})
                 if args[:2] == ("review", "list"):
@@ -88,6 +91,7 @@ class Rig:
         self.watch = getattr(run, "FinishWatch", dict)(
             quiet_s=watch.pop("quiet_s", 60.0), idle_gap_s=watch.pop("idle_gap_s", 0.3),
             wake_wait_s=watch.pop("wake_wait_s", 1.5), quiet_look_s=watch.pop("quiet_look_s", 0.1),
+            **{k: watch.pop(k) for k in ("unanswered_s", "answer_look_s") if k in watch},
             busy=lambda st, agent: self.busy_fn(),
             tree=self.tree,
             wake_open=lambda cbl, primus, wake_id: self.wake_open_fn(),
@@ -314,6 +318,83 @@ def test_the_quiet_exit_prints_open_questions_including_the_primus_own_untagged_
     assert "ergon: report, from cabal's state" in out and "cabal-wide" in out
 
 
+# --- a cabal or a child that is alive and doesn't answer (issue 33) ---------------------------
+
+SILENT = {"unanswered_s": 0.8, "answer_look_s": 0.1}
+
+
+def silent_rig(tmp_path, monkeypatch, who, **kw):
+    rig = Rig(tmp_path, monkeypatch, **{**SILENT, **kw})
+    rig.on = {"silent": True}
+
+    def cabal():
+        if who == "cabal" and rig.on["silent"]:
+            raise work.Unknown("timed out")
+        return ["w1"]
+
+    def root():
+        if who == "root" and rig.on["silent"]:
+            raise run.ChildFailed("cbl task", "hangs", [])
+
+    rig.open_fn, rig.root_read_fn = cabal, root
+    rig.ready = lambda: not (who == "agent-a" and rig.on["silent"])
+    return rig
+
+
+@pytest.mark.parametrize("ledger", [True, False])
+@pytest.mark.parametrize("who", ["cabal", "root", "agent-a"])
+def test_a_run_ends_75_and_stays_resumable_when_someone_stops_answering(tmp_path, monkeypatch, brief, capsys, who, ledger):
+    rig = silent_rig(tmp_path, monkeypatch, who, ledger=ledger, root="COMPLETED" if ledger or who == "root" else "WORKING")
+    sent = []
+    rig.watch.ask_run = lambda argv, timeout: sent.append(argv) or 0
+    rig.set.run = run.RunConfig(ask_command=("notify", "{id}", "{question}"))
+    assert rig.go(brief, safety_s=0.2) == run.EX_TEMPFAIL
+    assert 0.8 <= rig.took < 8.0, rig.took
+    assert rig.drains == 0, "a drain asks the cabal that doesn't answer"
+    assert rig.record()["outcome"] is None, "the record must stay resumable"
+    name = "cabal" if who == "root" else who
+    err = capsys.readouterr().err
+    assert f"{name}" in err and "gave no usable answer for" in err and "resume" in err
+    ((cmd, qid, text),) = sent
+    assert (cmd, qid) == ("notify", "escalation") and text.startswith(name)
+    assert text in json.loads(run_file(rig, ".escalation").read_text())["reason"]
+    assert rig.state.holders() == [], "the children were not stopped"
+
+
+@pytest.mark.parametrize("who", ["cabal", "root", "agent-a"])
+def test_one_answer_starts_the_silence_over(tmp_path, monkeypatch, brief, who):
+    rig = silent_rig(tmp_path, monkeypatch, who, unanswered_s=1.2)
+    for at, silent in ((0.8, False), (1.2, True), (2.0, False)):  # two silences, each shorter than the limit
+        threading.Timer(at, lambda s=silent: rig.on.update(silent=s)).start()
+    rig.finish_at(2.6)
+    assert rig.go(brief, safety_s=0.2) == 0
+
+
+def test_a_cabal_that_has_no_such_route_has_answered(tmp_path, monkeypatch, brief):
+    rig = Rig(tmp_path, monkeypatch, **SILENT)
+
+    def old():
+        raise work.Unsupported("this cabal has no task tree")
+
+    rig.open_fn = old
+    rig.finish_at(1.5)
+    assert rig.go(brief) == 0
+
+
+def test_one_long_pause_is_not_a_silence(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(run.time, "monotonic", lambda: now[0])
+    s = run.Silence(600.0)
+    s.miss("cabal", "x")
+    now[0] = 5000.0
+    s.miss("cabal", "x")
+    assert s.over() is None, "two looks far apart"
+    s.miss("cabal", "why it failed")
+    assert "cabal is running but gave no usable answer for 5000s (why it failed)" in s.over()
+    s.heard("cabal")
+    assert s.over() is None
+
+
 # --- waits and wakes in the run loop (issue 116) ----------------------------------------------
 
 def run_file(rig, suffix):
@@ -399,7 +480,8 @@ def test_no_wake_once_the_finish_exists_and_late_settles_are_reported(tmp_path, 
 def test_the_wake_knobs_are_read_from_the_environment():
     from ergon.config import ConfigError
     w = run.FinishWatch.from_env({"ERGON_RUN_WATCH_S": "5", "ERGON_RUN_PR_POLL_S": "60", "ERGON_RUN_BATCH_S": "90",
-                                  "ERGON_RUN_MAX_WAKES_PER_HOUR": "4", "ERGON_RUN_QUIET_S": "100"})
+                                  "ERGON_RUN_MAX_WAKES_PER_HOUR": "4", "ERGON_RUN_QUIET_S": "100", "ERGON_RUN_UNANSWERED_S": "50"})
+    assert w.unanswered_s == 50.0 and run.FinishWatch.from_env({}).unanswered_s == 600.0
     assert (w.watch_s, w.pr_poll_s, w.batch_s, w.max_wakes_per_hour, w.quiet_s) == (5.0, 60.0, 90.0, 4, 100.0)
     d = run.FinishWatch.from_env({})
     assert (d.watch_s, d.pr_poll_s, d.batch_s, d.max_wakes_per_hour) == (30.0, 120.0, 300.0, 12)

@@ -21,6 +21,9 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Fixed
 
+- **`ergon run` no longer hangs when cabal or an agent is alive but stops answering.** It retried for ever and said so only in warnings.
+  After 10 minutes with no usable answer (`ERGON_RUN_UNANSWERED_S`) it tells the operator, stops the set and exits 75, and the same
+  command resumes the run.
 - **A primus wake that fails no longer loses what it reported.** In an `ergon run`, settled tasks, answers and pull request changes
   that a failed wake carried were never shown to the primus again. The next wake now repeats them.
 - Prudence's reviews end with the version of her instructions (`persona: sha256:…`). In an ergon set that line always said
