@@ -772,6 +772,147 @@ def test_the_wake_text_caps_the_open_tasks_it_lists():
     assert f"Tasks still open ({waits.LIST_MAX + 2})" in text and "- and 2 more" in text
 
 
+# --- a wake that failed goes again (issue 39) ----------------------------------------------------
+
+def failing_rig(tmp_path, **kw):
+    """A rig whose wakes' states the test sets: `rig.states[task id]`."""
+    rig = Rig(tmp_path, **kw)
+    rig.states = {}
+    rig.waker.wake_states = lambda: dict(rig.states)
+    return rig
+
+
+def rows(tmp_path):
+    return [json.loads(line) for line in (tmp_path / "r.wakes").read_text().splitlines()]
+
+
+@pytest.mark.parametrize("state", ["failed", "canceled", "rejected"])
+def test_what_a_failed_wake_told_goes_again_after_the_batch(tmp_path, state):
+    rig = failing_rig(tmp_path)
+    rig.wait(tasks=["a"], note="then review a")
+    rig.settle("a")
+    assert rig.step() == "wake-1"
+    rig.states["wake-1"] = "working"
+    assert rig.step() is None and not rig.waker.active()
+    rig.states["wake-1"] = state
+    assert rig.step() is None, "it goes at most once per batch"
+    assert rig.waker.active(), "the run must not end quiet with a wake to repeat"
+    assert rig.step(advance=300) == "wake-2"
+    text = rig.sent[1]
+    assert "task a settled" in text and "then review a" in text and "- a on agent-a: completed: reply of a" in text
+    assert "repeats 1 earlier wake(s)" in text and "wake-1" in text
+    rig.states["wake-2"] = "completed"
+    assert rig.step(advance=600) is None and not rig.waker.active() and len(rig.sent) == 2
+
+
+@pytest.mark.parametrize("state", ["completed", "input-required"])
+def test_a_wake_that_ended_well_is_not_repeated(tmp_path, state):
+    rig = failing_rig(tmp_path)
+    rig.wait(tasks=["a"])
+    rig.settle("a")
+    assert rig.step() == "wake-1"
+    rig.states["wake-1"] = state
+    assert rig.step(advance=600) is None and rig.waker.unreported == [] and not rig.waker.active()
+    assert "repeats" not in rig.sent[0]
+
+
+def test_a_failed_wake_repeats_a_reason_that_had_no_settle(tmp_path):
+    rig = failing_rig(tmp_path)
+    rig.wait(until="2026-12-14T09:00:00Z", until_ts=rig.clock.t + 10, note="the build window")
+    assert rig.step() == "wake-1"
+    rig.states["wake-1"] = "failed"
+    assert rig.step(advance=300) == "wake-2"
+    assert "your until time 2026-12-14T09:00:00Z came" in rig.sent[1] and "the build window" in rig.sent[1]
+
+
+def test_a_new_wait_that_fires_takes_the_failed_wake_with_it_and_its_own_note(tmp_path):
+    rig = failing_rig(tmp_path)
+    rig.wait(id="w1", tasks=["a"], note="old plan")
+    rig.settle("a")
+    assert rig.step() == "wake-1"
+    rig.wait(id="w2", tasks=["b"], note="new plan")  # set before the turn failed
+    rig.states["wake-1"] = "failed"
+    rig.settle("b")
+    assert rig.step() == "wake-2", "a fired wait does not wait for the batch"
+    text = rig.sent[1]
+    assert "task a settled" in text and "task b settled" in text
+    assert "new plan" in text and "old plan" not in text
+    assert "- a on" in text and "- b on" in text
+
+
+def test_a_wake_that_keeps_failing_repeats_each_reason_once_and_stops_at_the_cap(tmp_path):
+    rig = failing_rig(tmp_path, batch_s=30.0, max_wakes_per_hour=3)
+    rig.wait(tasks=["a"])
+    rig.settle("a")
+    for n in range(1, 4):
+        assert rig.step() == f"wake-{n}"
+        rig.states[f"wake-{n}"] = "failed"
+    assert rig.sent[2].count("task a settled") == 1 and "wake-2" in rig.sent[2] and "wake-1" not in rig.sent[2]
+    assert rig.step() is None and rig.waker.capped
+    assert "task a settled" in (tmp_path / "r.escalation").read_text()
+
+
+def test_states_that_cant_be_read_are_read_again(tmp_path):
+    rig = failing_rig(tmp_path)
+    rig.wait(tasks=["a"])
+    rig.settle("a")
+    assert rig.step() == "wake-1"
+
+    def down():
+        raise RuntimeError("cabal down")
+
+    good, rig.waker.wake_states = rig.waker.wake_states, down
+    rig.states["wake-1"] = "failed"
+    assert rig.step(advance=300) is None
+    rig.waker.wake_states = good
+    assert rig.step() == "wake-2" and "- a on" in rig.sent[1]
+
+
+@pytest.mark.parametrize("seen", [True, False])
+def test_a_failed_wake_goes_again_after_a_restart(tmp_path, seen):
+    rig = failing_rig(tmp_path)
+    rig.wait(tasks=["a"], note="then review a")
+    rig.settle("a")
+    assert rig.step() == "wake-1"
+    if seen:  # the first `ergon run` saw it fail; else it stopped before that
+        rig.states["wake-1"] = "failed"
+        assert rig.step() is None
+        assert rows(tmp_path)[-1] == {"wake": "wake-1", "ended": "failed"}
+    again = failing_rig(tmp_path)
+    again.sent.append("the wake before the restart")
+    again.clock.t = rig.clock.t
+    again.states["wake-1"] = "failed"
+    assert again.waker.load() == 42 and len(again.waker.wake_times) == 1, "an end row is not a wake"
+    assert again.step(advance=300) == "wake-2"
+    assert "- a on" in again.sent[1] and "then review a" in again.sent[1]
+    third = failing_rig(tmp_path)
+    third.clock.t = again.clock.t
+    third.states.update({"wake-1": "failed", "wake-2": "completed"})
+    third.waker.load()
+    assert third.step(advance=600) is None and third.sent == [], "a repeated wake is not repeated again"
+
+
+def test_a_wake_row_from_before_this_counts_as_reported(tmp_path):
+    rig = failing_rig(tmp_path)
+    (tmp_path / "r.wakes").write_text(json.dumps(
+        {"at": rig.clock.t, "task_id": "old", "reasons": ["x"], "settles": ["a"], "notices_offset": 7}) + "\n")
+    rig.states["old"] = "failed"
+    assert rig.waker.load() == 7
+    assert rig.step(advance=600) is None and not rig.waker.active()
+
+
+def test_a_repeated_wake_counts_the_settles_that_came_since(tmp_path):
+    rig = failing_rig(tmp_path)
+    rig.step()
+    rig.settle("a")
+    assert rig.step(advance=300) == "wake-1" and "1 task settle(s) and you set no wait" in rig.sent[0]
+    rig.states["wake-1"] = "failed"
+    rig.settle("b")
+    rig.settle("c")
+    assert rig.step(advance=300) == "wake-2"
+    assert "3 task settle(s) and you set no wait" in rig.sent[1] and "1 task settle(s)" not in rig.sent[1]
+
+
 # --- cabal's review of a watched PR (issue 28) ----------------------------------------------------
 
 REF = "o/r#1"
@@ -856,3 +997,21 @@ def test_a_secret_in_a_reviews_reason_is_hidden(tmp_path):
     rig.step()
     rig.runs = [review_run(rig.clock, "failed", reason=f"push failed: {secret}")]
     assert rig.step(advance=120) == "wake-1" and secret not in rig.sent[0] and "[hidden]" in rig.sent[0]
+
+
+def test_a_review_that_ended_between_two_waits_does_not_fire_the_second(tmp_path):
+    rig = review_rig(tmp_path, lambda c: [review_run(c, "running", version=2)], tasks=["a"])
+    assert rig.step() is None
+    rig.settle("a")
+    assert rig.step() == "wake-1"
+    rig.runs = [review_run(rig.clock)]
+    rig.clock.t += 60
+    rig.wait(id="w2", prs=[REF], set_at=rig.clock.t)
+    assert rig.step(advance=120) is None, "the primus knew of it when it set this wait"
+
+
+def test_two_reviews_that_end_the_same_way_both_count(tmp_path):
+    rig = review_rig(tmp_path, lambda c: [review_run(c, age=60)])
+    assert rig.step() is None
+    rig.runs = [review_run(rig.clock, id="r3", round=3), *rig.runs]  # it began and ended between two polls
+    assert rig.step(advance=120) == "wake-1" and "round 3 at" in rig.sent[0]

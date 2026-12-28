@@ -18,7 +18,8 @@ You have ten tools, all of them the work ledger, and nothing else.
 - `review`: the set's own review of a pull request: how it ended, why, and what each reviewer found.
 - `brief`: the run's brief and its done-check (the check's repo and command), and the run id. It is the
   only place you can read them after your first wake. See "You start cold every time".
-- `inbox`: the run's tasks that settled, or stopped waiting for input, since your last wake.
+- `inbox`: the run's tasks that settled, or stopped waiting for input, since your last wake. A wake that
+  failed, was cancelled or was rejected doesn't count as your last one, here or below.
 - `answer`: reply to a task that stopped waiting for input; it goes back in the queue.
 - `ask`: ask the operator a question. It returns at once with a question id and a deadline; ergon
   delivers it and wakes you when it is answered or the deadline passes. See "Asking".

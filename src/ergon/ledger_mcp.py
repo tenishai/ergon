@@ -97,6 +97,8 @@ PROTOCOL_VERSION = "2025-03-26"
 A2A_HEADERS = {"A2A-Version": "1.0"}
 SETTLED = frozenset({"completed", "failed", "canceled", "rejected", "input-required"})
 TERMINAL = frozenset({"completed", "failed", "canceled", "rejected"})
+#: A primus turn that ended so may not have read its inbox (issue 39; waits.WAKE_LOST is the same).
+LOST = frozenset({"failed", "canceled", "rejected"})
 #: States after which a task does nothing more without its caller. `submitted`, `working` and a
 #: scheduled task (cabal's GetTask says `submitted`) are the open ones.
 STOPPED = SETTLED | {"auth-required"}
@@ -541,7 +543,8 @@ class Ledger:
 
         "Since" is read from cabal: the latest start (`created_at`) among the settled tasks on
         the primus other than the root (each wake is a task on the primus), so the server
-        holds nothing. It is the previous wake's start, not its end, so a result that settled
+        holds nothing. A wake that failed, was cancelled or was rejected doesn't count: the primus may never have
+        read what it listed (issue 39). It is the previous wake's start, not its end, so a result that settled
         during that wake, after its `inbox` call, is still listed in the next wake. The price
         is that an item can appear twice (in the wake it settled in, if the call came later,
         and in the next); the task id is the primus's dedupe key, and a repeat call in the
@@ -550,7 +553,7 @@ class Ledger:
         wakes = self._admin("/admin/conversations", target=self.cfg.primus, limit=LIST_LIMIT).get("conversations") or []
         marks = [
             when(w.get("created_at")) for w in wakes
-            if w.get("task_id") != root and w.get("state") in SETTLED and w.get("created_at")
+            if w.get("task_id") != root and w.get("state") in SETTLED - LOST and w.get("created_at")
         ]
         since = max(marks) if marks else None
         items = [
@@ -819,7 +822,7 @@ _TOOLS: list[dict[str, Any]] = [
      "inputSchema": _schema({"task_id": _S}, ["task_id"])},
     {"name": "review", "description": "cabal's newest review of a pull request: its state (queued, running, approved, changes, stopped, failed, canceled, merging, merged, unmerged), the reason, the round, the commit it read, and each review seat's state and reply with its findings. A review a seat stopped is not posted on GitHub: read it here. A new round needs a new commit and the review label put back on. state is null when cabal has no review of it.",
      "inputSchema": _schema({"pr": {**_S, "description": "owner/repo#123"}}, ["pr"])},
-    {"name": "inbox", "description": "The run's tasks that settled or wait for input since your last wake, oldest first: task_id, target, state, the first 300 characters of the reply, reply_chars (its whole length) and updated_at. At most 50 come back; `more` counts the rest. outcome has a whole reply.",
+    {"name": "inbox", "description": "The run's tasks that settled or wait for input since your last wake (one that failed, was cancelled or was rejected doesn't count), oldest first: task_id, target, state, the first 300 characters of the reply, reply_chars (its whole length) and updated_at. At most 50 come back; `more` counts the rest. outcome has a whole reply.",
      "inputSchema": _schema({}, [])},
     {"name": "answer", "description": "Answer a task that stopped input-required; it goes back in the queue.",
      "inputSchema": _schema({"task_id": _S, "text": _S}, ["task_id", "text"])},

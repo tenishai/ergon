@@ -356,6 +356,12 @@ def test_review_gives_the_newest_run_and_what_each_seat_found(cabal):
     assert second == {"seat": "temperance", "state": "skipped"}
 
 
+def test_review_cuts_a_very_long_reply(cabal):
+    cabal.add("c1", "constance", "completed", run=None, reply="x" * (lm.REVIEW_REPLY_MAX + 1))
+    cabal.reviews = [review_run()]
+    assert make(cabal).review("o/r#7")["seats"][0]["reply"] == "x" * lm.REVIEW_REPLY_MAX + "...[cut]"
+
+
 def test_review_says_when_cabal_has_none_and_refuses_what_is_not_a_pr(cabal):
     assert make(cabal).review("o/r#7")["state"] is None
     with pytest.raises(lm.ToolError, match="owner/repo#123"):
@@ -390,6 +396,17 @@ def test_inbox_keeps_a_result_that_settled_mid_wake_after_that_wakes_inbox_call(
     cabal.add("a", "wright-a", "completed", updated="2026-12-06T10:30:00")
     cabal.add("early", "wright-b", "completed", updated="2026-12-06T09:00:00")  # before W1 began
     # W2's inbox lists A (not the one W1 already had), where an end-of-wake mark would hide it
+    assert [i["task_id"] for i in make(cabal).inbox()["items"]] == ["a"]
+
+
+@pytest.mark.parametrize("state", ["failed", "canceled", "rejected"])
+def test_inbox_doesnt_count_a_wake_that_failed(cabal, state):
+    # Issue 39: the primus may never have read what the failed wake listed.
+    cabal.add("wake1", "primus", "completed", caller="agent:cabal", run=None,
+              created="2026-12-06T08:30:00", updated="2026-12-06T09:00:00")
+    cabal.add("a", "wright-a", "completed", updated="2026-12-06T09:30:00")
+    cabal.add("wake2", "primus", state, caller="agent:cabal", run=None,
+              created="2026-12-06T10:00:00", updated="2026-12-06T10:01:00")
     assert [i["task_id"] for i in make(cabal).inbox()["items"]] == ["a"]
 
 

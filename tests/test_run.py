@@ -1125,6 +1125,7 @@ def test_the_wakers_open_tasks_come_from_the_tree(tmp_path):
     tree["descendants"] = [{"task_id": "w0", "agent": "primus", "state": "completed"},
                            {"task_id": "t0", "agent": "wright-a", "state": "failed"}]
     assert waker.wake_ids() == {"w0", "w3"}, "the primus's tasks in any state, and no one else's (issue 121)"
+    assert waker.wake_states() == {"w0": "completed", "w3": "working"}, "how each wake ended (issue 39)"
     assert waker.open_tasks() == [
         {"task_id": "t1", "agent": "wright-a", "state": "working"},
         {"task_id": "t2", "agent": "wright-b", "state": "scheduled"},
