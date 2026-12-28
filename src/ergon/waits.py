@@ -272,7 +272,7 @@ def wake_text(reasons: list[str], settles: list[dict[str, Any]], note: str | Non
     lines = [("ergon woke you. Your wait still stands; why you were woken: " if standing
               else "ergon woke you. What fired: ") + "; ".join(reasons) + "."]
     if again:
-        lines += ["", f"This repeats {len(again)} earlier wake(s) that failed or were cancelled before they ended "
+        lines += ["", f"This repeats {len(again)} earlier wake(s) that failed, were cancelled or were rejected "
                       f"({', '.join(again)}). You may have acted on part of it: check the open tasks below, inbox and "
                       "outcome before you send anything again."]
     if note:
