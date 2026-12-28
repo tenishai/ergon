@@ -58,7 +58,7 @@ def test_down_never_signals_a_pid_that_is_no_longer_ergon(tmp_path):
     st.ensure()
     stranger = _sleeper(tmp_path, "unrelated.py")
     try:
-        # A sidecar left by a killed `ergon up` or `ergon run` whose pid now belongs to something else.
+        # A sidecar left by a killed `ergon up`, `ergon run` or `ergon restart` whose pid now belongs to something else.
         st.record(Holder("ergon", stranger.pid, stranger.pid, None, ["/gone/bin/ergon", "up"], 1.0))
         assert not is_ergon_up(st.holders()[0])
         os.environ["ERGON_HOME"] = str(tmp_path / "home")
@@ -102,6 +102,15 @@ def test_a_live_ergon_run_is_recognised(tmp_path):
         # a recorded `up` doesn't match a process that is running `run`
         h = st.holders()[0]
         assert not is_ergon_up(Holder(h.child, h.pid, h.pgid, None, [str(tmp_path / "ergon"), "up"], 1.0))
+    finally:
+        ergon.kill()
+        ergon.wait()
+
+
+def test_a_live_ergon_restart_is_recognised(tmp_path):
+    st, ergon = _live(tmp_path, "restart")
+    try:
+        assert is_ergon_up(st.holders()[0])
     finally:
         ergon.kill()
         ergon.wait()

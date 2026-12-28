@@ -25,6 +25,9 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   that a failed wake carried were never shown to the primus again. The next wake now repeats them.
 - Prudence's reviews end with the version of her instructions (`persona: sha256:…`). In an ergon set that line always said
   `unknown`.
+- **`ergon restart --drain` no longer kills running tasks in a set that `ergon restart` started.** `ergon down` and `ergon restart` didn't
+  recognise such a set as running, so they stopped it without asking what was running, with or without `--drain`.
+  They also ask now when the supervisor was killed and the set's cabal is still running.
 - A set with a Fate on a model gateway and no `[fates] models` entry for it is refused, and the message names what to add. Before, the
   set loaded, and every review by that Fate called Anthropic with no key and failed.
 
