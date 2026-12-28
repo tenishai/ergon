@@ -121,7 +121,7 @@ A model source, which `[[agent]] model = "<source>/<id>"` points at.
 |---|---|---|
 | `agents` | `"builtin"` | `"builtin"` (or no key, or no `[fates]` table) runs ergon's own Fates; a `tenishai/agents` release tag such as `"v0.1.5"` runs that release instead |
 | `post` | false | Prudence posts her review to GitHub as the reviewer account, with the token in `secrets/prudence-gh-token` |
-| `models` | none | Seat to model id, for the rendered bundles |
+| `models` | none | Seat to model id, for the rendered bundles, e.g. `{ prudence = "openai/<model id>" }`. A Fate that isn't on Claude Code needs its entry: the id in its `model` isn't used, so without one it would call Anthropic with no key, and ergon refuses the set (only a `[models.<source>]` with no `api_base` is let through). On Claude Code each has a default |
 | `python` | ergon's own | The interpreter for the Fates' tool servers. It needs the `mcp` package |
 | `repo` | | Where the release comes from; only with a release tag, refused with the built-in Fates |
 | `runner` | none | How the Fates run PR code without holding a credential: a command prefix list that runs `runner-exec` as another user, or `"pod"` (a fresh runner pod per seat and review, Kubernetes only). With none, Prudence runs no commands, and Temperance's and Constance's run as the seat's own user |
