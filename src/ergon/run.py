@@ -573,6 +573,7 @@ class FinishWatch:
     ask_retry_s: float = waits.ASK_RETRY_S
     ask_run: Callable[[list[str], float], int | None] = waits.run_command  # runs ask_command: a seam for tests
     pr_state: Callable[[str], dict[str, Any]] = waits.gh_pr_state
+    reviews: Callable[[StateDir], list[dict[str, Any]]] = work.reviews  # cabal's review runs (issue 28)
     now: Callable[[], float] = time.time  # wall clock: a wait's `until` is a wall time
 
     @classmethod
@@ -830,7 +831,7 @@ def make_waker(suite, state: StateDir, brief: Brief, record: dict[str, Any], rec
         escalation_path=record_path.with_suffix(".escalation"), now=watch.now,
         busy=lambda: watch.busy(state, brief.agent), dispatch=dispatch, details=details, open_tasks=open_tasks,
         wake_ids=wake_ids,
-        pr_state=watch.pr_state, offset=lambda: notices.offset, say=lambda line: print(line, flush=True),
+        pr_state=watch.pr_state, reviews=lambda: watch.reviews(state), offset=lambda: notices.offset, say=lambda line: print(line, flush=True),
         watch_s=watch.watch_s, pr_poll_s=watch.pr_poll_s, batch_s=watch.batch_s,
         max_wakes_per_hour=watch.max_wakes_per_hour)
     ask = ask or RunConfig()

@@ -38,6 +38,7 @@ class FakeCabal:
         self.consult_state = "completed"
         self.blind = False  # cabal: a task's metadata is empty until it settles (issue 97)
         self.tree_reads: list[str] = []
+        self.reviews: list[dict] = []
 
     def add(self, task_id, target, state, *, caller=OPERATOR, run="r1", budget=None,
             updated="2026-12-06T10:00:00", reply="", kind="task", created=None, parent=...):
@@ -130,6 +131,8 @@ def cabal():
                 if q.get("all") == "true":
                     body["descendants"] = [{**entry(t), "updated_at": t["updated"]} for t in fake.under(root)]
                 return self._send(200, body)
+            if u.path == "/reviews":
+                return self._send(200, {"runs": fake.reviews[: int(q.get("limit", 100))]})
             if u.path == "/admin/groups":
                 return self._send(200, {"groups": fake.groups})
             return self._send(404, {"detail": "no route"})
@@ -331,6 +334,41 @@ def test_inbox_lists_settled_and_waiting_tasks_oldest_first(cabal):
     cabal.add("alien", "wright-a", "completed", run="r2")
     ids = [i["task_id"] for i in make(cabal).inbox()["items"]]
     assert ids == ["early", "ask", "late"]
+
+
+# --- review (issue 28) ---
+
+def review_run(**over):
+    return {"id": "r2", "repo": "o/r", "pr": 7, "sha": "a" * 40, "round": 2, "state": "stopped",
+            "reason": "constance found 1 wrong", "version": 4, "updated_at": "2026-12-06T10:00:00",
+            "steps": [{"seat": "constance", "state": "done", "task_id": "c1", "outcome": {"wrong": 1, "risky": 0}},
+                      {"seat": "temperance", "state": "skipped", "task_id": None, "outcome": None}], **over}
+
+
+def test_review_gives_the_newest_run_and_what_each_seat_found(cabal):
+    cabal.add("c1", "constance", "completed", run=None, reply="WRONG: the docs say 5, the code 6. " + "x" * 5000)
+    cabal.reviews = [review_run(repo="o/other"), review_run(), review_run(id="r1", round=1, reason="old")]
+    got = make(cabal).review("O/R#7")
+    assert (got["state"], got["reason"], got["round"], got["sha"]) == ("stopped", "constance found 1 wrong", 2, "a" * 40)
+    first, second = got["seats"]
+    assert first["seat"] == "constance" and first["wrong"] == 1 and first["risky"] == 0
+    assert first["reply"].startswith("WRONG: the docs say 5") and first["reply"].endswith("x" * 100), "the whole reply"
+    assert second == {"seat": "temperance", "state": "skipped"}
+
+
+def test_review_says_when_cabal_has_none_and_refuses_what_is_not_a_pr(cabal):
+    assert make(cabal).review("o/r#7")["state"] is None
+    with pytest.raises(lm.ToolError, match="owner/repo#123"):
+        make(cabal).review("7")
+
+
+def test_review_hides_secrets_in_an_error_and_survives_an_unreadable_seat(cabal):
+    secret = "ghp_" + "a1B2" * 9
+    cabal.reviews = [review_run(state="failed", reason=f"push failed with {secret}", steps=[
+        {"seat": "prudence", "state": "failed", "task_id": "gone", "outcome": {"last_error": f"token {secret}"}}])]
+    got = make(cabal).review("o/r#7")
+    assert secret not in json.dumps(got) and "[hidden]" in got["reason"] and "[hidden]" in got["seats"][0]["error"]
+    assert got["seats"][0]["reply"].startswith("(unreadable")
 
 
 def test_inbox_is_since_the_previous_wake_began(cabal):
@@ -703,7 +741,7 @@ def test_wire_lists_exactly_the_contract_tools(cabal):
     assert len(got) == 2  # the notification gets no reply
     assert got[0]["result"]["capabilities"] == {"tools": {}}
     assert {t["name"] for t in got[1]["result"]["tools"]} == {
-        "create_task", "wait_for", "outcome", "inbox", "answer", "ask", "brief", "finish", "consult"}
+        "create_task", "wait_for", "outcome", "review", "inbox", "answer", "ask", "brief", "finish", "consult"}
 
 
 def test_tools_list_names_the_primus_its_own_agent_name_in_create_task(cabal):

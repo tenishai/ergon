@@ -770,3 +770,89 @@ def test_the_wake_text_caps_the_open_tasks_it_lists():
     tasks = [{"task_id": f"t{i}", "agent": "w", "state": "working"} for i in range(waits.LIST_MAX + 2)]
     text = waits.wake_text(["x"], [], None, open_tasks=tasks)
     assert f"Tasks still open ({waits.LIST_MAX + 2})" in text and "- and 2 more" in text
+
+
+# --- cabal's review of a watched PR (issue 28) ----------------------------------------------------
+
+REF = "o/r#1"
+
+
+def review_run(clock, state="stopped", age=0.0, **over):
+    """cabal's run row; `updated_at` is naive UTC, as cabal gives it."""
+    at = datetime.fromtimestamp(clock.t - age, UTC).replace(tzinfo=None).isoformat()
+    return {"id": "r2", "repo": "o/r", "pr": 1, "sha": "abcdef0123456789", "round": 2, "state": state,
+            "reason": "constance found 1 wrong", "version": 3, "updated_at": at, **over}
+
+
+def review_rig(tmp_path, runs, **wait):
+    rig = Rig(tmp_path)
+    rig.runs = runs(rig.clock) if callable(runs) else runs
+    rig.waker.reviews = lambda: list(rig.runs)
+    rig.prs[REF] = {"head": "aaa", "review": None, "labels": [], "state": "OPEN", "merged": False}
+    rig.wait(prs=[wait.pop("ref", REF)], set_at=rig.clock.t, note="PR 1 is in review", **wait)
+    return rig
+
+
+@pytest.mark.parametrize("state", ["stopped", "failed", "changes", "approved", "unmerged", "canceled"])
+def test_a_review_that_ends_fires_the_wait_though_github_shows_nothing(tmp_path, state):
+    rig = review_rig(tmp_path, lambda c: [review_run(c, "running", version=2)])
+    assert rig.step() is None
+    rig.runs = [review_run(rig.clock, state)]
+    assert rig.step(advance=120) == "wake-1"
+    assert f"{REF}: cabal's review round 2 at abcdef012345 ended {state}: constance found 1 wrong" in rig.sent[0]
+    assert "PR 1 is in review" in rig.sent[0] and not (tmp_path / "r.waits").exists()
+
+
+@pytest.mark.parametrize("state", ["queued", "running", "merging", "merged"])
+def test_a_review_still_open_or_merged_does_not_fire(tmp_path, state):
+    rig = review_rig(tmp_path, [])
+    assert rig.step() is None
+    rig.runs = [review_run(rig.clock, state)]
+    assert rig.step(advance=120) is None
+
+
+def test_a_review_that_ended_before_the_wait_does_not_fire_until_the_next_one_ends(tmp_path):
+    rig = review_rig(tmp_path, lambda c: [review_run(c, age=60)])
+    assert rig.step() is None and rig.step(advance=120) is None
+    old = rig.runs[0]
+    rig.runs = [review_run(rig.clock, "running", id="r3", round=3, version=1), old]
+    assert rig.step(advance=120) is None, "an older run of the same PR says nothing"
+    rig.runs = [review_run(rig.clock, "approved", id="r3", round=3, reason=""), old]
+    assert rig.step(advance=120) == "wake-1" and "round 3 at abcdef012345 ended approved (read" in rig.sent[0]
+
+
+def test_a_review_that_ended_between_the_wait_and_the_first_look_fires(tmp_path):
+    rig = review_rig(tmp_path, [], ref="O/R#1")  # GitHub names ignore case
+    rig.prs["O/R#1"] = rig.prs[REF]
+    rig.clock.t += 5
+    rig.runs = [review_run(rig.clock)]
+    assert rig.step() == "wake-1" and "ended stopped" in rig.sent[0]
+
+
+def test_another_prs_review_does_not_fire(tmp_path):
+    rig = review_rig(tmp_path, [])
+    assert rig.step() is None
+    rig.runs = [review_run(rig.clock, pr=11), review_run(rig.clock, repo="o/r2")]
+    assert rig.step(advance=120) is None
+
+
+def test_reviews_that_cant_be_read_leave_github_watched_and_are_read_again(tmp_path):
+    rig = review_rig(tmp_path, [])
+    good = rig.waker.reviews
+
+    def down():
+        raise RuntimeError("cabal down")
+
+    rig.waker.reviews = down
+    assert rig.step() is None
+    rig.waker.reviews = good
+    rig.runs = [review_run(rig.clock)]
+    assert rig.step(advance=120) == "wake-1", "it ended after the wait was set, so the first good look fires"
+
+
+def test_a_secret_in_a_reviews_reason_is_hidden(tmp_path):
+    secret = "ghp_" + "a1B2" * 9
+    rig = review_rig(tmp_path, [])
+    rig.step()
+    rig.runs = [review_run(rig.clock, "failed", reason=f"push failed: {secret}")]
+    assert rig.step(advance=120) == "wake-1" and secret not in rig.sent[0] and "[hidden]" in rig.sent[0]

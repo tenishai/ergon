@@ -268,3 +268,11 @@ def test_restart_is_down_then_up_and_stops_at_a_refusal(monkeypatch):
 def test_drain_and_force_dont_mix():
     with pytest.raises(SystemExit):
         cli.main(["down", "--drain", "--force"])
+
+
+def test_reviews_reads_cabals_runs_and_names_a_cabal_without_them(tmp_path, cabal):
+    c = cabal([{"runs": [{"id": "r2"}, "junk", {"id": "r1"}]}])
+    assert work.reviews(_state(tmp_path, c.port)) == [{"id": "r2"}, {"id": "r1"}]
+    assert c.paths() == [("GET", "/reviews?limit=200")]
+    with pytest.raises(work.Unsupported, match="no review runs"):
+        work.reviews(_state(tmp_path, cabal(status=404).port))

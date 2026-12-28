@@ -51,11 +51,12 @@ tools:
         ERGON_FINISH_FILE: "${ERGON_FINISH_FILE:-}"
         ERGON_PRIMUS_SUB: "${ERGON_PRIMUS_SUB:-}"
         ERGON_CONSULT_TIMEOUT_S: "${ERGON_CONSULT_TIMEOUT_S:-}"
-  # Exactly the nine ledger tools. An empty list would deny everything; a name not listed is
+  # Exactly the ten ledger tools. An empty list would deny everything; a name not listed is
   # refused when the tools are listed and again at call time.
   allow:
     - ledger.create_task
     - ledger.outcome
+    - ledger.review
     - ledger.inbox
     - ledger.answer
     - ledger.ask

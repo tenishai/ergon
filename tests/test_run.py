@@ -1130,3 +1130,11 @@ def test_the_wakers_open_tasks_come_from_the_tree(tmp_path):
         {"task_id": "t2", "agent": "wright-b", "state": "scheduled"},
     ], "the primus's own turn is not listed"
     assert sorted(p.name for p in tmp_path.iterdir()) == [], "no file of the run's tasks"
+
+
+def test_the_wakers_reviews_come_from_the_sets_cabal(tmp_path):
+    asked = []
+    watch = run.FinishWatch(reviews=lambda st: asked.append(st) or [{"id": "r1"}], now=lambda: 0.0)
+    waker = run.make_waker(None, "the state", SimpleNamespace(agent="primus"), {"run_id": "r1"}, tmp_path / "r1.json",
+                           "root", run.Notices(tmp_path / "r1.notices"), watch)
+    assert waker.reviews() == [{"id": "r1"}] and asked == ["the state"]

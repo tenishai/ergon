@@ -40,6 +40,7 @@ ledger's, served by `python -m ergon.ledger_mcp`, a thin client over cabal:
 | `create_task` | Dispatch work to another agent, under the job's root task; optional `not_before` |
 | `wait_for` | Say what it is waiting for (task ids, PRs, a time), then end its turn |
 | `outcome` | Read a task's result |
+| `review` | Read the Fates' newest review of a PR, with each seat's findings |
 | `inbox` | What has settled since it last looked |
 | `ask` | Put a question to a person; returns at once |
 | `answer` | Answer a worker's question |
