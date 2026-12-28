@@ -13,6 +13,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Changed
 
+- **The primus can't end a run by accident while work is open.** `finish` is refused and records nothing while a task of the
+  run is submitted, working or scheduled, and names those tasks. It is refused too when cabal can't say. `force` ends the run anyway and abandons them.
 - A wright with a question no longer has to guess. It pushes what it can, puts its questions first in its reply and ends with
   `STATUS: question`. The answers go in a new task that any wright can continue from the branch. Every wright reply now ends
   with a `STATUS:` line.
