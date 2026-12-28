@@ -300,7 +300,9 @@ def test_models_choose_each_seats_model(tmp_path, release, home):
 
 @pytest.mark.parametrize("drift", ["post_off", "other_model", "other_python", "other_engine", "hand_edit"])
 def test_up_refuses_a_bundle_that_drifted_from_the_set_file(tmp_path, release, home, capsys, drift):
-    p = set_file(tmp_path, release)
+    # A litellm Fate must name its model, so other_engine names one in both renders and only the engine differs.
+    named = '\nmodels = { prudence = "claude-sonnet-5-5" }' if drift == "other_engine" else ""
+    p = set_file(tmp_path, release, extra="post = true" + named)
     assert main(["fates", str(p)]) == 0
     if drift == "post_off":
         p = set_file(tmp_path, release, extra="")
