@@ -62,7 +62,8 @@ def test_only_the_github_proxy_allows_github_ssh(tmp_path, release, home):
     text = p.read_text()
     block = 'name = "prudence"\nfate = "prudence"\nport = 9203\ngroup = "fates"\nengine = "litellm"\nmodel = "gateway/claude-sonnet-5.5"\n'
     assert text.count(block) == 1
-    p.write_text(text.replace(block, block.replace('engine = "litellm"', 'engine = "claude-code"').replace('model = "gateway/claude-sonnet-5.5"\n', "")))
+    p.write_text(text.replace(block, block.replace('engine = "litellm"', 'engine = "claude-code"').replace('model = "gateway/claude-sonnet-5.5"\n', ""))
+                 .replace(', prudence = "openai/claude-sonnet-5.5" }', " }"))
     out = tmp_path / "out"
     assert main(["render", str(p), "-o", str(out), "--profile", "all"]) == 0
     files = {f.name: list(yaml.safe_load_all(f.read_text())) for f in sorted(out.glob("*.yaml"))}

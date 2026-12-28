@@ -80,6 +80,7 @@ name = "constance"
 archetype = "constance"
 port = 9201
 group = "fates"
+engine = "claude-code"                # on a gateway: model here, and [fates] models too
 # ...temperance and prudence the same way
 ```
 
