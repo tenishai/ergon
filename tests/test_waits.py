@@ -801,6 +801,7 @@ def test_what_a_failed_wake_told_goes_again_after_the_batch(tmp_path, state):
     text = rig.sent[1]
     assert "task a settled" in text and "then review a" in text and "- a on agent-a: completed: reply of a" in text
     assert "repeats 1 earlier wake(s)" in text and "wake-1" in text
+    assert "you set no wait" not in text, "its own reasons say why"
     rig.states["wake-2"] = "completed"
     assert rig.step(advance=600) is None and not rig.waker.active() and len(rig.sent) == 2
 
