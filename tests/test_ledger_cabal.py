@@ -204,7 +204,9 @@ def test_a_working_task_is_in_the_run_against_a_real_cabal(cabal_server, tmp_pat
     assert lm._state(got) == "working"
     assert (got.get("metadata") or {}).get("ergon_run") is None, "cabal now returns the tag for a working task"
     assert led.outcome(tid)["state"] == "working"
-    out = led.finish("stopping")
+    with pytest.raises(lm.ToolError, match=tid):
+        led.finish("stopping")
+    out = led.finish("stopping", force=True)
     assert [t["task_id"] for t in out["open_tasks"]] == [tid]
     assert not list(tmp_path.glob("*.tasks"))  # no runs/<id>.tasks
     worker.release.set()

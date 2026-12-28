@@ -127,6 +127,7 @@ QUESTION_MAX = 4000
 FOR_WHOM_MAX = 200
 INBOX_MAX = 50  # items one inbox call returns
 INBOX_REPLY_CHARS = 300
+FINISH_LIST_MAX = 20  # open tasks a refused finish names (the rest are counted)
 ID_PREFIX_MIN = 6  # the shortest prefix of a task id `outcome` takes
 ID_CANDIDATES = 10  # candidates an ambiguous prefix lists
 ASK_NEXT = ("Carry on: ergon delivers the question and wakes you when it is answered, or when its deadline "
@@ -676,11 +677,24 @@ class Ledger:
         except ToolError as exc:
             raise ToolError(f"{exc}; the run is not finished") from exc
 
-    def finish(self, summary: str) -> dict[str, Any]:
+    def _open_tasks(self, root: str) -> list[dict[str, Any]]:
+        """The run's tasks not ended, from cabal's tree alone: a task whose own record can't be read is
+        still listed. The calling wake is itself a task on the primus and is `working`; it is not
+        something left open. A task waiting for an answer isn't open: it does nothing more by itself."""
+        return [{"task_id": tid, "target": str(row.get("agent") or ""), "state": str(row.get("state"))}
+                for tid, row in self._members(root).items()
+                if tid != root and row.get("state") in OPEN_ROW_STATES
+                and not (row.get("agent") == self.cfg.primus and row.get("state") == "working")]
+
+    def finish(self, summary: str, force: bool = False) -> dict[str, Any]:
         """End the run. Final: ergon ends the run once this turn has stopped and nothing else of
-        the primus is running, and there is no call to withdraw it. Works from any wake."""
+        the primus is running, and there is no call to withdraw it. Works from any wake. With a task of
+        the run still open, or when cabal can't say, nothing is recorded and the call is refused, unless
+        `force` says to abandon that work (issue 35)."""
         if not isinstance(summary, str) or not summary.strip():
             raise ToolError("summary is empty")
+        if not isinstance(force, bool):
+            raise ToolError("force must be true or false")
         root = self.cfg.root()
         if not self.cfg.finish_file:
             return {
@@ -688,23 +702,28 @@ class Ledger:
                 "root_task": root,
                 "next": "This run has no finish file, so nothing was recorded. End your turn with the summary as your whole reply.",
             }
-        self._write_finish(summary)
+        unknown = ""
         try:
-            open_tasks = [
-                {"task_id": t["task_id"], "target": t["target"], "state": t["state"]}
-                for t in self._run_tasks()
-                # The calling wake is itself a tagged task on the primus (a self-timer or a resume
-                # nudge) and is `working`; it is not something left open.
-                if t["state"] not in STOPPED and not (t["target"] == self.cfg.primus and t["state"] == "working")
-            ]
-            unknown = False
-        except ToolError:
-            open_tasks, unknown = [], True
+            open_tasks = self._open_tasks(root)
+        except ToolError as exc:
+            open_tasks, unknown = [], str(exc)
+        if not force and unknown:
+            raise ToolError(f"cabal could not say whether tasks of the run are still open ({unknown}). Nothing was recorded "
+                            "and the run goes on. Call finish again; only if it keeps failing, call it with force true, "
+                            "which stops whatever is still running.")
+        if not force and open_tasks:
+            listed = ", ".join(f"{t['task_id']} on {t['target'] or '?'} ({t['state']})" for t in open_tasks[:FINISH_LIST_MAX])
+            more = f" and {len(open_tasks) - FINISH_LIST_MAX} more" if len(open_tasks) > FINISH_LIST_MAX else ""
+            raise ToolError(f"{len(open_tasks)} task(s) of the run are still open: {listed}{more}. Nothing was recorded and the "
+                            "run goes on. Call wait_for with those tasks and end your turn, then finish once they have "
+                            "settled. To abandon that work instead, say so in the summary and call finish with force "
+                            "true: open tasks get up to 60 seconds, then are stopped, and what they had not done is lost.")
+        self._write_finish(summary)
         out: dict[str, Any] = {"recorded": True, "root_task": root, "open_tasks": open_tasks}
         if open_tasks:
             out["next"] = (
                 f"The run is finished and this cannot be undone. {len(open_tasks)} task(s) of the run are still open "
-                "(running or scheduled). Once your turn ends, ergon stops waiting: it drains for up to 60 seconds, then "
+                "(submitted, working or scheduled). Once your turn ends, ergon stops waiting: it drains for up to 60 seconds, then "
                 "stops the agents, and what is not done by then is lost. End your turn now with the summary as your whole reply."
             )
         elif unknown:
@@ -798,8 +817,8 @@ _TOOLS: list[dict[str, Any]] = [
      "inputSchema": _schema({"question": _S, "for_whom": _S}, ["question", "for_whom"])},
     {"name": "brief", "description": "The run's brief and its done-check ([done] repo and check), and the run id. Call it first in every wake, before you decide anything: a wake after the first carries only its own text, not the brief.",
      "inputSchema": _schema({}, [])},
-    {"name": "finish", "description": "End the run. Before you call it, check the work against the done-check in `brief`: ergon runs that check when you finish, and a failing one ends the run failed. This is the only thing that ends it: a turn that merely stops does not. It writes the end where ergon reads it, and ergon finishes once your turn has stopped and none of your other wakes is running. It is final and cannot be withdrawn, so call it only when nothing is open (the reply lists any open tasks; open ones are drained for 60 seconds and then stopped). End your turn with the summary as your whole reply; ergon builds the report from cabal's state, not from your summary.",
-     "inputSchema": _schema({"summary": _S}, ["summary"])},
+    {"name": "finish", "description": "End the run. Before you call it, check the work against the done-check in `brief`: ergon runs that check when you finish, and a failing one ends the run failed. This is the only thing that ends it: a turn that merely stops does not. It writes the end where ergon reads it, and ergon finishes once your turn has stopped and none of your other wakes is running. It is final and cannot be withdrawn. While a task of the run is still open (submitted, working or scheduled), or when cabal can't say, it is refused and records nothing; the refusal names the open tasks: wait for them with wait_for, then call it again. force true finishes anyway and abandons that work: open tasks get up to 60 seconds and are then stopped. End your turn with the summary as your whole reply; ergon builds the report from cabal's state, not from your summary.",
+     "inputSchema": _schema({"summary": _S, "force": {"type": "boolean"}}, ["summary"])},
     {"name": "consult", "description": "Ask a curator persona; returns its answer, or 'no knowledge: <reason>'.",
      "inputSchema": _schema({"curator": _S, "question": _S}, ["curator", "question"])},
 ]

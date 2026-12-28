@@ -45,7 +45,7 @@ ledger's, served by `python -m ergon.ledger_mcp`, a thin client over cabal:
 | `answer` | Answer a worker's question |
 | `brief` | Re-read the job's brief and done-check (each wake is a fresh session) |
 | `consult` | Ask the knowledge curators |
-| `finish` | Declare the job done; ergon ends the run once the primus stops |
+| `finish` | Declare the job done; ergon ends the run once the primus stops. Refused while a task of the job is still open, or cabal can't say, unless the primus passes `force` to abandon it |
 
 It can't edit files, push or merge: those tools aren't in its engine's list, which is enforced by
 the bundle's allowlist, not the prompt.

@@ -462,13 +462,77 @@ def test_finish_writes_the_summary_atomically_at_mode_600_and_lists_open_tasks(c
     cabal.add("w1", "wright-a", "working", updated="2026-12-06T10:00:00")
     cabal.add("w2", "wright-a", "completed", updated="2026-12-06T10:01:00")
     cabal.add("wake", "primus", "working")  # the calling wake (a tagged self-timer) is not left open
-    out = make(cabal, ERGON_FINISH_FILE=str(path)).finish("all shipped")
+    out = make(cabal, ERGON_FINISH_FILE=str(path)).finish("all shipped", force=True)
     assert path.read_text() == "all shipped" and (path.stat().st_mode & 0o777) == 0o600
     assert not stale.exists()  # replaced, not left behind
     assert out["recorded"] is True and [t["task_id"] for t in out["open_tasks"]] == ["w1"]
     assert "drains for up to 60 seconds" in out["next"] and "cannot be undone" in out["next"]
-    assert make(cabal, ERGON_FINISH_FILE=str(path)).finish("second")["recorded"] is True
+    assert make(cabal, ERGON_FINISH_FILE=str(path)).finish("second", force=True)["recorded"] is True
     assert path.read_text() == "second"  # a second call overwrites
+
+
+# --- finish while work is open (issue 35) ---
+
+@pytest.mark.parametrize("state", ["submitted", "working", "scheduled"])
+def test_finish_is_refused_and_records_nothing_while_a_task_is_open(cabal, tmp_path, state):
+    path = tmp_path / "r1.finish"
+    cabal.add("w1", "wright-a", state)
+    cabal.add("w2", "wright-b", "completed")
+    led = make(cabal, ERGON_FINISH_FILE=str(path))
+    with pytest.raises(lm.ToolError) as e:
+        led.finish("all shipped")
+    said = str(e.value)
+    assert f"w1 on wright-a ({state})" in said and "w2" not in said
+    assert "Nothing was recorded" in said and "wait_for" in said and "force true" in said
+    assert not path.exists()
+    cabal.tasks["w1"]["state"] = "completed"
+    assert led.finish("all shipped")["recorded"] is True and path.read_text() == "all shipped"
+
+
+def test_finish_ignores_the_calling_wake_and_a_task_waiting_for_an_answer(cabal, tmp_path):
+    cabal.add("wake", "primus", "working")
+    cabal.add("q", "wright-a", "input-required")
+    out = make(cabal, ERGON_FINISH_FILE=str(tmp_path / "f")).finish("done")
+    assert out["recorded"] is True and out["open_tasks"] == []
+
+
+def test_finish_counts_an_open_task_whose_own_record_cant_be_read(cabal, tmp_path):
+    cabal.add("w1", "wright-a", "working")
+    cabal.down_agents.add("wright-a")  # GetTask fails; the tree still has it
+    with pytest.raises(lm.ToolError, match=r"w1 on wright-a \(working\)"):
+        make(cabal, ERGON_FINISH_FILE=str(tmp_path / "f")).finish("done")
+    assert not (tmp_path / "f").exists()
+
+
+def test_finish_is_refused_when_cabal_cant_say_what_is_open_unless_forced(cabal, tmp_path, monkeypatch):
+    led = make(cabal, ERGON_FINISH_FILE=str(tmp_path / "f"))
+
+    def down(root):
+        raise lm.ToolError("cabal answered 500")
+
+    monkeypatch.setattr(led, "_members", down)
+    with pytest.raises(lm.ToolError, match="could not say .*cabal answered 500.*Nothing was recorded"):
+        led.finish("done")
+    assert not (tmp_path / "f").exists()
+    out = led.finish("done", force=True)
+    assert out["recorded"] is True and "could not say" in out["next"] and (tmp_path / "f").read_text() == "done"
+
+
+def test_a_refused_finish_names_at_most_twenty_open_tasks(cabal, tmp_path):
+    for i in range(23):
+        cabal.add(f"w{i:02}", "wright-a", "working")
+    with pytest.raises(lm.ToolError) as e:
+        make(cabal, ERGON_FINISH_FILE=str(tmp_path / "f")).finish("done")
+    assert str(e.value).startswith("23 task(s)") and "w19" in str(e.value) and "w20" not in str(e.value)
+    assert "and 3 more" in str(e.value)
+
+
+@pytest.mark.parametrize("force", ["true", 1, None])
+def test_force_must_be_a_boolean(cabal, tmp_path, force):
+    cabal.add("w1", "wright-a", "working")
+    with pytest.raises(lm.ToolError, match="force must be true or false"):
+        make(cabal, ERGON_FINISH_FILE=str(tmp_path / "f")).finish("done", force=force)
+    assert not (tmp_path / "f").exists()
 
 
 BRIEF_TEXT = """+++
@@ -564,7 +628,7 @@ def test_a_working_task_is_in_the_run_though_cabal_shows_no_tag(cabal, tmp_path)
     assert cabal.wire(cabal.tasks[tid])["metadata"] == {}  # what cabal returns for it
     assert led.outcome(tid)["state"] == "working"
     assert [t["task_id"] for t in led._run_tasks()] == [tid]
-    out = led.finish("done")
+    out = led.finish("done", force=True)
     assert [t["task_id"] for t in out["open_tasks"]] == [tid]
     assert sorted(p.name for p in tmp_path.iterdir()) == ["r1.finish"]  # no runs/<id>.tasks: the tree says it
 
@@ -573,7 +637,7 @@ def test_a_scheduled_task_is_in_the_run_and_open_though_cabal_shows_no_tag(cabal
     cabal.blind = True
     led = make(cabal, ERGON_FINISH_FILE=str(tmp_path / "r1.finish"))
     tid = led.create_task("wright-a", "later", not_before="2026-12-08T17:00:00-05:00")["task_id"]
-    out = led.finish("done")
+    out = led.finish("done", force=True)
     assert [t["task_id"] for t in out["open_tasks"]] == [tid]  # the wake rule skips only a `working` primus task
 
 

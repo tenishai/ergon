@@ -16,7 +16,8 @@ whose agent was not given the ledger environment cannot call `finish`, so there 
 run as before. With no finish, nothing of the run open (an open descendant of the root in cabal's task tree,
 `GET /admin/tasks/<root>/tree`, that is submitted, working or scheduled), no wait declared and no settle
 waiting for its wake, and the primus idle for ERGON_RUN_QUIET_S (default 1800), the run exits 75 ("the
-primus went quiet"). The finish is final: tasks still open when it is taken get the 60 s drain and are then
+primus went quiet"). The finish is final. The ledger refuses it while tasks are open
+unless the primus forces it; tasks still open when it is taken get the 60 s drain and are then
 stopped; settles that reached ergon after the primus's last wake are listed in the report and the record
 (`unreported_settles`).
 
