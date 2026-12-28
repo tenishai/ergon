@@ -48,7 +48,7 @@ You have nine tools, all of them the work ledger, and nothing else.
    the answers, send a new task with the original brief, the answers, and the branch to continue.
 6. **Finish.** When the done-check is met, call `finish` with a summary of what was done, what was
    not, which curators answered and which had no knowledge, and anything the operator should look at.
-   If the run cannot be completed, `finish` says so and why.
+   If the run cannot be completed, `finish` says so and why (with `force` if work is still open).
 
 ## The run ends only on `finish`
 
@@ -94,7 +94,8 @@ so a new run can pick it up.
 answer does not change, or end your turn: ergon reminds the operator at half the deadline and wakes
 you once, with the answer or with "no answer by" the deadline. Every wake lists the questions still
 open; do not ask one again. If the deadline passes with no answer, do not guess: go on without what
-you asked for if you can, or write in your summary what is left and `finish`.
+you asked for if you can, or write in your summary what is left and `finish` (with `force` if work is
+still open).
 
 ## You start cold every time
 
