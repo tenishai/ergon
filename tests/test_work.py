@@ -2,7 +2,9 @@
 import json
 import os
 import subprocess
+import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
@@ -251,6 +253,50 @@ def test_down_leaves_a_busy_set_running(tmp_path, cabal, home):
     finally:
         ergon.kill()
         ergon.wait()
+
+
+def test_down_drains_a_set_that_restart_started(tmp_path, cabal, home):
+    """Issue 14: a set started by `ergon restart` was not recognised, so nothing was asked or drained."""
+    c = cabal([{"tasks": [TASK]}])
+    st = _state(tmp_path, c.port)
+    path = tmp_path / "ergon"
+    path.write_text("import time\ntime.sleep(60)\n")
+    ergon = subprocess.Popen([sys.executable, str(path), "restart", "--force", "ergon.toml"])
+    try:
+        st.record(Holder("ergon", ergon.pid, ergon.pid, None, [str(path), "restart", "--force", "ergon.toml"], 1.0))
+        assert cli.cmd_down(SimpleNamespace(set="t", drain=False, timeout=None, force=False)) == cli.EX_TEMPFAIL
+        assert cli.cmd_down(SimpleNamespace(set="t", drain=True, timeout=0.1, force=False)) == cli.EX_TEMPFAIL
+        assert ("POST", "/admin/drain") in c.paths()
+        with pytest.raises(subprocess.TimeoutExpired):
+            ergon.wait(timeout=1)
+    finally:
+        ergon.kill()
+        ergon.wait()
+
+
+@pytest.mark.parametrize("alive", [True, False])
+def test_down_with_no_supervisor_asks_a_cabal_that_is_still_running(tmp_path, cabal, home, alive):
+    """Issue 14: a killed supervisor leaves cabal and the agents working. A cabal that is gone has no say."""
+    c = cabal([{"tasks": [TASK]}])
+    st = _state(tmp_path, c.port)
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+    try:
+        if not alive:
+            child.kill()
+            child.wait()
+        st.record(Holder("cabal", child.pid, child.pid, c.port, ["cabal"], time.time()))
+        args = SimpleNamespace(set="t", drain=False, timeout=None, force=False)
+        assert cli.cmd_down(args) == (cli.EX_TEMPFAIL if alive else 0)
+        assert bool(c.paths()) is alive
+        assert (child.poll() is None) is alive
+        if alive:
+            threading.Thread(target=child.wait, daemon=True).start()  # reap it, as init would an orphan
+            assert cli.cmd_down(SimpleNamespace(set="t", drain=False, timeout=None, force=True)) == 0
+            assert child.wait(timeout=5) is not None
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
 
 
 def test_restart_is_down_then_up_and_stops_at_a_refusal(monkeypatch):

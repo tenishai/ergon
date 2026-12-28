@@ -107,6 +107,15 @@ def test_a_live_ergon_run_is_recognised(tmp_path):
         ergon.wait()
 
 
+def test_a_live_ergon_restart_is_recognised(tmp_path):
+    st, ergon = _live(tmp_path, "restart")
+    try:
+        assert is_ergon_up(st.holders()[0])
+    finally:
+        ergon.kill()
+        ergon.wait()
+
+
 def test_a_recorded_run_does_not_match_a_live_up(tmp_path):
     st, ergon = _live(tmp_path, "up")
     try:
