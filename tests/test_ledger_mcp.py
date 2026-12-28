@@ -355,6 +355,17 @@ def test_inbox_keeps_a_result_that_settled_mid_wake_after_that_wakes_inbox_call(
     assert [i["task_id"] for i in make(cabal).inbox()["items"]] == ["a"]
 
 
+@pytest.mark.parametrize("state", ["failed", "canceled", "rejected"])
+def test_inbox_doesnt_count_a_wake_that_failed(cabal, state):
+    # Issue 39: the primus may never have read what the failed wake listed.
+    cabal.add("wake1", "primus", "completed", caller="agent:cabal", run=None,
+              created="2026-12-06T08:30:00", updated="2026-12-06T09:00:00")
+    cabal.add("a", "wright-a", "completed", updated="2026-12-06T09:30:00")
+    cabal.add("wake2", "primus", state, caller="agent:cabal", run=None,
+              created="2026-12-06T10:00:00", updated="2026-12-06T10:01:00")
+    assert [i["task_id"] for i in make(cabal).inbox()["items"]] == ["a"]
+
+
 def test_inbox_needs_the_root_task_id_and_a_wrong_one_changes_the_result(cabal):
     cabal.add("res", "wright-a", "completed", updated="2026-12-06T09:00:00")
     cabal.add("wake1", "primus", "completed", caller="agent:cabal", run=None, created="2026-12-06T08:00:00", updated="2026-12-06T08:00:00")

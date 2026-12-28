@@ -11,6 +11,11 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   `STATUS: question`. The answers go in a new task that any wright can continue from the branch. Every wright reply now ends
   with a `STATUS:` line.
 
+### Fixed
+
+- **A primus wake that fails no longer loses what it reported.** In an `ergon run`, settled tasks, answers and pull request changes
+  that a failed wake carried were never shown to the primus again. The next wake now repeats them.
+
 ## 0.4.0 (2026-12-25)
 
 ### Changed

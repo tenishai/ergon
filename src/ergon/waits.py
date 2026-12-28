@@ -24,6 +24,12 @@ id, agent, state, the first 300 characters of the reply) and gives back the wait
 is cleared. Each wake is appended to runs/<id>.wakes (time, task id, reasons, the notice file's offset), so
 a resumed run neither repeats the settles it reported nor forgets its recent wakes.
 
+A wake has told the primus something only once its task ends well (issue 39). Each step reads how the wakes
+sent so far ended (`wake_states`). One that ended failed, canceled or rejected goes again: its settles are
+unreported once more, and the next wake repeats its reasons (a fired wait, an operator's answer) and its
+note. That next wake goes when something else fires, or `batch_s` after the last one, so a primus that fails
+every time is held by the wake cap. How a wake ended is a second line in runs/<id>.wakes, for a resumed run.
+
 The wake cap: more than `max_wakes_per_hour` wakes in a rolling hour stops further wakes for the rest of
 this `ergon run`. It is logged as an error, printed, written to runs/<id>.escalation and sent through ask_command
 (the Asks helper below). A capped run then goes quiet and exits 75 as any quiet run does.
@@ -76,6 +82,8 @@ PR_FAILS_TO_REPORT = 2  # failed reads of a watched PR in a row before the primu
 UPDATED_SLACK_S = 2.0  # a PR's updatedAt this close before the wait was set still counts as after it (issue 133)
 ANSWER_CHARS = 4000  # how much of an answer a wake carries
 SETTLE_STATES = frozenset({"completed", "failed", "canceled", "rejected", "input-required"})
+WAKE_LOST = frozenset({"failed", "canceled", "rejected"})  # a wake that ended so told the primus nothing for sure (issue 39)
+WAKE_READ = frozenset({"completed", "input-required", "auth-required"})
 
 PR_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){"
             "pullRequest(number:$number){headRefOid reviewDecision state merged updatedAt labels(first:100){nodes{name}}}}}")
@@ -132,6 +140,30 @@ def read_wakes(path: Path) -> list[dict[str, Any]]:
         if isinstance(row, dict) and isinstance(row.get("at"), (int, float)):
             out.append(row)
     return out
+
+
+def read_wake_ends(path: Path) -> dict[str, str]:
+    """How the wakes in runs/<id>.wakes ended, as far as an earlier `ergon run` saw: task id -> state."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return {}  # read_wakes has said why
+    out = {}
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("wake") and row.get("ended"):
+            out[str(row["wake"])] = str(row["ended"])
+    return out
+
+
+def _settle_rows(value: Any) -> list[dict[str, Any]]:
+    """The settles a wake row keeps (`told`, `carried`), less anything unreadable."""
+    return [{"task_id": str(c["task_id"]), "state": str(c["state"]), "at": c.get("at")}
+            for c in (value if isinstance(value, list) else [])
+            if isinstance(c, dict) and c.get("task_id") and str(c.get("state")) in SETTLE_STATES]
 
 
 def write_escalation(path: Path, reason: str, at: float) -> None:
@@ -229,13 +261,19 @@ def until_due(wait: dict[str, Any], now: float) -> bool:
 
 def wake_text(reasons: list[str], settles: list[dict[str, Any]], note: str | None,
               open_asks: list[Question] | None = None, carried: int = 0,
-              open_tasks: list[dict[str, Any]] | None = None, standing: bool = False) -> str:
+              open_tasks: list[dict[str, Any]] | None = None, standing: bool = False,
+              again: list[str] | None = None) -> str:
     """The wake's text: what fired, every settle since the last wake, the wait's note, the run's tasks still
     open (so the primus does not send them again, issue 129) and the questions still open (so it does not
     ask them again). `standing`: the wait did not fire and still stands (an answered question, a PR that
-    can't be read), so the primus is told to keep it, not to set it again (issue 140)."""
+    can't be read), so the primus is told to keep it, not to set it again (issue 140). `again`: the wakes
+    that ended before the primus could act on them, whose reasons and settles this one repeats (issue 39)."""
     lines = [("ergon woke you. Your wait still stands; why you were woken: " if standing
               else "ergon woke you. What fired: ") + "; ".join(reasons) + "."]
+    if again:
+        lines += ["", f"This repeats {len(again)} earlier wake(s) that failed or were cancelled before they ended "
+                      f"({', '.join(again)}). You may have acted on part of it: check the open tasks below, inbox and "
+                      "outcome before you send anything again."]
     if note:
         lines += ["", "Your note from when you set the wait:", note]
     lines += ["", f"Settled since your last wake: {len(settles) + carried}" + (":" if settles else ".")]
@@ -535,6 +573,8 @@ class _Sent:
     wait_id: str | None  # the wait it fired, if any
     offset: int
     before: set[str]  # the primus's tasks in the run just before the send
+    note: str | None = None  # the wait's note it gave back
+    again: list[str] = field(default_factory=list)  # the failed wakes it repeats
 
 
 @dataclass
@@ -544,7 +584,8 @@ class Waker:
     running; raise to hold), `dispatch(text) -> task id` (one wake task on the primus), `details(ids)
     -> {id: {"agent", "reply"}}` (for the wake text), `open_tasks() -> [{"task_id", "agent", "state"}]`
     (the run's tasks still open, for the wake text), `wake_ids()` (the primus's tasks under the root, in
-    any state: a new one after a failed send is that wake; raise to hold), `pr_state(ref)` (gh), `offset()` (the notice
+    any state: a new one after a failed send is that wake; raise to hold), `wake_states() -> {id: state}` (the
+    same tasks with their states, to see how a wake ended; None: not watched), `pr_state(ref)` (gh), `offset()` (the notice
     file's read offset, recorded with each wake) and `say(line)` (the run's output)."""
 
     wait_path: Path
@@ -556,6 +597,7 @@ class Waker:
     details: Callable[[list[str]], dict[str, dict[str, Any]]]
     open_tasks: Callable[[], list[dict[str, Any]]] = list
     wake_ids: Callable[[], set[str]] = set
+    wake_states: Callable[[], dict[str, str]] | None = None
     pr_state: Callable[[str], dict[str, Any]] = gh_pr_state
     offset: Callable[[], int] = lambda: 0
     say: Callable[[str], None] = print
@@ -579,6 +621,8 @@ class Waker:
     _pr_notes: list[tuple[str, str]] = field(default_factory=list)  # (ref, broke / readable again), for the next wake
     _unsure: _Sent | None = None  # a send that failed or timed out: cabal may have it (issue 121)
     _unlogged: list[dict[str, Any]] = field(default_factory=list)  # wake rows the log file didn't take yet
+    _told: list[dict[str, Any]] = field(default_factory=list)  # wake rows whose task has not been seen to end
+    _failed: list[dict[str, Any]] = field(default_factory=list)  # wake rows to repeat: they ended in WAKE_LOST
     _log_failed: bool = False
     _ended_wait: str | None = None  # a fired wait whose file couldn't be removed
     _next_pr_poll: float = 0.0
@@ -589,15 +633,28 @@ class Waker:
         """Restore the wakes of an earlier `ergon run` of this run: their times (for the cap and the
         batch), the last one's notice offset, which the caller gives its notice reader so settles
         reported then are not reported again, and the settles that wake carried past its list cap (behind
-        that offset, so read from the row). Returns the offset (0 with no wake)."""
+        that offset, so read from the row). A wake that failed and that no later one repeated is restored
+        to go again, and one not seen to end is watched (issue 39); a row with no `told` is from before that
+        and counts as reported. Returns the offset (0 with no wake)."""
         wakes = read_wakes(self.wakes_path)
         self.wake_times = [float(w["at"]) for w in wakes]
         if wakes:
             self.last_wake_at, self.last_wake_id = float(wakes[-1]["at"]), wakes[-1].get("task_id")
-            carried = [c for c in wakes[-1].get("carried") or []
-                       if isinstance(c, dict) and c.get("task_id") and str(c.get("state")) in SETTLE_STATES]
-            self.unreported = [{"task_id": str(c["task_id"]), "state": str(c["state"]), "at": c.get("at")}
-                               for c in carried] + self.unreported
+            carried = _settle_rows(wakes[-1].get("carried"))
+            self.unreported = carried + self.unreported
+            ends = read_wake_ends(self.wakes_path)
+            repeated = {str(t) for w in wakes for t in w.get("again") or []}
+            for w in reversed(wakes):  # newest first: each failed one's settles go in front of the later ones
+                tid = str(w.get("task_id"))
+                if "told" not in w or tid in repeated:
+                    continue
+                row = {**w, "told": _settle_rows(w["told"])}
+                if ends.get(tid) in WAKE_LOST:
+                    self._failed.insert(0, row)
+                    self.unreported = row["told"] + self.unreported
+                    log.info("wake: %s ended %s before the restart; it goes again", tid, ends[tid])
+                elif tid not in ends:
+                    self._told.insert(0, row)
             if carried:
                 log.info("wake: %d settle(s) carried by the last wake restored", len(carried))
             off = wakes[-1].get("notices_offset")
@@ -611,14 +668,40 @@ class Waker:
                 self.unreported.append({"task_id": str(n["task_id"]), "state": str(n["state"]), "at": n.get("at")})
                 log.debug("wake: settle %s %s recorded for the next wake", n["task_id"], n["state"])
 
+    def _check_wakes(self) -> None:
+        """See how the wakes sent so far ended. One that failed, was cancelled or was rejected told the
+        primus nothing for sure, so what it carried goes back to be told again (issue 39)."""
+        if self.wake_states is None or not self._told:
+            return
+        try:
+            states = self.wake_states()
+        except Exception as e:  # noqa: BLE001 -- can't tell: look again at the next step
+            log.debug("wake: couldn't read how the last wakes ended (%s)", e)
+            return
+        lost = []
+        for row in list(self._told):
+            tid = str(row["task_id"])
+            state = states.get(tid)
+            if state not in WAKE_LOST and state not in WAKE_READ:
+                continue
+            self._told.remove(row)
+            self._unlogged.append({"wake": tid, "ended": state})
+            if state in WAKE_LOST:
+                lost.append(row)
+                log.warning("wake: task %s ended %s; what it told the primus goes again (%d settle(s))",
+                            tid, state, len(row["told"]))
+                self.say(f"ergon: the primus's wake {tid} ended {state}; the next wake repeats what it said")
+        self._failed += lost
+        self.unreported = [s for row in lost for s in row["told"]] + self.unreported
+
     def active(self) -> bool:
-        """Is something left that will wake the primus? An active wait, or settles waiting for the
-        backstop. A capped waker wakes nobody, so it is never active, and a fired wait whose file couldn't
+        """Is something left that will wake the primus? An active wait, a failed wake to repeat, or settles
+        waiting for the backstop. A capped waker wakes nobody, so it is never active, and a fired wait whose file couldn't
         be removed is over."""
         if self.capped:
             return False
         wait = read_wait(self.wait_path)
-        return (bool(self.unreported) or (wait is not None and wait["id"] != self._ended_wait)
+        return (bool(self.unreported) or bool(self._failed) or (wait is not None and wait["id"] != self._ended_wait)
                 or (self.asks is not None and bool(self.asks.open())))
 
     def _reasons(self, wait: dict[str, Any] | None, now: float) -> tuple[list[str], bool]:
@@ -729,6 +812,7 @@ class Waker:
         if now < self._next_step:
             return None
         self._next_step = now + self.watch_s
+        self._check_wakes()
         if self._unlogged:
             self._log_wakes(now)
         if self._unsure is not None:
@@ -749,7 +833,12 @@ class Waker:
                 ask_events = self.asks.step(now)
             except Exception:  # noqa: BLE001 -- a bad question file must not stop the waits
                 log.exception("ask: the step failed; trying again at the next one")
+        if self._failed and wait is None:
+            reasons = []  # only "N settle(s) and you set no wait": the repeat below lists them
         reasons += [e.reason for e in ask_events]
+        repeat = list(self._failed)
+        if repeat and (reasons or now - (self.last_wake_at or 0.0) >= self.batch_s):
+            reasons = list(dict.fromkeys([str(r) for row in repeat for r in row.get("reasons") or []] + reasons))
         if not reasons:
             log.debug("wake: nothing fired (wait %s, %d unreported settle(s))",
                       (wait or {}).get("id"), len(self.unreported))
@@ -803,8 +892,10 @@ class Waker:
             log.warning("wake: couldn't list the run's open tasks (%s)", e)
             still_open = []
         standing = wait is not None and not fired
-        text = wake_text(reasons, list(latest.values()), (wait or {}).get("note") if wait else None, open_asks,
-                         carried, still_open, standing)
+        again = [str(row["task_id"]) for row in repeat]
+        # A wait set since the failed wake is the newer word; else the failed wake's note is given back again.
+        note = wait.get("note") if wait else next((row["note"] for row in reversed(repeat) if row.get("note")), None)
+        text = wake_text(reasons, list(latest.values()), note, open_asks, carried, still_open, standing, again)
         try:
             before = self.wake_ids()
         except Exception as e:  # noqa: BLE001 -- a send that then timed out could not be told from one that never left
@@ -815,7 +906,7 @@ class Waker:
         sent = _Sent(at=now, reasons=reasons, settles=[s for s in self.unreported if s["task_id"] in listed],
                      carry=[s for s in self.unreported if s["task_id"] not in listed], notes=list(self._pr_notes),
                      ask_events=ask_events, wait_id=wait["id"] if fired and wait else None, offset=self.offset(),
-                     before=before)
+                     before=before, note=note, again=again)
         try:
             task_id = self.dispatch(text)
         except Exception as e:  # noqa: BLE001 -- cabal may have taken it all the same (a timeout, say): look first
@@ -853,13 +944,18 @@ class Waker:
         self._pr_notes = [n for n in self._pr_notes if n not in sent.notes]
         if sent.wait_id is not None and self._wait_id == sent.wait_id:
             self._wait_id, self._snapshot, self._pr_fired, self._wait_settled = None, {}, [], set()
+        self._failed = [row for row in self._failed if str(row["task_id"]) not in sent.again]
         ids = list(dict.fromkeys(s["task_id"] for s in sent.settles))
         log.info("woke the primus with task %s: %s (%d settle(s))", task_id, "; ".join(sent.reasons), len(ids))
         self.say(f"ergon: woke the primus with task {task_id}: {'; '.join(sent.reasons)}")
         if sent.carry:
             log.info("wake: %d settle(s) past the list cap carried into the next wake", len(sent.carry))
-        self._unlogged.append({"at": sent.at, "task_id": task_id, "reasons": sent.reasons, "wait_id": sent.wait_id,
-                               "settles": ids, "carried": sent.carry, "notices_offset": sent.offset})
+        row = {"at": sent.at, "task_id": task_id, "reasons": sent.reasons, "wait_id": sent.wait_id,
+               "settles": ids, "told": sent.settles, "note": sent.note, "again": sent.again,
+               "carried": sent.carry, "notices_offset": sent.offset}
+        self._unlogged.append(row)
+        if self.wake_states is not None:
+            self._told.append(row)
         self._log_wakes(sent.at)
         if self.asks is not None and sent.ask_events:
             self.asks.close(sent.ask_events, sent.at)
