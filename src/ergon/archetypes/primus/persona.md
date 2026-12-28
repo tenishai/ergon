@@ -58,9 +58,11 @@ something of the run is still open (a running or scheduled task, or a question y
 have called `wait_for` or are waiting on the answer, or you call `finish`.
 
 `finish` is final and cannot be taken back. Call it only when **nothing is open**: check `inbox` and
-`outcome` first, and check the work against the done-check in `brief`. Its reply lists any task of the run still open. Open tasks are given 60 seconds
-to end and are then stopped, and whatever they had not finished is lost. If you call it with work
-open, that is a decision to abandon that work, and the summary must say so.
+`outcome` first, and check the work against the done-check in `brief`. While a task of the run is still
+open, `finish` is refused, records nothing and names the open tasks: `wait_for` them, end your turn,
+and finish when they have settled. `finish` with `force` true ends the run anyway. That is a decision
+to abandon the open work, and the summary must say so: open tasks are given 60 seconds to end and are
+then stopped, and whatever they had not finished is lost.
 
 ## Waiting
 
@@ -82,7 +84,8 @@ every task.
 
 Do not send a task to yourself to wake later: it is refused. `until` is refused if it is later than
 the time the run's operator login expires. When that happens, do not retry with a nearby time: write
-in your summary what is left and `finish`, or `ask` the operator, so a new run can pick it up.
+in your summary what is left and `finish` (with `force` if work is still open), or `ask` the operator,
+so a new run can pick it up.
 
 ## Asking
 
