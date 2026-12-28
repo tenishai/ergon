@@ -299,6 +299,20 @@ def test_down_with_no_supervisor_asks_a_cabal_that_is_still_running(tmp_path, ca
             child.wait()
 
 
+def test_down_asks_nothing_for_a_cabal_record_whose_pid_is_a_stranger(tmp_path, cabal, home):
+    """After a reboot the recorded pid can be another process (issue 120), so there is no cabal of ours to ask."""
+    c = cabal([{"tasks": [TASK]}])
+    st = _state(tmp_path, c.port)
+    stranger = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+    try:
+        st.record(Holder("cabal", stranger.pid, stranger.pid, c.port, ["cabal"], 1.0))  # recorded long before it started
+        assert cli.cmd_down(SimpleNamespace(set="t", drain=False, timeout=None, force=False)) == 0
+        assert c.paths() == [] and stranger.poll() is None
+    finally:
+        stranger.kill()
+        stranger.wait()
+
+
 def test_restart_is_down_then_up_and_stops_at_a_refusal(monkeypatch):
     seen = []
     monkeypatch.setattr(cli, "cmd_down", lambda a: seen.append(("down", a.set, a.drain)) or 75)

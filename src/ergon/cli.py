@@ -479,9 +479,9 @@ def is_ergon_up(h: Holder) -> bool:
 #: couldn't say whether it is; try again later, or stop anyway with --force.
 EX_TEMPFAIL = 75
 #: Exit 1 when a stop left at least one child running: `ergon down` (and so `ergon restart`, which
-#: then doesn't start) found one still running, either after the live `ergon up`/`ergon run` it
+#: then doesn't start) found one still running, either after the live `ergon up`/`ergon run`/`ergon restart` it
 #: signalled exited, or when stopping the children itself (no live supervisor, or one that
-#: didn't stop in 60s); or `ergon up`/`ergon run` exited with one
+#: didn't stop in 60s); or `ergon up`/`ergon run`/`ergon restart` exited with one
 #: still running after the final stop (a nonzero code of its own is kept).
 EX_STOP_FAILED = 1
 
@@ -614,8 +614,8 @@ def cmd_down(args) -> int:
     holders = state.holders()
     me = next((h for h in holders if h.child == "ergon"), None)
     if me and not is_ergon_up(me):
-        me = None  # stale: never signal a pid we can't show is still our `ergon up` or `ergon run`
-    # With no supervisor (a killed `up` or `run`), the set's cabal and agents can still be working: ask
+        me = None  # stale: never signal a pid we can't show is still our `ergon up`, `ergon run` or `ergon restart`
+    # With no supervisor (a killed `up`, `run` or `restart`), the set's cabal and agents can still be working: ask
     # that cabal too (issue 14). One that is gone, or can't be shown to be ours, has nothing to ask.
     if me or any(h.child == "cabal" and _group_alive(h.pgid, h.pid) and child_is_ours(h) for h in holders):
         refused = guard_running_work(state, drain=getattr(args, "drain", False),
@@ -639,7 +639,7 @@ def cmd_down(args) -> int:
             print(f"ergon: {args.set} stopped")
             return 0
         print(f"ergon: ergon pid {me.pid} didn't stop in 60s; stopping its children directly", file=sys.stderr)
-    # No live ergon, or one that didn't stop in 60s: stop the children directly (those a killed `up` or `run` left behind).
+    # No live ergon, or one that didn't stop in 60s: stop the children directly (those a killed `up`, `run` or `restart` left behind).
     failed = 0
     for h in sorted((h for h in holders if h.child != "ergon"), key=lambda h: h.started_at, reverse=True):
         ours = child_is_ours(h)
