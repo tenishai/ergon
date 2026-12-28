@@ -10,7 +10,7 @@ export ERGON_HOME="$work/ergon-home"
 
 # Issue 11's install line, literally: uv tool install, into a throwaway tool dir.
 export UV_TOOL_DIR="$work/tools" UV_TOOL_BIN_DIR="$work/bin"
-uv tool install -q --python 3.12 "$here"
+uv tool install -q --python "${UP_SMOKE_PYTHON:-3.12}" "$here"
 ergon="$work/bin/ergon"
 
 # No model key may reach the lab; prove it by setting one in ergon's own environment.
