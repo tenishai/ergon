@@ -514,7 +514,7 @@ class Ledger:
 
         "Since" is read from cabal: the latest start (`created_at`) among the settled tasks on
         the primus other than the root (each wake is a task on the primus), so the server
-        holds nothing. A wake that failed or was cancelled doesn't count: the primus may never have
+        holds nothing. A wake that failed, was cancelled or was rejected doesn't count: the primus may never have
         read what it listed (issue 39). It is the previous wake's start, not its end, so a result that settled
         during that wake, after its `inbox` call, is still listed in the next wake. The price
         is that an item can appear twice (in the wake it settled in, if the call came later,
@@ -790,7 +790,7 @@ _TOOLS: list[dict[str, Any]] = [
                              "prs": {"type": "array", "items": _S, "description": "owner/repo#123"}, "note": _S}, ["until"])},
     {"name": "outcome", "description": "A task's state and whole reply, read from cabal (the inbox cuts replies). task_id may be a unique prefix of at least 6 characters; the answer carries the full id.",
      "inputSchema": _schema({"task_id": _S}, ["task_id"])},
-    {"name": "inbox", "description": "The run's tasks that settled or wait for input since your last wake, oldest first: task_id, target, state, the first 300 characters of the reply, reply_chars (its whole length) and updated_at. At most 50 come back; `more` counts the rest. outcome has a whole reply.",
+    {"name": "inbox", "description": "The run's tasks that settled or wait for input since your last wake (one that failed, was cancelled or was rejected doesn't count), oldest first: task_id, target, state, the first 300 characters of the reply, reply_chars (its whole length) and updated_at. At most 50 come back; `more` counts the rest. outcome has a whole reply.",
      "inputSchema": _schema({}, [])},
     {"name": "answer", "description": "Answer a task that stopped input-required; it goes back in the queue.",
      "inputSchema": _schema({"task_id": _S, "text": _S}, ["task_id", "text"])},

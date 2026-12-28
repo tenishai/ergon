@@ -21,8 +21,9 @@ new call replaces it), and ends its turn. `ergon run`'s loop owns everything aft
 A wake is ONE task on the primus (`cabal_parent_task` = the root, `ergon_kind: wake`), sent only while
 nothing of the primus is running. Its text says what fired, lists every settle since the last wake (task
 id, agent, state, the first 300 characters of the reply) and gives back the wait's note. A wait that fired
-is cleared. Each wake is appended to runs/<id>.wakes (time, task id, reasons, the notice file's offset), so
-a resumed run neither repeats the settles it reported nor forgets its recent wakes.
+is cleared. Each wake is appended to runs/<id>.wakes: time, task id, reasons, the wait it fired and its note,
+the settles it told (`settles` their ids, `told` the whole rows), the ones carried to the next wake, the failed
+wakes it repeats (`again`) and the notice file's offset. So a resumed run neither repeats the settles it reported nor forgets its recent wakes.
 
 A wake has told the primus something only once its task ends well (issue 39). Each step reads how the wakes
 sent so far ended (`wake_states`). One that ended failed, canceled or rejected goes again: its settles are
@@ -83,7 +84,7 @@ UPDATED_SLACK_S = 2.0  # a PR's updatedAt this close before the wait was set sti
 ANSWER_CHARS = 4000  # how much of an answer a wake carries
 SETTLE_STATES = frozenset({"completed", "failed", "canceled", "rejected", "input-required"})
 WAKE_LOST = frozenset({"failed", "canceled", "rejected"})  # a wake that ended so told the primus nothing for sure (issue 39)
-WAKE_READ = frozenset({"completed", "input-required", "auth-required"})
+WAKE_READ = frozenset({"completed", "input-required"})
 
 PR_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){"
             "pullRequest(number:$number){headRefOid reviewDecision state merged updatedAt labels(first:100){nodes{name}}}}}")
