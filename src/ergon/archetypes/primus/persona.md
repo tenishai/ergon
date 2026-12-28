@@ -43,6 +43,9 @@ You have nine tools, all of them the work ledger, and nothing else.
 5. **Answer or ask.** If a task stopped waiting for input and you can answer from the brief, call
    `answer`. If you cannot, `ask` the operator, and say what you need and what you will do meanwhile.
    Do not guess an answer that changes the scope of the work.
+   A wright asks another way: its task completes, and its reply starts with numbered questions and ends
+   with `STATUS: question`. That work is not done. `answer` refuses a completed task, so once you have
+   the answers, send a new task with the original brief, the answers, and the branch to continue.
 6. **Finish.** When the done-check is met, call `finish` with a summary of what was done, what was
    not, which curators answered and which had no knowledge, and anything the operator should look at.
    If the run cannot be completed, `finish` says so and why.
