@@ -812,11 +812,13 @@ def make_waker(suite, state: StateDir, brief: Brief, record: dict[str, Any], rec
                 for r in body.get("open") or []
                 if isinstance(r, dict) and r.get("task_id") and r.get("agent") != brief.agent]
 
-    def wake_ids() -> set[str]:
-        """The primus's tasks under the root, in any state. cabal writes a task's row before it answers the
-        dispatch, so a wake whose send timed out shows here (issue 121). Raises work.Unknown."""
+    def wake_states() -> dict[str, str]:
+        """The primus's tasks under the root and their states: how each wake ended (issue 39). cabal writes
+        a task's row before it answers the dispatch, so a wake whose send timed out shows here too (issue
+        121). Raises work.Unknown."""
         body = watch.tree(state, root_id)
-        return {str(r["task_id"]) for r in [*(body.get("descendants") or []), *(body.get("open") or [])]
+        return {str(r["task_id"]): str(r.get("state") or "")
+                for r in [*(body.get("open") or []), *(body.get("descendants") or [])]
                 if isinstance(r, dict) and r.get("task_id") and r.get("agent") == brief.agent}
 
     def dispatch(text: str) -> str:
@@ -829,7 +831,7 @@ def make_waker(suite, state: StateDir, brief: Brief, record: dict[str, Any], rec
         wait_path=waits_file_for(record_path), wakes_path=record_path.with_suffix(".wakes"),
         escalation_path=record_path.with_suffix(".escalation"), now=watch.now,
         busy=lambda: watch.busy(state, brief.agent), dispatch=dispatch, details=details, open_tasks=open_tasks,
-        wake_ids=wake_ids,
+        wake_ids=lambda: set(wake_states()), wake_states=wake_states,
         pr_state=watch.pr_state, offset=lambda: notices.offset, say=lambda line: print(line, flush=True),
         watch_s=watch.watch_s, pr_poll_s=watch.pr_poll_s, batch_s=watch.batch_s,
         max_wakes_per_hour=watch.max_wakes_per_hour)

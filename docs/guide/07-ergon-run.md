@@ -56,7 +56,8 @@ While a job waits, no model runs. Every task the primus creates reports its end 
 the primus. ergon's loop checks every 30 s: when what the primus is waiting for happens (a task
 settles, a PR changes, the time comes, a question is answered), it sends the primus **one** wake
 task listing everything that happened. Without a declared wait, settles still wake it, at most
-once every 5 minutes. More than 12 wakes in an hour stops the wakes and tells you.
+once every 5 minutes. A wake that fails (a model error, say) is repeated in the next one, so nothing it
+reported is lost. More than 12 wakes in an hour stops the wakes and tells you.
 
 ## Questions
 
