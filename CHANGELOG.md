@@ -5,6 +5,12 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ## Unreleased
 
+### Added
+
+- **The primus hears when a review ends, however it ends.** In an `ergon run`, a review that Constance or Temperance stopped is not
+  posted on GitHub, so the primus waited until its time limit. Waiting on a pull request now ends when its review does, and a new
+  tool, `review`, gives the primus the findings to hand to a wright.
+
 ### Changed
 
 - **The primus can't end a run by accident while work is open.** `finish` is refused and records nothing while a task of the

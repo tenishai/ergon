@@ -11,7 +11,8 @@ new call replaces it), and ends its turn. `ergon run`'s loop owns everything aft
   ones already settled when the wait was set, and ones an earlier wake reported), a pull request's head,
   review decision, labels or state changed from the snapshot taken at the first look, or GitHub shows it
   updated between the wait being set and that look (one `gh api graphql` per pull request every
-  `pr_poll_s`), or `until` passed;
+  `pr_poll_s`), or cabal's newest review of a watched pull request ended (read at the same poll, issue
+  28), or `until` passed;
 - a watched pull request that can't be read (PR_FAILS_TO_REPORT failed reads in a row) wakes the primus
   once, and once more when a read works again, without firing the wait (issue 140); the state carries
   over to a new wait that watches the same ref, so setting the wait again does not repeat the notice;
@@ -63,6 +64,7 @@ from .asks import (
     read_answers,
     read_asks,
 )
+from .scrub import scrub
 
 log = logging.getLogger(__name__)
 
@@ -82,8 +84,12 @@ OPEN_CHARS = 120  # how much of each still-open question a wake lists
 PR_FAILS_TO_REPORT = 2  # failed reads of a watched PR in a row before the primus hears (issue 140)
 UPDATED_SLACK_S = 2.0  # a PR's updatedAt this close before the wait was set still counts as after it (issue 133)
 ANSWER_CHARS = 4000  # how much of an answer a wake carries
+#: The states a cabal review run ends in and stays in until someone acts. `merged` is left out: GitHub shows it.
+REVIEW_ENDED = frozenset({"approved", "changes", "stopped", "failed", "unmerged", "canceled"})
+REVIEW_REASON_CHARS = 300
 SETTLE_STATES = frozenset({"completed", "failed", "canceled", "rejected", "input-required"})
 WAKE_LOST = frozenset({"failed", "canceled", "rejected"})  # a wake that ended so told the primus nothing for sure (issue 39)
+NO_WAIT = " task settle(s) and you set no wait"  # the backstop's reason, after the count
 WAKE_READ = frozenset({"completed", "input-required"})
 
 PR_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){"
@@ -237,6 +243,32 @@ def pr_changes(ref: str, before: dict[str, Any], now: dict[str, Any]) -> list[st
         out.append(f"{ref}: {'merged' if now.get('merged') else now.get('state')} (was "
                    f"{'merged' if before.get('merged') else before.get('state')})")
     return out
+
+
+def newest_reviews(runs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """cabal's newest review run of each pull request, by `owner/repo#n` in lower case. `runs` is newest first."""
+    out: dict[str, dict[str, Any]] = {}
+    for r in runs:
+        out.setdefault(f"{r.get('repo')}#{r.get('pr')}".lower(), r)
+    return out
+
+
+def review_text(ref: str, run: dict[str, Any]) -> str:
+    """How cabal's review of a PR ended, in one line."""
+    why = " ".join(scrub(str(run.get("reason") or "")).split())[:REVIEW_REASON_CHARS]
+    return (f"{ref}: cabal's review round {run.get('round')} at {str(run.get('sha'))[:12]} ended {run.get('state')}"
+            + (f": {why}" if why else "") + " (read it with review)")
+
+
+def _ended_after(run: dict[str, Any], ts: Any) -> bool:
+    """Did the run last move after `ts` (epoch seconds)? cabal's times are UTC, naive ones too."""
+    if not isinstance(ts, (int, float)) or isinstance(ts, bool):
+        return False
+    try:
+        at = datetime.fromisoformat(str(run.get("updated_at")))
+    except ValueError:
+        return False
+    return (at if at.tzinfo else at.replace(tzinfo=UTC)).timestamp() > ts - UPDATED_SLACK_S
 
 
 # --- matching -----------------------------------------------------------------------------------
@@ -586,7 +618,8 @@ class Waker:
     -> {id: {"agent", "reply"}}` (for the wake text), `open_tasks() -> [{"task_id", "agent", "state"}]`
     (the run's tasks still open, for the wake text), `wake_ids()` (the primus's tasks under the root, in
     any state: a new one after a failed send is that wake; raise to hold), `wake_states() -> {id: state}` (the
-    same tasks with their states, to see how a wake ended; None: not watched), `pr_state(ref)` (gh), `offset()` (the notice
+    same tasks with their states, to see how a wake ended; None: not watched), `pr_state(ref)` (gh), `reviews()`
+    (cabal's review runs, newest first), `offset()` (the notice
     file's read offset, recorded with each wake) and `say(line)` (the run's output)."""
 
     wait_path: Path
@@ -600,6 +633,7 @@ class Waker:
     wake_ids: Callable[[], set[str]] = set
     wake_states: Callable[[], dict[str, str]] | None = None
     pr_state: Callable[[str], dict[str, Any]] = gh_pr_state
+    reviews: Callable[[], list[dict[str, Any]]] = list
     offset: Callable[[], int] = lambda: 0
     say: Callable[[str], None] = print
     watch_s: float = WATCH_S
@@ -615,6 +649,7 @@ class Waker:
     _wait_id: str | None = None
     _wait_settled: set[str] = field(default_factory=set)  # the active wait's tasks seen settled since it was set
     _snapshot: dict[str, dict[str, Any]] = field(default_factory=dict)
+    _review_seen: dict[str, tuple[Any, ...] | None] = field(default_factory=dict)  # ref -> its newest run at the last look
     _pr_fired: list[str] = field(default_factory=list)
     _pr_broken: dict[str, str] = field(default_factory=dict)  # the wait's PRs whose reads fail now: ref -> why
     _pr_dead: set[str] = field(default_factory=set)  # refs that can never be read (not owner/repo#n)
@@ -712,7 +747,7 @@ class Waker:
                 self._started_at = now
             since = self.last_wake_at if self.last_wake_at is not None else self._started_at
             if self.unreported and now - since >= self.batch_s:
-                return [f"{len(self.unreported)} task settle(s) and you set no wait"], False
+                return [f"{len(self.unreported)}{NO_WAIT}"], False
             if self.unreported:
                 log.debug("wake: %d settle(s) and no wait; the batch is due in %.0fs",
                           len(self.unreported), self.batch_s - (now - since))
@@ -721,6 +756,7 @@ class Waker:
             log.debug("wake: a new wait %s (tasks %s, prs %s, until %s)", wait["id"], wait.get("tasks"),
                       wait.get("prs"), wait.get("until"))
             self._wait_id, self._snapshot, self._pr_fired, self._next_pr_poll = wait["id"], {}, [], 0.0
+            self._review_seen = {}
             # A wait set again on a ref that still can't be read must not hear it again (issue 140).
             kept = {str(p) for p in wait.get("prs") or []}
             self._pr_broken = {r: w for r, w in self._pr_broken.items() if r in kept}
@@ -762,6 +798,7 @@ class Waker:
                                               "the wait (read it to see what changed)")
                 else:
                     self._pr_fired += pr_changes(ref, self._snapshot[ref], state)
+            self._pr_fired += self._review_ends(prs, wait.get("set_at"))
         reasons += self._pr_fired
         if until_due(wait, now):
             reasons.append(f"your until time {wait.get('until')} came"
@@ -769,6 +806,29 @@ class Waker:
         fired = bool(reasons)
         # A PR that breaks or recovers wakes the primus without ending the wait, like an answered question.
         return reasons + [n for _, n in self._pr_notes], fired
+
+    def _review_ends(self, prs: list[str], set_at: Any) -> list[str]:
+        """The watched PRs whose cabal review ended since the last look, one line each. Only an approval or
+        a request for changes reaches GitHub; a review a pre-pass seat stopped, or one that failed, changes
+        nothing there, so the wait would sit until its `until` (issue 28)."""
+        try:
+            newest = newest_reviews(self.reviews())
+        except Exception as e:  # noqa: BLE001 -- GitHub is still watched; look again at the next poll
+            log.warning("wake: couldn't read cabal's review runs (%s); will look again", e)
+            return []
+        out = []
+        for ref in prs:
+            run = newest.get(ref.lower())
+            key = (run.get("id"), run.get("state"), run.get("version")) if run else None
+            first = ref not in self._review_seen
+            before = self._review_seen.get(ref)
+            self._review_seen[ref] = key
+            if run is None or run.get("state") not in REVIEW_ENDED:
+                continue
+            # At the first look, one that ended before the wait was set is what the primus already knew.
+            if _ended_after(run, set_at) if first else key != before:
+                out.append(review_text(ref, run))
+        return out
 
     def _pr_unreadable(self, ref: str, e: Exception, now: float) -> None:
         """A failed read of a watched PR. The primus hears once when a ref starts failing and once when
@@ -839,7 +899,10 @@ class Waker:
         reasons += [e.reason for e in ask_events]
         repeat = list(self._failed)
         if repeat and (reasons or now - (self.last_wake_at or 0.0) >= self.batch_s):
-            reasons = list(dict.fromkeys([str(r) for row in repeat for r in row.get("reasons") or []] + reasons))
+            told = [str(r) for row in repeat for r in row.get("reasons") or []]
+            if wait is None and any(r.endswith(NO_WAIT) for r in told):  # count the settles that came since too
+                told = [f"{len(self.unreported)}{NO_WAIT}"] + [r for r in told if not r.endswith(NO_WAIT)]
+            reasons = list(dict.fromkeys(told + reasons))
         if not reasons:
             log.debug("wake: nothing fired (wait %s, %d unreported settle(s))",
                       (wait or {}).get("id"), len(self.unreported))

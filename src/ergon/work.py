@@ -100,6 +100,12 @@ def input_required(state: StateDir, limit: int = 200) -> list[dict[str, Any]]:
     return rows
 
 
+def reviews(state: StateDir, limit: int = 200) -> list[dict[str, Any]]:
+    """cabal's GET /reviews: the set's review runs of pull requests, newest first (cabal 0.9.0)."""
+    body = _call(state, "GET", f"/reviews?limit={limit}", what="review runs (GET /reviews)")
+    return [r for r in body.get("runs") or [] if isinstance(r, dict)]
+
+
 def operator_subject(state: StateDir) -> str | None:
     """The `sub` of the operator login in the set's cabal home: what cabal records as the caller of
     everything the primus's ledger tools dispatch (they use this same token). None if unreadable."""

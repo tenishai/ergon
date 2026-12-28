@@ -801,6 +801,7 @@ def test_what_a_failed_wake_told_goes_again_after_the_batch(tmp_path, state):
     text = rig.sent[1]
     assert "task a settled" in text and "then review a" in text and "- a on agent-a: completed: reply of a" in text
     assert "repeats 1 earlier wake(s)" in text and "wake-1" in text
+    assert "you set no wait" not in text, "its own reasons say why"
     rig.states["wake-2"] = "completed"
     assert rig.step(advance=600) is None and not rig.waker.active() and len(rig.sent) == 2
 
@@ -899,3 +900,119 @@ def test_a_wake_row_from_before_this_counts_as_reported(tmp_path):
     rig.states["old"] = "failed"
     assert rig.waker.load() == 7
     assert rig.step(advance=600) is None and not rig.waker.active()
+
+
+def test_a_repeated_wake_counts_the_settles_that_came_since(tmp_path):
+    rig = failing_rig(tmp_path)
+    rig.step()
+    rig.settle("a")
+    assert rig.step(advance=300) == "wake-1" and "1 task settle(s) and you set no wait" in rig.sent[0]
+    rig.states["wake-1"] = "failed"
+    rig.settle("b")
+    rig.settle("c")
+    assert rig.step(advance=300) == "wake-2"
+    assert "3 task settle(s) and you set no wait" in rig.sent[1] and "1 task settle(s)" not in rig.sent[1]
+
+
+# --- cabal's review of a watched PR (issue 28) ----------------------------------------------------
+
+REF = "o/r#1"
+
+
+def review_run(clock, state="stopped", age=0.0, **over):
+    """cabal's run row; `updated_at` is naive UTC, as cabal gives it."""
+    at = datetime.fromtimestamp(clock.t - age, UTC).replace(tzinfo=None).isoformat()
+    return {"id": "r2", "repo": "o/r", "pr": 1, "sha": "abcdef0123456789", "round": 2, "state": state,
+            "reason": "constance found 1 wrong", "version": 3, "updated_at": at, **over}
+
+
+def review_rig(tmp_path, runs, **wait):
+    rig = Rig(tmp_path)
+    rig.runs = runs(rig.clock) if callable(runs) else runs
+    rig.waker.reviews = lambda: list(rig.runs)
+    rig.prs[REF] = {"head": "aaa", "review": None, "labels": [], "state": "OPEN", "merged": False}
+    rig.wait(prs=[wait.pop("ref", REF)], set_at=rig.clock.t, note="PR 1 is in review", **wait)
+    return rig
+
+
+@pytest.mark.parametrize("state", ["stopped", "failed", "changes", "approved", "unmerged", "canceled"])
+def test_a_review_that_ends_fires_the_wait_though_github_shows_nothing(tmp_path, state):
+    rig = review_rig(tmp_path, lambda c: [review_run(c, "running", version=2)])
+    assert rig.step() is None
+    rig.runs = [review_run(rig.clock, state)]
+    assert rig.step(advance=120) == "wake-1"
+    assert f"{REF}: cabal's review round 2 at abcdef012345 ended {state}: constance found 1 wrong" in rig.sent[0]
+    assert "PR 1 is in review" in rig.sent[0] and not (tmp_path / "r.waits").exists()
+
+
+@pytest.mark.parametrize("state", ["queued", "running", "merging", "merged"])
+def test_a_review_still_open_or_merged_does_not_fire(tmp_path, state):
+    rig = review_rig(tmp_path, [])
+    assert rig.step() is None
+    rig.runs = [review_run(rig.clock, state)]
+    assert rig.step(advance=120) is None
+
+
+def test_a_review_that_ended_before_the_wait_does_not_fire_until_the_next_one_ends(tmp_path):
+    rig = review_rig(tmp_path, lambda c: [review_run(c, age=60)])
+    assert rig.step() is None and rig.step(advance=120) is None
+    old = rig.runs[0]
+    rig.runs = [review_run(rig.clock, "running", id="r3", round=3, version=1), old]
+    assert rig.step(advance=120) is None, "an older run of the same PR says nothing"
+    rig.runs = [review_run(rig.clock, "approved", id="r3", round=3, reason=""), old]
+    assert rig.step(advance=120) == "wake-1" and "round 3 at abcdef012345 ended approved (read" in rig.sent[0]
+
+
+def test_a_review_that_ended_between_the_wait_and_the_first_look_fires(tmp_path):
+    rig = review_rig(tmp_path, [], ref="O/R#1")  # GitHub names ignore case
+    rig.prs["O/R#1"] = rig.prs[REF]
+    rig.clock.t += 5
+    rig.runs = [review_run(rig.clock)]
+    assert rig.step() == "wake-1" and "ended stopped" in rig.sent[0]
+
+
+def test_another_prs_review_does_not_fire(tmp_path):
+    rig = review_rig(tmp_path, [])
+    assert rig.step() is None
+    rig.runs = [review_run(rig.clock, pr=11), review_run(rig.clock, repo="o/r2")]
+    assert rig.step(advance=120) is None
+
+
+def test_reviews_that_cant_be_read_leave_github_watched_and_are_read_again(tmp_path):
+    rig = review_rig(tmp_path, [])
+    good = rig.waker.reviews
+
+    def down():
+        raise RuntimeError("cabal down")
+
+    rig.waker.reviews = down
+    assert rig.step() is None
+    rig.waker.reviews = good
+    rig.runs = [review_run(rig.clock)]
+    assert rig.step(advance=120) == "wake-1", "it ended after the wait was set, so the first good look fires"
+
+
+def test_a_secret_in_a_reviews_reason_is_hidden(tmp_path):
+    secret = "ghp_" + "a1B2" * 9
+    rig = review_rig(tmp_path, [])
+    rig.step()
+    rig.runs = [review_run(rig.clock, "failed", reason=f"push failed: {secret}")]
+    assert rig.step(advance=120) == "wake-1" and secret not in rig.sent[0] and "[hidden]" in rig.sent[0]
+
+
+def test_a_review_that_ended_between_two_waits_does_not_fire_the_second(tmp_path):
+    rig = review_rig(tmp_path, lambda c: [review_run(c, "running", version=2)], tasks=["a"])
+    assert rig.step() is None
+    rig.settle("a")
+    assert rig.step() == "wake-1"
+    rig.runs = [review_run(rig.clock)]
+    rig.clock.t += 60
+    rig.wait(id="w2", prs=[REF], set_at=rig.clock.t)
+    assert rig.step(advance=120) is None, "its persona has it call `review` before it waits"
+
+
+def test_two_reviews_that_end_the_same_way_both_count(tmp_path):
+    rig = review_rig(tmp_path, lambda c: [review_run(c, age=60)])
+    assert rig.step() is None
+    rig.runs = [review_run(rig.clock, id="r3", round=3), *rig.runs]  # it began and ended between two polls
+    assert rig.step(advance=120) == "wake-1" and "round 3 at" in rig.sent[0]

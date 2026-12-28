@@ -42,8 +42,8 @@ arguments the model controls:
 Waiting is code, not model (issue 116). Every task `create_task` sends subscribes cabal's command target
 `cabal:command/ergon-run` (the `[notify.commands]` entry `ergon run` writes), so a settle appends a line
 to runs/<run id>.notices and starts no model. The primus says what it waits for with `wait_for` (task
-settles, pull request changes, a ceiling time) and ends its turn; `ergon run`'s loop watches the notices,
-GitHub and the clock, and wakes the primus with one task that says what changed.
+settles, pull request changes and the end of their reviews, a ceiling time) and ends its turn; `ergon run`'s
+loop watches the notices, GitHub, cabal's reviews and the clock, and wakes the primus with one task that says what changed.
 
 The run's budget is not this server's: `ergon run` puts it on the root (`cabal_root_budget`) and
 cabal's meter refuses model calls once the tree's measured spend reaches it. A task's own `budget`
@@ -91,6 +91,7 @@ from .asks import (
     same_question,
 )
 from .cabal_client import Cabal, CabalError
+from .scrub import scrub
 
 PROTOCOL_VERSION = "2025-03-26"
 A2A_HEADERS = {"A2A-Version": "1.0"}
@@ -114,6 +115,7 @@ STATE_NAMES = {
     "TASK_STATE_AUTH_REQUIRED": "auth-required",
 }
 REPLY_MAX = 4000
+REVIEW_REPLY_MAX = 12000  # a review seat's reply in `review`: its findings go to a worker, so cut later
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 LIST_LIMIT = 200
@@ -234,11 +236,11 @@ def _state(task: dict[str, Any]) -> str:
     return STATE_NAMES.get(raw, raw or "unknown")
 
 
-def _reply(task: dict[str, Any]) -> str:
-    """The text of the task's status message, cut to REPLY_MAX."""
+def _reply(task: dict[str, Any], limit: int = REPLY_MAX) -> str:
+    """The text of the task's status message, cut to `limit`."""
     parts = ((task.get("status") or {}).get("message") or {}).get("parts") or []
     text = "\n".join(str(p["text"]) for p in parts if isinstance(p, dict) and p.get("text"))
-    return text if len(text) <= REPLY_MAX else text[:REPLY_MAX] + "...[cut]"
+    return text if len(text) <= limit else text[:limit] + "...[cut]"
 
 
 def when(value: Any) -> datetime:
@@ -509,6 +511,33 @@ class Ledger:
         _, task = self._in_run(full)
         return {"task_id": full, "state": _state(task), "reply": _reply(task)}
 
+    def review(self, pr: str) -> dict[str, Any]:
+        """cabal's newest review run of a pull request, with each seat's reply (issue 28). A review stopped by
+        a pre-pass seat never reaches GitHub, so this is the only place the primus can read why."""
+        if not isinstance(pr, str) or not PR_RE.match(pr):
+            raise ToolError(f"{pr!r} is not a pull request; write it as owner/repo#123")
+        runs = self._admin("/reviews", limit=LIST_LIMIT).get("runs") or []
+        run = next((r for r in runs if isinstance(r, dict) and f"{r.get('repo')}#{r.get('pr')}".lower() == pr.lower()), None)
+        if run is None:
+            return {"pr": pr, "state": None, "next": "cabal has no review of this pull request among its latest "
+                                                     f"{LIST_LIMIT}. One starts when the review label is put on it."}
+        seats = []
+        for step in run.get("steps") or []:
+            outcome = step.get("outcome") if isinstance(step.get("outcome"), dict) else {}
+            seat = {"seat": step.get("seat"), "state": step.get("state"),
+                    **{k: outcome[k] for k in ("wrong", "risky", "verdict") if outcome.get(k) is not None}}
+            if outcome.get("last_error"):
+                seat["error"] = scrub(str(outcome["last_error"]))[:INBOX_REPLY_CHARS]
+            if step.get("task_id"):
+                try:
+                    task_id = str(step["task_id"])
+                    seat["reply"] = _reply(self._get_task(self._target_of(task_id), task_id), REVIEW_REPLY_MAX)
+                except ToolError as exc:
+                    seat["reply"] = f"(unreadable: {exc})"
+            seats.append(seat)
+        return {"pr": pr, "state": run.get("state"), "reason": scrub(str(run.get("reason") or "")), "round": run.get("round"),
+                "sha": run.get("sha"), "updated_at": run.get("updated_at"), "seats": seats}
+
     def inbox(self) -> dict[str, Any]:
         """The run's tasks that settled since the previous wake began, plus any still
         `input-required`, oldest first.
@@ -603,7 +632,7 @@ class Ledger:
     def wait_for(self, until: str, tasks: list[str] | None = None, mode: str = "any",
                  prs: list[str] | None = None, note: str = "") -> dict[str, Any]:
         """Declare what the primus waits for, then it ends its turn (issue 116). ergon's run loop
-        (code, no model) watches the run's settle notices, the pull requests and the clock, and wakes
+        (code, no model) watches the run's settle notices, the pull requests, cabal's reviews of them and the clock, and wakes
         the primus once when the wait fires; the wait is then cleared. A new call replaces the active
         wait. Written atomically to runs/<run id>.waits, one JSON line.
 
@@ -611,7 +640,8 @@ class Ledger:
         cabal now); a wait already met is refused, since the answer is readable now with `outcome`.
         The pull requests' snapshot (head, review decision, labels, state) is taken by `ergon run`,
         which owns `gh`, at its first look after the wait is written; if GitHub shows the pull request
-        updated after the wait was set but before that look, the wait fires then (issue 125).
+        updated after the wait was set but before that look, the wait fires then (issue 125). It also
+        fires when cabal's newest review of one of them ends (issue 28); `review` reads it.
         PR 2 seam: `answer` (wake on the operator's or the legatus's answer) joins these fields."""
         until_text, until_at = self._check_time(until, "until")
         if until_at <= datetime.now(UTC):
@@ -804,11 +834,13 @@ _S = {"type": "string"}
 _TOOLS: list[dict[str, Any]] = [
     {"name": "create_task", "description": "Dispatch a brief to an agent or group:<name>, detached. Returns the task id. When it settles, ergon records it (no model runs) and reports it in your next wake; to be woken by it, name it in wait_for. budget is this task's allowance, a label: the run as a whole is held to its budget by cabal's meter, by measured spend, and a run whose budget is spent has its model calls refused. not_before (ISO 8601 with a UTC offset, e.g. 2026-12-08T17:00:00-05:00) holds the task until then (a build window, say); a held task counts as open, so the run waits for it. Refused if it is after this run's login expires. A task to yourself, or to a group whose first member is you, is refused, with or without not_before: to wait, use wait_for.",
      "inputSchema": _schema({"agent_or_group": _S, "brief": _S, "budget": {"type": "integer"}, "not_before": _S}, ["agent_or_group", "brief"])},
-    {"name": "wait_for", "description": "Say what you wait for, then end your turn: nothing runs while you wait, and ergon wakes you once, when the wait fires, with what changed, every task that settled since your last wake, and your note. It fires when the tasks settle (mode any: one of them; all: every one), when a pull request's head commit, review decision, labels or state change from what they are now (a pull request GitHub updated after you set the wait but before ergon first looks at it, which can be minutes or, across a restart, longer, wakes you too, comments included), or at until, whichever comes first. until is required (ISO 8601 with a UTC offset; not after this run's login expires) and is also a plain clock wake. note is your own text, given back in the wake: put the brief's key points and where you stand in it. A new call replaces the earlier wait; a fired wait is cleared, so call it again before you end a later turn. Some wakes don't fire the wait (an answered question, or a watched pull request ergon can't read or can read again): the wake says your wait still stands, so end your turn to keep it. With no wait, a batch of settled tasks still wakes you, at most every few minutes.",
+    {"name": "wait_for", "description": "Say what you wait for, then end your turn: nothing runs while you wait, and ergon wakes you once, when the wait fires, with what changed, every task that settled since your last wake, and your note. It fires when the tasks settle (mode any: one of them; all: every one), when a pull request's head commit, review decision, labels or state change from what they are now (a pull request GitHub updated after you set the wait but before ergon first looks at it, which can be minutes or, across a restart, longer, wakes you too, comments included), when cabal's review of a pull request you named ends (stopped, failed, changes, approved, unmerged or canceled; read it with review; one that ended before this call doesn't fire it, so call review first), or at until, whichever comes first. until is required (ISO 8601 with a UTC offset; not after this run's login expires) and is also a plain clock wake. note is your own text, given back in the wake: put the brief's key points and where you stand in it. A new call replaces the earlier wait; a fired wait is cleared, so call it again before you end a later turn. Some wakes don't fire the wait (an answered question, or a watched pull request ergon can't read or can read again): the wake says your wait still stands, so end your turn to keep it. With no wait, a batch of settled tasks still wakes you, at most every few minutes.",
      "inputSchema": _schema({"until": _S, "tasks": {"type": "array", "items": _S}, "mode": {"type": "string", "enum": ["any", "all"]},
                              "prs": {"type": "array", "items": _S, "description": "owner/repo#123"}, "note": _S}, ["until"])},
     {"name": "outcome", "description": "A task's state and whole reply, read from cabal (the inbox cuts replies). task_id may be a unique prefix of at least 6 characters; the answer carries the full id.",
      "inputSchema": _schema({"task_id": _S}, ["task_id"])},
+    {"name": "review", "description": "cabal's newest review of a pull request: its state (queued, running, approved, changes, stopped, failed, canceled, merging, merged, unmerged), the reason, the round, the commit it read, and each review seat's state and reply with its findings. A review a seat stopped is not posted on GitHub: read it here. A new round needs a new commit and the review label put back on. state is null when cabal has no review of it.",
+     "inputSchema": _schema({"pr": {**_S, "description": "owner/repo#123"}}, ["pr"])},
     {"name": "inbox", "description": "The run's tasks that settled or wait for input since your last wake (one that failed, was cancelled or was rejected doesn't count), oldest first: task_id, target, state, the first 300 characters of the reply, reply_chars (its whole length) and updated_at. At most 50 come back; `more` counts the rest. outcome has a whole reply.",
      "inputSchema": _schema({}, [])},
     {"name": "answer", "description": "Answer a task that stopped input-required; it goes back in the queue.",
