@@ -79,6 +79,17 @@ def test_the_wright_serves_both_engines():
     assert raw["model"]["id"].split(":-")[1] == cc["model"].split(":-")[1]
 
 
+def test_the_wright_and_the_primus_agree_on_how_a_question_is_asked():
+    from ergon.ledger_mcp import REPLY_MAX
+    wright = (ROOT / "wright" / "persona.md").read_text()
+    primus = (ROOT / "primus" / "persona.md").read_text()
+    assert re.findall(r"^    STATUS: (\w+)", wright, re.M) == ["done", "blocked", "question"]
+    assert "`STATUS: question`" in primus
+    # The status is the reply's last line, so the length the wright is held to must fit in what outcome returns.
+    (limit,) = re.findall(r"under ([\d,]+) characters", wright)
+    assert int(limit.replace(",", "")) < REPLY_MAX
+
+
 def test_the_wright_renders_as_a_pod_seat(tmp_path, release, home):  # noqa: F811
     p = wright_set(tmp_path, release, bundle=(ROOT / "wright" / "agent.yaml").read_text())
     for f in ("agent-card.json", "persona.md"):

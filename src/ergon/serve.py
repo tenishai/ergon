@@ -1083,7 +1083,9 @@ def start_work(housed: list[Housed], github: GitHub, worker: str, brief: str, bu
                     "title": _cut(brief.strip().splitlines()[0], TITLE_MAX)}, h.work_log)
     log.info("start_work %s in %s by %s: task %s, budget %d", worker, h.set.name, by, task["id"], budget)
     return {"set": h.set.name, "key": task["id"], "worker": worker, "budget": budget,
-            "note": "started; follow it with get_work. If it stops with a question, reply with answer"}
+            "note": "started; follow it with get_work. If it stops with a question, reply with answer. "
+                    "If it completes and its reply ends with STATUS: question, start a new task with the brief, "
+                    "the answers and the branch to continue"}
 
 
 def answer(housed: list[Housed], github: GitHub, key: str, text: str, set: str | None = None,  # noqa: A002

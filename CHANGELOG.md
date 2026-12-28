@@ -5,6 +5,12 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ## Unreleased
 
+### Changed
+
+- A wright with a question no longer has to guess. It pushes what it can, puts its questions first in its reply and ends with
+  `STATUS: question`. The answers go in a new task that any wright can continue from the branch. Every wright reply now ends
+  with a `STATUS:` line.
+
 ## 0.4.0 (2026-12-25)
 
 ### Changed

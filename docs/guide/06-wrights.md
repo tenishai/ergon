@@ -17,10 +17,19 @@ Its instructions (`persona.md`) tell it to:
 6. Push with a plain `git push -u origin <branch>`: never force-push, never push to main.
 7. Say a branch is on GitHub only after `git ls-remote` lists it.
 8. Open a pull request only if the brief asks and it has a way to.
-9. End by stating the branch, the commit sha, and the test command it ran with its result.
+9. State the branch, the commit sha, and the test command it ran with its result.
+10. End its reply with a status line: `STATUS: done`, `STATUS: blocked` or `STATUS: question`.
 
 These are instructions, not enforcement. What actually stops a bad push is the repo's own branch
 protection, and on Kubernetes the deploy key you give the seat.
+
+## When a wright has a question
+
+A wright doesn't wait for an answer. It pushes the work the question doesn't block, starts its reply
+with numbered questions and the answer it proposes to each, ends with `STATUS: question`, and stops.
+The task then shows as completed, so it can't be answered with `cbl task <id> --answer` or the `answer`
+tool. Send a new task instead, with the original brief, your answers and the branch to continue. Any
+wright can take it, because the work is on the branch. In an `ergon run`, the primus does this.
 
 ## Adding wrights to a set
 

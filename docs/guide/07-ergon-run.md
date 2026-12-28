@@ -71,7 +71,8 @@ ergon: QUESTION q-1a2b3c4d for rich: <text> (answer: ergon answer --set <set> q-
 not the run is still going.
 
 A worker agent that stops `input-required` is different: that question lives in cabal. Answer it
-with `ergon cbl --set <set> task <id> --answer "..."` while the set is up.
+with `ergon cbl --set <set> task <id> --answer "..."` while the set is up. ergon's own wrights don't stop
+this way: they end their task with their questions ([page 06](06-wrights.md#when-a-wright-has-a-question)).
 
 ## How it ends
 
