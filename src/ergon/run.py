@@ -16,9 +16,10 @@ whose agent was not given the ledger environment cannot call `finish`, so there 
 run as before. With no finish, nothing of the run open (an open descendant of the root in cabal's task tree,
 `GET /admin/tasks/<root>/tree`, that is submitted, working or scheduled), no wait declared and no settle
 waiting for its wake, and the primus idle for ERGON_RUN_QUIET_S (default 1800), the run exits 75 ("the
-primus went quiet"). The finish is final. The ledger refuses it while tasks are open
-unless the primus forces it; tasks still open when it is taken get the 60 s drain and are then
-stopped; settles that reached ergon after the primus's last wake are listed in the report and the record
+primus went quiet"). A cabal or an agent that is alive but gives no usable answer for ERGON_RUN_UNANSWERED_S
+(default 600) also ends it with 75, after telling the operator (issue 33, `Silence`).
+The finish is final. The ledger refuses it while tasks are open unless
+the primus forces it; tasks still open when it is taken get the 60 s drain and are then stopped; settles that reached ergon after the primus's last wake are listed in the report and the record
 (`unreported_settles`).
 
 Waiting is code, not model (issue 116, waits.py). The ledger's tasks notify the same command as the root,
@@ -49,7 +50,9 @@ The exit code names the cause class, so a caller decides without parsing text:
         the set is still unanswered before dispatch (that refusal is set-wide): each is listed with its task id and who it is for;
         or the primus went quiet (no finish, nothing of the run open, the primus idle for ERGON_RUN_QUIET_S):
         nothing is drained or stopped, the open questions (the primus's own included) and the report are
-        printed, and the record keeps no outcome, so `ergon run` with the same brief resumes it
+        printed, and the record keeps no outcome, so `ergon run` with the same brief resumes it;
+        or cabal or a child was alive but gave no usable answer for ERGON_RUN_UNANSWERED_S (issue 33): the
+        operator is told, the set is stopped without a drain, and the record keeps no outcome either
     1   the root failed, or a child died, or the root could not be dispatched, or the set could not be brought
         up (a missing binary or login, no operator token for the primus's ledger tools, a dispatch that timed out; the reason says which), or cabal's open
         questions couldn't be read (before dispatch, or after a completed root; after a root
@@ -134,6 +137,10 @@ SAFETY_S = 300.0  # a slow look at the root even if no notice came (a lost notic
 CHECK_TIMEOUT_S = 1800.0
 QUIET_S = 1800.0  # ERGON_RUN_QUIET_S: how long a primus with nothing open and nothing running may sit before the run exits 75
 QUIET_LOOK_S = 30.0  # how often the quiet look runs at most (it needs the running list and the open tasks)
+UNANSWERED_S = 600.0  # ERGON_RUN_UNANSWERED_S: how long cabal or a child may give no usable answer before the run exits 75
+ROOT_RETRY_S = 2.0  # how soon a failed read of the root is tried again
+ANSWER_LOOK_S = 30.0  # how often the run asks them
+ANSWER_MISSES = 3  # and at least this many looks in a row must have failed, so one long pause isn't a silence
 IDLE_GAP_S = 5.0  # a finish ends the run only when the primus is idle on two looks this far apart
 WAKE_WAIT_S = 120.0  # at most this long, a finish waits for a wake ergon dispatched to stop (issue 116)
 NUDGE_TEXT = ("ergon resumed this run. Call the brief tool first: it returns the run's brief and its done-check, which "
@@ -554,6 +561,32 @@ def default_wake_open(cbl: Callable[..., str], primus: str, wake_id: str | None)
     return task.state not in STOP_STATES
 
 
+class Silence:
+    """Who has stopped answering, and since when (issue 33). A dead child ends the set at once; one that is
+    alive and answers nothing did not, and the run retried its reads for ever. One answer clears its count."""
+
+    def __init__(self, limit_s: float):
+        self.limit_s = limit_s
+        self.missed: dict[str, tuple[float, int, str]] = {}  # name -> (first miss, misses in a row, the last one's reason)
+
+    def heard(self, name: str) -> None:
+        if self.missed.pop(name, None):
+            log.info("%s answers again", name)
+
+    def miss(self, name: str, why: str) -> None:
+        since, count, _ = self.missed.get(name, (time.monotonic(), 0, ""))
+        self.missed[name] = (since, count + 1, why)
+        log.warning("%s gave no usable answer (%d in a row, for %.0fs): %s", name, count + 1, time.monotonic() - since, why)
+
+    def over(self) -> str | None:
+        """What to tell the operator once someone has been silent for `limit_s`, else None."""
+        for name, (since, count, why) in self.missed.items():
+            quiet = time.monotonic() - since
+            if quiet >= self.limit_s and count >= ANSWER_MISSES:
+                return f"{name} is running but gave no usable answer for {quiet:.0f}s ({why})"
+        return None
+
+
 @dataclass
 class FinishWatch:
     """The timing and the cabal reads of the finish and quiet rules, as one seam for tests."""
@@ -562,6 +595,8 @@ class FinishWatch:
     idle_gap_s: float = IDLE_GAP_S
     wake_wait_s: float = WAKE_WAIT_S
     quiet_look_s: float = QUIET_LOOK_S
+    unanswered_s: float = UNANSWERED_S
+    answer_look_s: float = ANSWER_LOOK_S
     busy: Callable[[StateDir, str], bool] = default_busy
     tree: Callable[[StateDir, str], dict[str, Any]] = work.tree  # the root's tree: open descendants, budget, spend
     wake_open: Callable[[Callable[..., str], str, str | None], bool] = default_wake_open
@@ -579,9 +614,10 @@ class FinishWatch:
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> FinishWatch:
-        """The knobs from ERGON_RUN_QUIET_S, ERGON_RUN_WATCH_S, ERGON_RUN_PR_POLL_S, ERGON_RUN_BATCH_S and
+        """The knobs from ERGON_RUN_QUIET_S, ERGON_RUN_UNANSWERED_S, ERGON_RUN_WATCH_S, ERGON_RUN_PR_POLL_S, ERGON_RUN_BATCH_S and
         ERGON_RUN_MAX_WAKES_PER_HOUR, ERGON_RUN_ASK_DEADLINE_S and ERGON_RUN_ASK_RETRY_S; each unset one keeps its default."""
         return cls(quiet_s=quiet_s_from_env(env),
+                   unanswered_s=seconds_from_env("ERGON_RUN_UNANSWERED_S", UNANSWERED_S, env),
                    watch_s=seconds_from_env("ERGON_RUN_WATCH_S", waits.WATCH_S, env),
                    pr_poll_s=seconds_from_env("ERGON_RUN_PR_POLL_S", waits.PR_POLL_S, env),
                    batch_s=seconds_from_env("ERGON_RUN_BATCH_S", waits.BATCH_S, env),
@@ -838,14 +874,19 @@ def make_waker(suite, state: StateDir, brief: Brief, record: dict[str, Any], rec
         say=lambda line: print(line, flush=True),
         watch_s=watch.watch_s, pr_poll_s=watch.pr_poll_s, batch_s=watch.batch_s,
         max_wakes_per_hour=watch.max_wakes_per_hour)
+    waker.asks = make_asks(record, record_path, watch, set_name, ask)
+    notices.offset = max(notices.offset, waker.load())
+    return waker
+
+
+def make_asks(record: dict[str, Any], record_path: Path, watch: FinishWatch, set_name: str,
+              ask: RunConfig | None) -> waits.Asks:
     ask = ask or RunConfig()
-    waker.asks = waits.Asks(
+    return waits.Asks(
         asks_path=asks_file_for(record_path), answers_path=record_path.with_suffix(".answers"),
         escalation_path=record_path.with_suffix(".escalation"), run_id=record["run_id"], set_name=set_name,
         now=watch.now, command=ask.ask_command, fallback=ask.ask_fallback_command, retry_s=watch.ask_retry_s,
         run=watch.ask_run, max_open=ask.ask_max_open)
-    notices.offset = max(notices.offset, waker.load())
-    return waker
 
 
 def open_ask_lines(waker: waits.Waker | None, set_name: str) -> list[str]:
@@ -942,15 +983,38 @@ def follow_root(suite, sup: Supervisor, should_stop: Callable[[], bool], brief: 
     # A resume looks at the root at once: if it already settled, no notice will come.
     seen: dict[str, Any] = {"settled": None, "pending": resume_id is not None, "next_look": time.monotonic() + safety_s,
                             "retry_at": 0.0, "root_done": False, "root": None, "quiet": False, "nudge_due": resume_id is not None,
-                            "next_quiet": 0.0, "quiet_since": None}
+                            "next_quiet": 0.0, "quiet_since": None, "next_answer": time.monotonic() + watch.answer_look_s,
+                            "silent": None}
     fin: dict[str, Any] = {"idle_since": None, "retry_at": 0.0, "guard_since": None}
+    silence = Silence(watch.unanswered_s)
 
     def read_root() -> Root | None:
         try:
-            return parse_task(json.loads(suite.cbl("task", root_id, "--raw", "--target", brief.agent)))
+            root = parse_task(json.loads(suite.cbl("task", root_id, "--raw", "--target", brief.agent)))
         except (ChildFailed, ValueError, subprocess.SubprocessError, OSError) as e:
             log.warning("couldn't read the root task from cabal (%s); will retry", e)
+            silence.miss("cabal (reading the root task)", str(e))
             return None
+        silence.heard("cabal (reading the root task)")
+        return root
+
+    def look_for_answers() -> None:
+        """Ask cabal and every child that has a readiness probe. cabal is asked for the root's tree, not
+        /healthz: that goes through its login and its database, which the run needs too."""
+        try:
+            watch.tree(state, root_id)
+            silence.heard("cabal")
+        except work.Unsupported:  # a 404 is an answer
+            silence.heard("cabal")
+        except work.Unknown as e:
+            silence.miss("cabal", str(e))
+        for child in sup.children:
+            if child.spec.ready is None or child.spec.name == "cabal":
+                continue
+            if child.spec.ready():
+                silence.heard(child.spec.name)
+            else:
+                silence.miss(child.spec.name, f"its readiness check failed; its log is {child.log_path}")
 
     def nudge() -> None:
         """A resumed run whose root had completed with no finish and nothing open has nothing to wake
@@ -1046,6 +1110,12 @@ def follow_root(suite, sup: Supervisor, should_stop: Callable[[], bool], brief: 
             elif waker is not None:
                 waker.add([n])  # a task the ledger sent settled: reported in the next wake (issue 116)
         now = time.monotonic()
+        if now >= seen["next_answer"]:
+            look_for_answers()
+            seen["next_answer"] = time.monotonic() + watch.answer_look_s
+        seen["silent"] = silence.over()
+        if seen["silent"]:
+            return True
         if now >= seen["next_look"]:
             seen["next_look"] = now + safety_s
             seen["pending"] = True
@@ -1056,7 +1126,7 @@ def follow_root(suite, sup: Supervisor, should_stop: Callable[[], bool], brief: 
         if seen["pending"] and now >= seen["retry_at"]:
             root = read_root()
             if root is None:
-                seen["retry_at"] = now + 2.0
+                seen["retry_at"] = now + ROOT_RETRY_S
                 return False
             seen["pending"] = False
             if root.state in STOP_STATES:
@@ -1094,6 +1164,21 @@ def follow_root(suite, sup: Supervisor, should_stop: Callable[[], bool], brief: 
         # Settles that reached ergon after the primus's last wake: recorded, never dropped silently.
         record["unreported_settles"] = list(waker.unreported)
         write_record(record_path, record)
+    if seen["silent"]:
+        # The record keeps no outcome, so a later `ergon run` resumes it. No drain and no report: both ask
+        # cabal, and the children are stopped on the way out.
+        result.outcome, result.code, result.keep_open = "unanswered", EX_TEMPFAIL, True
+        result.reason = (f"{seen['silent']}. ergon is stopping the set; tasks that were running are lost. Run `ergon run` again "
+                         "with the same brief to resume")
+        log.error("UNANSWERED: %s", result.reason)
+        try:
+            waits.write_escalation(record_path.with_suffix(".escalation"), result.reason, watch.now())
+        except OSError as e:
+            log.error("couldn't write the escalation file (%s)", e)
+        (waker.asks if waker is not None and waker.asks is not None
+         else make_asks(record, record_path, watch, set_name, ask)).escalate(result.reason)
+        result.report = open_ask_lines(waker, set_name)
+        return result.code
     if seen["quiet"]:
         # Nothing is open and nothing runs: there is nothing to drain or stop, and the primus's
         # scheduled tasks are left alone. The record keeps no outcome, so a later `ergon run` resumes it.

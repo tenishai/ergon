@@ -81,7 +81,7 @@ this way: they end their task with their questions ([page 06](06-wrights.md#when
 | Exit | Meaning |
 |---|---|
 | 0 | Done: the root completed (or the primus finished) and the done-check passed |
-| 75 | A question is open, or the primus went quiet (idle 30 min with nothing open and no finish). The record stays open; the same command resumes it |
+| 75 | A question is open, the primus went quiet (idle 30 min with nothing open and no finish), or cabal or an agent gave no usable answer for 10 min. The record stays open; the same command resumes it |
 | 1 | The root failed, a child died, or the set couldn't start |
 | 10 | The root was cancelled |
 | 11 | The job went over its token budget |
