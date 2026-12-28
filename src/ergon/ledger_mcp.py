@@ -116,6 +116,7 @@ STATE_NAMES = {
 }
 REPLY_MAX = 4000
 REVIEW_REPLY_MAX = 12000  # a review seat's reply in `review`: its findings go to a worker, so cut later
+CONSULT_WHY_MAX = 1000  # what a curator that ended without an answer said, in `consult`
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 LIST_LIMIT = 200
@@ -816,7 +817,8 @@ class Ledger:
                 if state == "completed":
                     return _reply(got) or "no knowledge: the curator answered nothing"
                 if state in TERMINAL or state == "input-required":
-                    return f"no knowledge: {curator} ended {state}"
+                    why = _reply(got, CONSULT_WHY_MAX)  # a call the agent refused must not read as an empty store (issue 32)
+                    return f"no knowledge: {curator} ended {state}" + (f": {why}" if why else "")
                 if time.monotonic() >= deadline:
                     return f"no knowledge: {curator} did not answer in time"
                 time.sleep(self.cfg.poll_s)
@@ -851,7 +853,7 @@ _TOOLS: list[dict[str, Any]] = [
      "inputSchema": _schema({}, [])},
     {"name": "finish", "description": "End the run. Before you call it, check the work against the done-check in `brief`: ergon runs that check when you finish, and a failing one ends the run failed. This is the only thing that ends it: a turn that merely stops does not. It writes the end where ergon reads it, and ergon finishes once your turn has stopped and none of your other wakes is running. It is final and cannot be withdrawn. While a task of the run is still open (submitted, working or scheduled), or when cabal can't say, it is refused and records nothing; the refusal names the open tasks: wait for them with wait_for, then call it again. force true finishes anyway and abandons that work: open tasks get up to 60 seconds and are then stopped. End your turn with the summary as your whole reply; ergon builds the report from cabal's state, not from your summary.",
      "inputSchema": _schema({"summary": _S, "force": {"type": "boolean"}}, ["summary"])},
-    {"name": "consult", "description": "Ask a curator persona; returns its answer, or 'no knowledge: <reason>'.",
+    {"name": "consult", "description": "Ask a curator persona; returns its answer, or 'no knowledge: <reason>' (for a consult that failed, with what the curator said).",
      "inputSchema": _schema({"curator": _S, "question": _S}, ["curator", "question"])},
 ]
 _ARGS = {t["name"]: (set(t["inputSchema"]["properties"]), set(t["inputSchema"]["required"])) for t in _TOOLS}

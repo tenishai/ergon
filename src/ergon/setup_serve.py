@@ -216,7 +216,8 @@ def home_page(helper: Helper, who: str | None) -> bytes:
 
 
 #: Prints the newest one-time code. The log's start line says "one-time code" too, so match Code's own line.
-CODE_COMMAND = "docker exec bento kubectl -n ergon-setup logs deploy/ergon-setup | grep 'page is' | tail -1"
+KUBECTL_CODE_COMMAND = "kubectl -n ergon-setup logs deploy/ergon-setup | grep 'page is' | tail -1"
+CODE_COMMAND = f"docker exec bento {KUBECTL_CODE_COMMAND}"
 
 
 def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: bool, error: str = "") -> bytes | None:
@@ -288,7 +289,9 @@ def plan_page(helper: Helper, plan_id: str, form_token: str | None, need_code: b
         fields += ("<label for=code>One-time code, from the helper's log</label>"
                    "<input type=text id=code name=code autocomplete=off required>"
                    "<p class=note>To read it, run this on the machine that runs bento:</p>"
-                   f"<pre>{E(CODE_COMMAND)}</pre>")
+                   f"<pre>{E(CODE_COMMAND)}</pre>"
+                   "<p class=note>If the helper runs in a cluster of your own, not in bento:</p>"
+                   f"<pre>{E(KUBECTL_CODE_COMMAND)}</pre>")
     body += (f"<form method=post action='{PREFIX}/plans/{E(plan_id)}/approve'>{fields}"
              + (f"<input type=hidden name=form_token value='{E(form_token)}'>" if form_token else "")
              + "<button type=submit>Approve</button></form>")

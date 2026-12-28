@@ -264,6 +264,60 @@ def test_an_answer_whose_closing_cant_be_written_is_told_once(tmp_path, monkeypa
     assert waits.read_asks(tmp_path / "r.asks")[qid].closed == "answered" and len(rig.sent) == 1
 
 
+@pytest.mark.parametrize("command", [("notify", "{id}", "{question}"), None])
+def test_a_question_is_sent_and_reminded_once_while_the_file_cant_be_written(tmp_path, monkeypatch, command):
+    """Issue 38: a send the file didn't take was sent again at every step."""
+    rig = Rig(tmp_path, command=command)
+    qid = rig.ask("which db?", deadline_s=1000)
+    out = lambda: [a[-1] for a in rig.cmds if a[1] == qid] if command else rig.errs  # noqa: E731
+    disk = {"full": True}
+    real = waits.append_line
+
+    def write(path, row):
+        if disk["full"]:
+            raise OSError(28, "No space left on device")
+        real(path, row)
+
+    monkeypatch.setattr(waits, "append_line", write)
+    for _ in range(4):
+        rig.step()
+    assert len(out()) == 1, "the question was sent again"
+    told = [json.loads(line)["reason"] for line in (tmp_path / "r.escalation").read_text().splitlines()]
+    assert sum("can't write its question file" in t for t in told) == 1, "told once per outage"
+    disk["full"] = False
+    rig.step()
+    assert rig.events(qid) == ["asked", "delivered"] and len(out()) == 1
+
+    disk["full"] = True  # a second outage, at the reminder
+    rig.step(advance=500)
+    for _ in range(3):
+        rig.step()
+    assert len(out()) == 2 and "which db?" in out()[1], "the reminder was sent again"
+    told = [json.loads(line)["reason"] for line in (tmp_path / "r.escalation").read_text().splitlines()]
+    assert sum("can't write its question file" in t for t in told) == 2
+    disk["full"] = False
+    rig.step()
+    assert rig.events(qid) == ["asked", "delivered", "reminded"] and len(out()) == 2
+
+
+def test_a_reminder_still_goes_when_the_delivery_isnt_recorded_yet(tmp_path, monkeypatch):
+    rig = Rig(tmp_path)
+    qid = rig.ask("which db?", deadline_s=1000)
+    real = waits.append_line
+
+    def full(path, row):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(waits, "append_line", full)
+    rig.step()
+    rig.step(advance=500)
+    rig.step()
+    assert [a[2] for a in rig.cmds if a[1] == qid] == ["which db?", "Reminder: which db?"]
+    monkeypatch.setattr(waits, "append_line", real)
+    rig.step()
+    assert rig.events(qid) == ["asked", "delivered", "reminded"]
+
+
 def test_an_answer_whose_closing_is_torn_is_told_once(tmp_path, monkeypatch):
     # Prudence, PR 143: a short write counted as written, and the retry joined the torn line and was skipped.
     rig = Rig(tmp_path)

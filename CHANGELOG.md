@@ -24,10 +24,17 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 - **`ergon run` no longer hangs when cabal or an agent is alive but stops answering.** It retried for ever and said so only in warnings.
   After 10 minutes with no usable answer (`ERGON_RUN_UNANSWERED_S`) it tells the operator, stops the set and exits 75, and the same
   command resumes the run.
+- A question from the primus, or its reminder, is no longer sent again and again when ergon can't record that it was sent, such as on a
+  full disk. ergon sends it once, records it when it can, and tells the operator once per outage.
+- `consult` passes on what the curator said when it failed (`workspace refused`, for example). Before, the primus saw only `ended failed`.
+- The setup page also shows the plain `kubectl` command that reads the one-time code, for a helper that runs outside bento.
 - **A primus wake that fails no longer loses what it reported.** In an `ergon run`, settled tasks, answers and pull request changes
   that a failed wake carried were never shown to the primus again. The next wake now repeats them.
 - Prudence's reviews end with the version of her instructions (`persona: sha256:…`). In an ergon set that line always said
   `unknown`.
+- **`ergon restart --drain` no longer kills running tasks in a set that `ergon restart` started.** `ergon down` and `ergon restart` didn't
+  recognise such a set as running, so they stopped it without asking what was running, with or without `--drain`.
+  They also ask now when the supervisor was killed and the set's cabal is still running.
 - A set with a Fate on a model gateway and no `[fates] models` entry for it is refused, and the message names what to add. Before, the
   set loaded, and every review by that Fate called Anthropic with no key and failed.
 
