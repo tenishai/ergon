@@ -19,6 +19,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Fixed
 
+- Prudence's reviews end with the version of her instructions (`persona: sha256:…`). In an ergon set that line always said
+  `unknown`.
 - A set with a Fate on a model gateway and no `[fates] models` entry for it is refused, and the message names what to add. Before, the
   set loaded, and every review by that Fate called Anthropic with no key and failed.
 

@@ -199,3 +199,23 @@ def test_the_seats_tool_servers_start_with_ergon_s_own_python_by_default(tmp_pat
     for seat in fates.SEATS:
         _, argv, _ = rendered_runner(home, seat)
         assert argv[0] == sys.executable
+
+
+def test_prudence_stamps_the_instructions_she_ran_under(tmp_path):
+    """tenishai/agents issue 338: a set has no launcher to pass the sha, so her tool computes it."""
+    root = tmp_path / "fates"
+    shutil.copytree(fates.builtin_root(), root)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PRUDENCE_")}
+
+    def stamp():
+        return subprocess.run([sys.executable, "-c", "import review_mcp; print(review_mcp.persona_sha('review-only'))"],
+                              cwd=root / "prudence", env=env, capture_output=True, text=True, check=True).stdout.strip()
+
+    before = stamp()
+    assert re.fullmatch(r"[0-9a-f]{12}", before)
+    for name in ("persona.md", "review-only.md"):
+        f = root / "prudence" / name
+        f.write_text(f.read_text() + "\nA new rule.\n")
+        after = stamp()
+        assert re.fullmatch(r"[0-9a-f]{12}", after) and after != before
+        before = after

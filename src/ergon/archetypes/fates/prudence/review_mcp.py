@@ -33,6 +33,7 @@ from PRUDENCE_GH_TOKEN_FILE and passed to `gh` alone, never to the agent.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -63,6 +64,33 @@ _RUN = Runner("PRUDENCE")  # PRUDENCE_RUNNER, PRUDENCE_WORKSPACES, PRUDENCE_SETU
 
 def _env(name: str) -> str:
     return os.environ.get(name, "").strip()
+
+
+def _file_sha(name: str) -> str:
+    """SHA-256 of a file beside this one, or "" (and why, on stderr) when it can't be read."""
+    try:
+        return hashlib.sha256((HERE / name).read_bytes()).hexdigest()
+    except OSError as error:
+        print(f"review_mcp: the persona footer will say unknown: {error}", file=sys.stderr)
+        return ""
+
+
+# Which instructions she runs under (issue 141). review-daedalus.sh passes the sha. A Prudence
+# who takes her tasks from cabal has no launcher, so it is computed here (issue 338), each file
+# as of when she got it: daedalus reads persona.md once, when she starts, but the mode file
+# comes with every task's brief, so that one is read when she posts.
+_PERSONA_FILE = "" if _env("PRUDENCE_PERSONA_SHA") else _file_sha("persona.md")
+
+
+def persona_sha(mode: str) -> str:
+    """12 hex, as persona_sha in persona-sha.sh gives: a hash of the two files' hashes."""
+    given = _env("PRUDENCE_PERSONA_SHA")
+    if given:
+        return given
+    mode_file = _file_sha(f"{mode}.md")
+    if not (_PERSONA_FILE and mode_file):
+        return "unknown"
+    return hashlib.sha256(f"{_PERSONA_FILE}\n{mode_file}\n".encode()).hexdigest()[:12]
 
 
 def _status(text: str) -> None:
@@ -153,14 +181,15 @@ def post_review(body: str, repo: str = "", pr: str | int = "", sha: str = "", no
         f"files read, {'commands run only as a separate user with no credentials' if _runner() else 'no commands run'}; "
         f"{note.strip() or _env('PRUDENCE_FOOTER_NOTE') or 'no Temperance pre-pass ran'}._\n"
     )
-    # The launcher's record of which instructions ran (issue 141), never her prose: any
-    # such line she ended with is dropped. The sha comes from review-daedalus.sh.
+    # The record of which instructions ran (issue 141), never her prose: any such line she
+    # ended with is dropped.
     kept = body.rstrip().split("\n")
     while kept and kept[-1].startswith("persona: sha256:"):
         kept.pop()
         while kept and not kept[-1].strip():
             kept.pop()
-    persona = f"persona: sha256:{_env('PRUDENCE_PERSONA_SHA') or 'unknown'} · mode: {_env('PRUDENCE_PERSONA_MODE') or 'review-only'}"
+    mode = _env("PRUDENCE_PERSONA_MODE") or "review-only"
+    persona = f"persona: sha256:{persona_sha(mode)} · mode: {mode}"
     full = "\n".join(kept) + footer + f"\n{persona}\n"
 
     def send(event: str, text: str) -> subprocess.CompletedProcess:
