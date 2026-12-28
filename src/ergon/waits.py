@@ -401,6 +401,9 @@ class Asks:
     _remind_tries: dict[str, list[float]] = field(default_factory=dict)
     _warned: set[int] = field(default_factory=set)
     _unwritten: dict[str, tuple[str, float]] = field(default_factory=dict)  # closed, but the file didn't take it yet
+    # Sent, but the file didn't take it yet: (question, "delivered" or "reminded") -> (channel, when) (issue 38).
+    _unsent: dict[tuple[str, str], tuple[str, float]] = field(default_factory=dict)
+    _unsent_told: bool = False  # the operator was told of this outage
 
     def open(self) -> list[Question]:
         return [q for q in open_questions(self.asks_path) if q.id not in self._unwritten]
@@ -445,8 +448,7 @@ class Asks:
             sent = self._send(self.command, values, "ask_command")
             if sent != NOT_SENT:
                 channel = "primary" if sent == SENT else "primary-unverified"
-                self._event(q.id, "delivered", now, channel=channel)
-                log.info("ask: question %s delivered (%s)", q.id, channel)
+                self._sent(q, "delivered", now, channel)
                 return
             tries[0] += 1
             tries[1] = now + self.retry_s
@@ -456,11 +458,10 @@ class Asks:
         sent = self._send(self.fallback, values, "ask_fallback_command") if self.fallback else NOT_SENT
         if sent != NOT_SENT:
             channel = "fallback" if sent == SENT else "fallback-unverified"
-            self._event(q.id, "delivered", now, channel=channel)
-            log.info("ask: question %s delivered (%s)", q.id, channel)
+            self._sent(q, "delivered", now, channel)
             return
         self._stderr(q, now)
-        self._event(q.id, "delivered", now, channel="stderr")
+        self._sent(q, "delivered", now, "stderr")
 
     def _remind(self, q: Question, now: float) -> None:
         """One reminder, through the fallback if set (another way to reach the person), else the primary.
@@ -475,7 +476,7 @@ class Asks:
             channel = "fallback" if self.fallback else "primary"
             sent = self._send(first, values, f"the reminder ({channel})")
             if sent != NOT_SENT:
-                self._reminded(q, now, channel if sent == SENT else f"{channel}-unverified")
+                self._sent(q, "reminded", now, channel if sent == SENT else f"{channel}-unverified")
                 return
             tries[0] += 1
             tries[1] = now + self.retry_s
@@ -484,19 +485,44 @@ class Asks:
                 return
             sent = self._send(self.command, values, "the reminder (primary)") if self.fallback and self.command else NOT_SENT
             if sent != NOT_SENT:
-                self._reminded(q, now, "primary" if sent == SENT else "primary-unverified")
+                self._sent(q, "reminded", now, "primary" if sent == SENT else "primary-unverified")
                 return
         self._stderr(q, now, prefix="REMINDER: ")
-        self._reminded(q, now, "stderr")
+        self._sent(q, "reminded", now, "stderr")
 
-    def _reminded(self, q: Question, now: float, channel: str) -> None:
-        self._event(q.id, "reminded", now, channel=channel)
-        log.info("ask: reminded about question %s (%s)", q.id, channel)
+    def _sent(self, q: Question, event: str, now: float, channel: str) -> None:
+        """Record that `q` was `delivered` or `reminded`. One the file doesn't take is kept in memory, so it is
+        not sent again, and `step` writes it again (issue 38)."""
+        log.info("ask: question %s %s (%s)", q.id, event, channel)
+        self._unsent[(q.id, event)] = (channel, now)
+        self._write_sent()
+
+    def _write_sent(self) -> None:
+        """Write the sends the file didn't take yet, oldest first. The operator is told once per outage: until
+        it ends, a restarted run would send these again."""
+        for (qid, event), (channel, at) in list(self._unsent.items()):
+            try:
+                self._event(qid, event, at, channel=channel)
+            except OSError as e:
+                log.error("ask: couldn't record that question %s was %s (%s); will try again", qid, event, e)
+                if not self._unsent_told:
+                    self._unsent_told = True
+                    why = (f"ergon can't write its question file {self.asks_path} ({e}). Questions are still sent once, "
+                           "but an `ergon run` restarted before this is fixed would send them again")
+                    try:
+                        write_escalation(self.escalation_path, why, self.now())
+                    except OSError as e2:
+                        log.error("couldn't write the escalation file %s (%s)", self.escalation_path, e2)
+                    self.escalate(why)
+                return
+            del self._unsent[(qid, event)]
+        self._unsent_told = False
 
     def step(self, now: float) -> list[AskEvent]:
         """Deliver what is not delivered, remind at half the deadline, and return the answers and
         expiries that wait for a wake (an answer wins over a deadline that passed after it)."""
         self._write_closed()
+        self._write_sent()
         asked = read_asks(self.asks_path)
         open_ids = {i for i, q in asked.items() if q.is_open and i not in self._unwritten}
         first: dict[str, str] = {}
@@ -525,9 +551,9 @@ class Asks:
                                        + text[:ANSWER_CHARS] + ("..." if len(text) > ANSWER_CHARS else "")))
             elif now >= q.deadline:
                 events.append(AskEvent("expired", qid, f"question {qid} got no answer by {q.deadline_iso}: {q.text}"))
-            elif q.delivered is None:
+            elif q.delivered is None and (qid, "delivered") not in self._unsent:
                 self._deliver(q, now)
-            elif not q.reminded and now >= q.at + (q.deadline - q.at) / 2:
+            elif not q.reminded and (qid, "reminded") not in self._unsent and now >= q.at + (q.deadline - q.at) / 2:
                 self._remind(q, now)
         return events
 
