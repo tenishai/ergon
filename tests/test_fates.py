@@ -190,6 +190,37 @@ def test_bad_fates_config_is_refused(tmp_path, home, fates_table, agent, why):
         load(p)
 
 
+GATEWAY = '[models.gw]\napi_base = "http://gw.example:4000/v1"\nkey_file = "gw.key"\n'
+
+
+@pytest.mark.parametrize("engine", ['engine = "litellm"\n', ""])
+@pytest.mark.parametrize(("source", "model", "named"), [
+    ("", "", 'temperance = "openai/<model id>"'),
+    (GATEWAY, 'model = "gw/qwen-3"\n', 'temperance = "openai/qwen-3"'),
+])
+@pytest.mark.parametrize("models", ["", 'models = { prudence = "openai/other" }\n', 'models = { temperance = "" }\n'])
+def test_a_fate_off_claude_code_with_no_model_is_refused(tmp_path, home, capsys, engine, source, model, named, models):
+    # Issue 100: its bundle would keep a Claude model id, and every review would call Anthropic with no key.
+    p = tmp_path / "ergon.toml"
+    p.write_text(f'[set]\nname = "s"\n{source}[fates]\n{models}[[agent]]\nname = "t"\nfate = "temperance"\n'
+                 f'port = 19741\n{engine}{model}')
+    assert main(["check", str(p)]) == EX_CONFIG
+    said = capsys.readouterr().err
+    assert "[fates] models must name its model" in said and named in said
+
+
+@pytest.mark.parametrize(("fates_table", "source", "agent"), [
+    ('models = { temperance = "openai/qwen-3" }\n', GATEWAY, 'model = "gw/qwen-3"\n'),
+    ("", '[models.anthropic]\nkey_file = "a.key"\n', 'model = "anthropic/claude-sonnet-5-5"\n'),
+    ("", "", 'engine = "claude-code"\n'),
+])
+def test_a_fate_with_a_model_it_can_reach_loads(tmp_path, home, fates_table, source, agent):
+    p = tmp_path / "ergon.toml"
+    p.write_text(f'[set]\nname = "s"\n{source}[fates]\n{fates_table}[[agent]]\nname = "t"\nfate = "temperance"\n'
+                 f'port = 19741\n{agent}')
+    assert load(p).agents[0].fate == "temperance"
+
+
 def test_a_seat_bundle_that_moved_on_is_refused_not_half_rendered(tmp_path, release, home, capsys):
     text = (release / "prudence" / "agent.yaml").read_text().replace("${PRUDENCE_MEMORY:-none}", "none")
     (release / "prudence" / "agent.yaml").write_text(text)
