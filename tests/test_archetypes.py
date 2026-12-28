@@ -120,8 +120,8 @@ def test_archetype_names_a_bundle_ergon_ships(tmp_path, home, name):  # noqa: F8
 
 def test_archetype_naming_a_fate_is_the_same_as_fate(tmp_path, home):  # noqa: F811
     from ergon.config import load
-    by_archetype = load(archetype_set(tmp_path, ("p", 'archetype = "prudence"'))).agents[0]
-    by_fate = load(archetype_set(tmp_path, ("p", 'fate = "prudence"'))).agents[0]
+    by_archetype = load(archetype_set(tmp_path, ("p", 'archetype = "prudence"\nengine = "claude-code"'))).agents[0]
+    by_fate = load(archetype_set(tmp_path, ("p", 'fate = "prudence"\nengine = "claude-code"'))).agents[0]
     assert by_archetype == by_fate and by_archetype.fate == "prudence"
 
 

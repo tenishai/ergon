@@ -40,6 +40,9 @@ group = "fates"
 engine = "{engine}"
 {model}
 """ for seat, port in (("constance", 9201), ("temperance", 9202), ("prudence", 9203)) if seat in seats)
+    # A Fate on a gateway names its model here, not only in its [[agent]] table (ergon issue 100).
+    routes = ", ".join(f'{s} = "openai/claude-sonnet-5.5"' for s in seats)
+    models = f"models = {{ {routes} }}" if engine == "litellm" and "models =" not in extra else ""
     p.write_text(f"""
 [set]
 name = "fates"
@@ -59,6 +62,7 @@ agents = "v0.1.0"
 repo = "{release}"
 post = true
 runner = {runner}
+{models}
 {extra}
 {agents}
 """)
@@ -526,5 +530,6 @@ def test_cabal_and_the_fates_roll_when_their_config_or_image_changes(tmp_path, r
     assert changed["cabal"] != base["cabal"]
     new_image = hashes(deploy='image = "ghcr.io/tenishai/ergon:9.9.9"\napi_server = "172.17.0.7:6443"')
     assert all(new_image[f] != base[f] for f in ("constance", "temperance", "prudence"))
-    new_model = hashes(extra='models = { temperance = "openai/other" }\n')
+    new_model = hashes(extra='models = { constance = "openai/claude-sonnet-5.5", temperance = "openai/other", '
+                       'prudence = "openai/claude-sonnet-5.5" }\n')
     assert new_model["temperance"] != base["temperance"]

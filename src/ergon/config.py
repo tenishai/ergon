@@ -589,6 +589,24 @@ def _fates(raw: dict) -> Fates | None:
                  runner_pod=runner_pod)
 
 
+def _check_fate_models(agents: list[Agent], models: dict[str, ModelSource], fates: Fates) -> None:
+    """A Fate off Claude Code runs the model [fates] models names, never the id in its `model`. Without an
+    entry its bundle keeps a Claude model id, which litellm sends to Anthropic: every review then fails
+    unless the seat has an Anthropic key, which only a source with no api_base can be (issue 100)."""
+    named = dict(fates.models)
+    for a in agents:
+        if not a.fate or a.engine == "claude-code" or named.get(a.fate):
+            continue
+        src = models.get(a.model_source or "")
+        if src is not None and not src.api_base:
+            continue
+        route = a.model.split("/", 1)[1] if a.model else "<model id>"
+        raise ConfigError(f"[[agent]] {a.name}: it runs on engine = \"{a.engine}\", so [fates] models must name its model, such as "
+                          f"models = {{ {a.fate} = \"openai/{route}\" }}. Without it the seat would call Anthropic with no key. "
+                          f"To run it on your Claude login, set engine = \"claude-code\" "
+                          "and remove model")
+
+
 def load(path: str | Path, bind_all: bool = False) -> Set:
     path = Path(path).expanduser().resolve()
     try:
@@ -745,6 +763,8 @@ def load(path: str | Path, bind_all: bool = False) -> Set:
         if cc_path and (cc_path / f).exists():
             raise ConfigError(f"[claude_code] config: {cc_path / f} is a login file; `ergon login` makes "
                               "the set's login, so a config dir mustn't carry one")
+    if fates:
+        _check_fate_models(agents, models, fates)
     kinds = (review or {}).get("seat_kinds") or {}
     if fates and not fates.post and isinstance(kinds, dict) and kinds.get("prudence") == "github_review":
         # cabal would wait for a GitHub review that post = false never writes, fail the round
