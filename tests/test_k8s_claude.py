@@ -30,9 +30,10 @@ def acl(files, proxy="egress-proxy"):
 def test_a_claude_code_fate_has_its_own_login_in_its_home(tmp_path, release, home):
     _, files = rendered(tmp_path, release, engine="claude-code", model="")
     dirs = set()
-    for name in ("constance", "temperance", "prudence"):
+    for name, effort in (("constance", "medium"), ("temperance", "medium"), ("prudence", "high")):
         spec = seat(files, name)
         e = env(spec)
+        assert e["CLAUDE_CODE_EFFORT_LEVEL"] == effort
         home_dir = f"/data/fates/homes/{name}"
         assert e["CLAUDE_CONFIG_DIR"] == f"{home_dir}/claude" and e[CLAUDE_QUIET] == "1"
         dirs.add(e["CLAUDE_CONFIG_DIR"])
@@ -51,7 +52,7 @@ def test_a_claude_code_fate_has_its_own_login_in_its_home(tmp_path, release, hom
 def test_a_gateway_set_reaches_no_claude_host(tmp_path, release, home):
     _, files = rendered(tmp_path, release)
     assert not set(CLAUDE_HOSTS) & set(acl(files))
-    assert "CLAUDE_CONFIG_DIR" not in env(seat(files, "temperance"))
+    assert not {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_EFFORT_LEVEL"} & set(env(seat(files, "temperance")))
     assert "HTTPS_PROXY" not in env(seat(files, "temperance"))
 
 

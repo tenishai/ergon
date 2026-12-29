@@ -68,7 +68,7 @@ from pathlib import Path
 
 from . import githooks
 from .config import BIND_ALL, DEFAULT_DISPATCH_TIMEOUT_S, Agent, ConfigError, Set, bundle_spec, is_wright
-from .fates import DEFAULT_MODELS, RUNNER_POD_CLIENT, SEATS, bundle_dir
+from .fates import DEFAULT_MODELS, EFFORT_VAR, RUNNER_POD_CLIENT, SEATS, Fates, bundle_dir
 from .state import StateDir
 from .suite import ANTHROPIC_API, ISSUER, _toml_value, agent_audience, identity_toml, toml_key, toml_tables
 
@@ -687,6 +687,8 @@ class Render:
             # (childenv.NEVER).
             env += [{"name": "CLAUDE_CONFIG_DIR", "value": str(claude_dir(self.state, a.name))},
                     {"name": CLAUDE_QUIET, "value": "1"}]
+            if a.fate:
+                env.append({"name": EFFORT_VAR, "value": (s.fates or Fates()).effort(a.fate)})
             if meter:
                 # Through cabal's meter, which forwards each call unchanged, login included.
                 env.append({"name": "ANTHROPIC_BASE_URL", "value": self.meter_base()})

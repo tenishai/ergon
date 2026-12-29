@@ -70,6 +70,9 @@ approvals:
 engine:
   claude_code:
     builtin_tools: []   # her tools are the ones above; Claude Code's own stay off
+    # Claude Code reads its effort from this; daedalus passes on only the names listed here.
+    # prepass-daedalus.sh sets it (TEMPERANCE_EFFORT, default medium); unset, the model's own default applies.
+    env: [CLAUDE_CODE_EFFORT_LEVEL]
     # Empty so tier mode can leave this unset and let daedalus fill it from the tier's
     # entry; prepass-daedalus.sh sets TEMPERANCE_CLAUDE_MODEL itself (a full Claude
     # model id, never an alias) in pinned or default mode.

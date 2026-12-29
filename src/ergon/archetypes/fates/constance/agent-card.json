@@ -9,7 +9,7 @@
     {
       "id": "audit-claim",
       "name": "Audit a claim for constancy",
-      "description": "Builds a concordance — every carrier of a claim across working tree, git history, GitHub and the techne stores — then reports CONSISTENT or DISSENTING per claim, with the dissent's class. Two passes: literal, then semantic for paraphrase carriers a regex cannot reach. The negative result (carriers checked and found consistent) is mandatory output."
+      "description": "Builds a concordance — every carrier of a claim across working tree, git history, GitHub and the techne stores — then reports CONSISTENT or DISSENTING per claim, with each dissent's class, effect ([behaviour] or [wording]) and replacement text, and lists what it did not cover. Two passes: literal, then semantic for paraphrase carriers a regex cannot reach. The negative result (carriers checked and found consistent) is mandatory output."
     }
   ],
   "memory": {

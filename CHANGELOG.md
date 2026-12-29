@@ -11,6 +11,18 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   cabal. `ergon plan show` and `ergon plan approve` let you read it and approve it. `ergon run --plan <id>` works through it:
   the primus sends out the issues that can start, ergon runs their checks, and a run that is stopped or waits for you is carried
   on by the next one. The Work page shows each plan and who acts next. It needs a cabal with plans (tenishai/cabal issue 581), which 0.9.0 doesn't have.
+- **`[fates] efforts` sets how hard each reviewer thinks**, such as `{ prudence = "medium" }`, for reviewers on Claude Code.
+
+### Changed
+
+- **The built-in reviewers run newer models, cost more and block more.** Prudence runs Claude Opus 5.6 at high effort;
+  Constance and Temperance run Sonnet 5.6 at medium. A review by all three goes from about $0.71 to $2.30 at list price. In
+  a test on past pull requests, Prudence found the known problem in 16 of 19, up from 10, and blocked 10 of 18 she had
+  approved before. To keep the old ones, set `models = { prudence = "claude-opus-5-5", constance = "claude-sonnet-5-5",
+  temperance = "claude-sonnet-5-5" }` and `efforts = { prudence = "medium" }` under `[fates]`. A set that names an
+  `agents` release without `models` gets the new models too.
+- **Constance and Temperance give their whole list in one report**, and mark each problem as behaviour or wording. With
+  `[cabal.review] prepass_findings = "collect"` only behaviour blocks a review.
 
 ## 0.5.0 (2026-12-28)
 

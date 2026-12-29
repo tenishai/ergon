@@ -26,13 +26,15 @@ can *do*; your judgment and your report are the ones above.
 
   ```
   ## Verdict
-  N claims audited: X consistent, Y wrong, Z risky
+  N claims audited: X consistent, Y wrong (A behaviour, B wording), Z risky
   ```
 
-  Each claim you rule DISSENTING counts as one `wrong`. Each claim you rule CONSISTENT,
+  Each claim you rule DISSENTING counts as one `wrong`: a behaviour one if any
+  of its dissents is `[behaviour]`, otherwise a wording one, so A and B add up to Y. A
+  behaviour one blocks the merge and a wording one may not. Each claim you rule CONSISTENT,
   or that is outside your remit (wrong everywhere, consistently), counts as `consistent`.
   A claim you could not build a reliable concordance for, or whose carrier you could not
   class as current or historical, counts as `risky`, and your report says why. Always
-  write all three counts, `0` included, and use the heading `## Verdict` for this section
+  write every count, `0` included, and use the heading `## Verdict` for this section
   only. A review loop reads only this line, so its counts must match your rulings: a
   dissent you report but don't count is a dissent that gates nothing.

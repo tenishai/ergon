@@ -46,8 +46,14 @@ log = logging.getLogger(__name__)
 
 DEFAULT_REPO = "https://github.com/tenishai/agents.git"
 #: The model each seat runs when the set file doesn't say (claude-code model ids).
-DEFAULT_MODELS = {"prudence": "claude-opus-5-5", "temperance": "claude-sonnet-5-5",
-                  "constance": "claude-sonnet-5-5"}
+DEFAULT_MODELS = {"prudence": "claude-opus-5-6", "temperance": "claude-sonnet-5-6",
+                  "constance": "claude-sonnet-5-6"}
+#: Claude Code's effort level for each seat when the set file doesn't say. tenishai/agents' own
+#: launchers choose the same ones; ergon doesn't run those, so it sets the variable itself.
+DEFAULT_EFFORTS = {"prudence": "high", "temperance": "medium", "constance": "medium"}
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+#: What Claude Code reads the level from. A bundle from agents before v0.2.0 doesn't pass it on.
+EFFORT_VAR = "CLAUDE_CODE_EFFORT_LEVEL"
 SEATS = tuple(DEFAULT_MODELS)
 RECORD = "fates.json"
 #: `[fates] agents = "builtin"` (or no `agents`): the Fates packaged with ergon.
@@ -71,6 +77,7 @@ class Fates:
     python: str | None = None  # the interpreter for the Fates' tool servers; None: ergon's own
     post: bool = False  # Prudence posts reviews as the reviewer account
     models: tuple[tuple[str, str], ...] = ()
+    efforts: tuple[tuple[str, str], ...] = ()  # Claude Code seats only
     # The command prefix the Fates run PR code through as a user with no credentials
     # (agents issues 208 and 266), e.g. sudo -n -u runner /opt/ergon-fates/runner-exec. None:
     # Prudence runs no commands, and Temperance's and Constance's probes run as the seat's own
@@ -82,6 +89,9 @@ class Fates:
 
     def model(self, seat: str) -> str:
         return dict(self.models).get(seat, DEFAULT_MODELS[seat])
+
+    def effort(self, seat: str) -> str:
+        return dict(self.efforts).get(seat, DEFAULT_EFFORTS[seat])
 
 
 def valid_tag(tag: object) -> bool:

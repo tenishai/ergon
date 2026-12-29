@@ -126,8 +126,8 @@ Python repo and pushed the branch.
   which allows both lists, since they also use GitHub ([09 Egress](09-egress.md)). So
   does cabal when it meters a Claude Code seat, since the meter forwards that seat's calls.
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` turns off auto-update, telemetry and error reports.
-- **Model.** A Claude Code model id, by default the seat's own (`claude-sonnet-5-5` for Constance
-  and Temperance, `claude-opus-5-5` for Prudence). `[fates] models` can change it; a gateway route
+- **Model.** A Claude Code model id, by default the seat's own (`claude-sonnet-5-6` for Constance
+  and Temperance, `claude-opus-5-6` for Prudence). `[fates] models` can change it; a gateway route
   such as `openai/claude-sonnet-5.5` is refused, because Claude Code would reject it on every task.
 - **Wrights too.** A wright with `engine = "claude-code"` gets its own config dir in its home, the
   start scrub (not the per-review one, which is for review seats), its own sign-in, its proxy and
@@ -140,7 +140,7 @@ Python repo and pushed the branch.
    `model = "<source>/<id>"`. To go back, do the reverse, and keep a `[models.<source>]` table with
    its `key_file`.
 2. Check `[fates] models`: a gateway takes a route (`openai/claude-sonnet-5.5`), Claude Code a
-   model id (`claude-sonnet-5-5`). With no entry, Claude Code
+   model id (`claude-sonnet-5-6`). With no entry, Claude Code
    uses the seat's default, and a gateway seat is refused.
 3. `ergon render`, then `ergon apply --drain`. The seats restart with the new engine.
 4. Going to Claude Code the first time: sign each seat in when apply asks.

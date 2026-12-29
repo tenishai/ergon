@@ -29,6 +29,7 @@ from . import EX_CONFIG, config
 from . import githooks
 from .childenv import child_env
 from .config import DEFAULT_DISPATCH_TIMEOUT_S, LOOPBACK, Agent, ConfigError, Set
+from .fates import EFFORT_VAR, Fates
 from .state import StateDir
 from .supervisor import ChildFailed, ChildSpec, Supervisor, http_probe, tcp_probe
 
@@ -441,6 +442,8 @@ class Suite:
             # The set's own config dir and login, never the operator's (ergon issue 26), and
             # no API key (childenv.NEVER).
             extra["CLAUDE_CONFIG_DIR"] = str(self.state.claude_config)
+            if agent.fate:
+                extra[EFFORT_VAR] = (self.s.fates or Fates()).effort(agent.fate)
         if self.metered(agent):
             # Through cabal's meter, which forwards each call unchanged to the base
             # meter_upstream names. Claude Code keeps its own login; the meter never

@@ -7,9 +7,9 @@
 #   dispatches itself (cabal's review engine, tenishai/cabal#399). It needs python3.
 # --notes FILE: notes for the brief, as FATES_BRIEF_FILE (which it replaces when given).
 # --prepass FILE: Temperance's pre-pass report, put in Prudence's brief. cabal passes the
-#   reply of the last pre-pass seat that passed, so a Constance reply (its verdict line
+#   reply of the last pre-pass seat that reported, so a Constance reply (its verdict line
 #   counts "consistent") is put in under her name instead, never as Temperance's.
-# --prepass-dir DIR: every pre-pass report that passed, one <n>-<seat>.md each in seat
+# --prepass-dir DIR: every pre-pass report, findings included, one <n>-<seat>.md each in seat
 #   order (cabal's {prepass_dir}, tenishai/cabal#563). Each goes into Prudence's brief under
 #   its seat's name, and --prepass is then ignored. A DIR that isn't a directory, or holds
 #   no .md file (an older cabal leaves "{prepass_dir}" unfilled), falls back to --prepass.
@@ -151,7 +151,7 @@ fi
 report_heading() {
   case "$1" in
     temperance) printf "Temperance's pre-pass report for this commit:" ;;
-    constance) printf "Constance's concordance audit for this commit (it passed; it is not Temperance's pre-pass):" ;;
+    constance) printf "Constance's concordance audit for this commit (it is not Temperance's pre-pass):" ;;
     *) printf "%s's pre-pass report for this commit:" "$(printf %s "${1:0:1}" | tr "[:lower:]" "[:upper:]")${1:1}" ;;
   esac
 }
