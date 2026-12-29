@@ -256,11 +256,11 @@ def cmd_plan(args) -> int:
     stopped after it, with no agent and no review loop, so no work starts."""
     s = load(resolve_set_file(args.set_file))
     state = StateDir(s.name)
+    if not cabal_has_plans():
+        return EX_CONFIG
 
     def cbl(suite: Suite) -> int:
         env = dict(os.environ, **suite.cabal_env())
-        if not cabal_has_plans():
-            return EX_CONFIG
         # The terminal is the command's own: `approve` shows the plan and reads a typed answer.
         return subprocess.run([tool("cbl"), "work", args.verb, *args.rest], env=env).returncode
 
