@@ -75,6 +75,8 @@ is deliberate: it tests the wiring with no key.
 | Stop once the running tasks finish | `ergon down --set <set> --drain [--timeout S]` |
 | Stop now; running tasks fail | `ergon down --set <set> --force` |
 | Restart, e.g. after an upgrade | `ergon restart --drain <set file>` |
+| Do one job and stop | `ergon run <set file> --brief <brief>` ([07](07-ergon-run.md)) |
+| Split a big goal into issues, approve them, and work through them | `ergon plan new`, `show` and `approve`, then `ergon run --plan` ([07](07-ergon-run.md#plans)) |
 
 `ergon cbl` is cabal's own `cbl` with the set's address and operator login filled in, so anything
 `cbl --help` lists works through it.

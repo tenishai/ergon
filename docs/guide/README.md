@@ -25,7 +25,7 @@ version it ships with. When this guide and the code disagree, the code is right;
 | [04 The set file](04-set-file.md) | Every table and key, with a worked example | write or review a set file |
 | [05 Reviews: the Fates](05-fates.md) | How a labelled PR becomes three reviews and a verdict | want PRs reviewed |
 | [06 Coding: the wrights](06-wrights.md) | What a wright does with a task, its engines, how to give it work, what it can reach | want code written |
-| [07 Jobs: `ergon run` and the primus](07-ergon-run.md) | Briefs, the primus seat, waits, questions, exit codes | want a set to do a job and stop |
+| [07 Jobs: `ergon run` and the primus](07-ergon-run.md) | Briefs, the primus seat, waits, questions, exit codes, plans | want a set to do a job and stop |
 | [08 ergon on Kubernetes](08-ergon-on-kubernetes.md) | `render`, `apply`, egress, runner pods | deploy a set to k3s |
 | [09 Egress](09-egress.md) | What a rendered set can reach, the Smokescreen proxies, their allowlists and logs | a seat can't reach something, or you need to know why it can |
 | [10 bento](10-bento.md) | What's in the box, and how ergon runs in it | have a bento, or want one |
@@ -33,7 +33,7 @@ version it ships with. When this guide and the code disagree, the code is right;
 | [12 Troubleshooting](12-troubleshooting.md) | Symptoms and fixes we've already hit | something is wrong |
 | [13 Known limits](13-known-limits.md) | What ergon doesn't do yet, or doesn't do well | are about to rely on it |
 | [14 Glossary](14-glossary.md) | Every named component and term, in a sentence or two | meet a word you don't know |
-| [15 Install it for someone (for an AI agent)](15-ai-agent-install.md) | The whole path for an agent setting ergon up for a person: in a bento through the setup helper, or on their machine | you're an agent asked to install ergon |
+| [15 Install it for someone (for an AI agent)](15-ai-agent-install.md) | The whole path for an agent setting ergon up for a person: in a bento through the setup helper, or on their machine; then using it, plans included | you're an agent asked to install or use ergon |
 
 ## Words used throughout
 
