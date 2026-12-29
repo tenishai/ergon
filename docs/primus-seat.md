@@ -46,12 +46,14 @@ tool (agents `prudence/agent.yaml:25-28`, allowlist at `:54`, per-task fields bo
 - The ledger stays in cabal (Rich, 2026-11-29). Tasks, subscriptions and waits live in cabal's database.
   ergon keeps only worktree receipts and the run record. `ledger_mcp` holds no state of its own: it
   calls cabal, so "a primus that dies loses no state" holds with no extra moving part.
-- Ten tools, named for the seat and no more (seven in the first design; `ledger.brief` was added for issue 96,
-  because a wake after the first carries only its own text; `ledger.wait_for` for issue 116; `ledger.review` for issue 28): `ledger.create_task`, `ledger.outcome`,
+- Fifteen tools, named for the seat and no more (seven in the first design; `ledger.brief` was added for issue 96,
+  because a wake after the first carries only its own text; `ledger.wait_for` for issue 116; `ledger.review` for issue 28,
+  `ledger.propose_plan` and the four for working a plan for issue 121): `ledger.create_task`, `ledger.outcome`,
   `ledger.inbox`, `ledger.answer`, `ledger.ask` (ask a question; since issue 116 part 2 it records the question in `runs/<id>.asks` and `ergon run` delivers it and wakes the primus on the answer, the reference's "Questions are code too", docs/reference.md), `ledger.brief` (the run's brief and
   done-check, read from `runs/<id>.brief`, a file `ergon run` writes), `ledger.wait_for` (say what to wait for, then end
   the turn), `ledger.review` (the newest cabal review of a pull request, with its findings), `ledger.finish`,
-  and `ledger.consult` for the curators (question 4). `tools.allow` lists exactly these (`bundle.py:494`: an empty
+  `ledger.propose_plan` (store a plan for a person to approve), `ledger.plan`,
+  `ledger.record_pr`, `ledger.run_check` and `ledger.block_issue` (for a run that works through a plan), and `ledger.consult` for the curators (question 4). `tools.allow` lists exactly these (`bundle.py:494`: an empty
   list denies everything), and the engine allowlists only those (`claude_code.py:157`).
 - `create_task` does the dispatch itself: it asks cabal to record the task, sends the A2A task with
   `taskPushNotificationConfig` naming the primus (cabal `core/routes/a2a_v1.py:26-34`), and refuses a brief that
