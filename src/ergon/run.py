@@ -1288,7 +1288,11 @@ def start_plan(plan: planrun.PlanRun, should_stop: Callable[[], bool], result: R
 
 
 def end_plan(plan: planrun.PlanRun, result: Result) -> None:
-    """Where the plan stands, for the exit code and the report, while cabal is still up."""
+    """Let go of the plan, and say where it stands for the exit code and the report, while cabal is still up."""
+    try:
+        plan.let_go()
+    except (CabalError, OSError) as e:
+        log.warning("couldn't cancel what still runs on the plan; a try may be counted as failed (%s)", e)
     try:
         body = plan.read()
     except (CabalError, OSError) as e:

@@ -15,6 +15,7 @@ import logging
 import re
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,6 +29,7 @@ from .work import cabal_url
 
 log = logging.getLogger(__name__)
 
+LET_GO_S = 10.0  # how long the end of a run waits for cabal to release the issues of canceled tasks
 LOOK_S = 30.0
 OWNER_NAME = re.compile(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$", re.I)
 
@@ -94,13 +96,16 @@ class PlanRun:
 
     # -- cabal --------------------------------------------------------------------------
 
-    def _call(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _cabal(self) -> Cabal:
         url = cabal_url(self.state)
         if url is None:
             raise CabalError("the set has no cabal")
-        token = (self.state.cabal_home / "token").read_text().strip()
+        return Cabal(url, (self.state.cabal_home / "token").read_text().strip())
+
+    def _call(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        cabal = self._cabal()
         try:
-            return Cabal(url, token).call(method, f"/work{path}", body=body)["plan"]
+            return cabal.call(method, f"/work{path}", body=body)["plan"]
         except CabalError as e:
             if e.status == 404 and str(e).endswith("Not Found"):
                 raise CabalError(plans.NEEDS, 404) from e
@@ -108,6 +113,20 @@ class PlanRun:
 
     def read(self) -> dict[str, Any]:
         return self._call("GET", f"/plans/{self.plan_id}")
+
+    def let_go(self) -> None:
+        """Cancel the tasks still running on the plan's issues, before the run stops their agents. cabal counts a
+        canceled task as stopped; one whose agent died under it is a failed try, and three of those block the issue."""
+        held = {i["task_id"] for i in self.read()["issues"] if i["state"] == "claimed"}
+        cabal = self._cabal()
+        canceled = held & {t["task_id"] for t in cabal.get("/admin/tasks/running")["tasks"]}
+        for task in canceled:
+            log.info("canceling task %s: the run is over", task)
+            cabal.call("POST", f"/admin/tasks/{task}/abort")
+        until = time.monotonic() + LET_GO_S
+        while canceled and time.monotonic() < until:  # so that the report says where the issues ended up
+            time.sleep(0.2)
+            canceled &= {i["task_id"] for i in self.read()["issues"] if i["state"] == "claimed"}
 
     # -- before the primus starts ----------------------------------------------------------
 

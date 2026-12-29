@@ -49,9 +49,15 @@ class Cabal:
         self.plan = plan_of(issue())
         self.posts: list[tuple[str, dict]] = []
         self.refuse: tuple[int, str] | None = None
+        self.running: list[str] = []  # task ids
 
     def post(self, path, body):
         self.posts.append((path, body))
+        if path.endswith("/abort"):
+            tid = path.split("/")[-2]
+            self.running.remove(tid)
+            next(i for i in self.plan["issues"] if i.get("task_id") == tid).update(state="open", task_id=None)
+            return
         row = next(i for i in self.plan["issues"] if i["id"] == path.split("/")[-2])
         if path.endswith("/check") and body["exit_code"] == 0:
             row.update(state="done", ready=False, next=None)
@@ -78,7 +84,9 @@ def cabal():
             if fake.refuse:
                 code, out = fake.refuse[0], {"detail": fake.refuse[1]}
             elif self.command == "POST":
-                fake.post(self.path, json.loads(body))
+                fake.post(self.path, json.loads(body or b"{}"))
+            elif self.path == "/admin/tasks/running":
+                out = {"tasks": [{"task_id": t} for t in fake.running]}
             data = json.dumps(out or {"plan": fake.plan}).encode()
             self.send_response(code)
             self.send_header("Content-Length", str(len(data)))
@@ -129,6 +137,24 @@ def settle(p):
 
 def ask(tmp_path, n=1):
     lm.append_line(plans.checks_file_for(tmp_path / "r1.json"), {"id": f"c{n}", "issue": f"i{n}"})
+
+
+def test_the_end_of_a_run_cancels_only_what_still_runs_on_the_plan(cabal, pr):
+    cabal.plan = plan_of(issue(state="claimed", task_id="t1"), issue(2, "claimed", task_id="t2"), issue(3, task_id=None))
+    cabal.running = ["t1", "t-other"]  # t2 waits for a person's answer, so cabal doesn't list it as running
+    result = run.Result()
+    run.end_plan(pr, result)
+    assert [p for p, _ in cabal.posts] == ["/admin/tasks/t1/abort"]
+    assert [i["state"] for i in cabal.plan["issues"]] == ["open", "claimed", "open"]
+    assert any("issue 1 (T1) [open]" in line for line in result.report)
+
+
+def test_a_cancel_that_fails_does_not_hide_where_the_plan_stands(cabal, pr, monkeypatch):
+    cabal.plan = plan_of(issue(state="claimed", task_id="t1"))
+    monkeypatch.setattr(pr, "let_go", lambda: (_ for _ in ()).throw(planrun.CabalError("gone")))
+    result = run.Result()
+    run.end_plan(pr, result)
+    assert result.plan_state == "approved" and len(result.report) == 1
 
 
 # --- checks ------------------------------------------------------------------------------

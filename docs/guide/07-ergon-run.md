@@ -130,7 +130,7 @@ primus's notes under a heading of their own.
 - **An issue is done** when its pull request merges, or when ergon ran its check on the default branch and it
   passed. The primus asks for the check, but can't report a result.
 - **After three failed tries** the issue waits for you. The third try starts again from the default branch with
-  the reasons the first two failed.
+  the reasons the first two failed. A task cut off because you stopped the run isn't a failed try.
 - **When the plan is done**, ergon runs the goal's done-check, and the run exits 0 if that passes. If issues are
   left, the run exits 75 and lists each one and who acts next. Merge, unblock or drop what is yours, then run the
   same command again.
