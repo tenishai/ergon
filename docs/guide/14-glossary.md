@@ -26,6 +26,7 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | **liminal** | An MCP gateway: one connection per agent, many tool handlers behind it. Neither ergon nor bento runs one. |
 | **meter** | cabal counting each task's model tokens by passing the agent's model calls through itself (`[cabal] meter = true`), under `ergon up` and in a rendered set. |
 | **operator** | The person running a set. ergon logs them into cabal and uses that login for admin calls. |
+| **plan** | A goal split into issues, for work too big for one run. The primus writes it, you approve it, and `ergon run --plan` works through it. It is kept in cabal's database. Not the setup helper's `propose_plan`, which proposes a change to an ergon install. [07](07-ergon-run.md#plans) |
 | **primus** | The seat that leads an `ergon run` job: hands out work, waits, and decides when it's done. It can't write code. [07](07-ergon-run.md) |
 | **profile** | Which seats a render or the image runs: `fates`, `wrights` or `all` (`--profile`, `ERGON_PROFILE`). |
 | **Prudence** | The Fate that reviews a diff for correctness and posts the review on GitHub, as the reviewer account you give her. She can run the PR's tests in a runner pod. Her approval is what a merge is pinned to. |

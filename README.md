@@ -24,6 +24,8 @@ handful of [daedalus](https://github.com/tenishai/daedalus) agents.
   and gives the verdict.
 - **Does a job and stops.** `ergon run` hands a brief to the primus, which splits it into tasks for
   the wrights, and the run ends when a check you wrote passes.
+- **Plans bigger work.** `ergon plan new` splits a goal into issues; you approve them, and
+  `ergon run --plan` works through them.
 - **Runs where you do.** As processes on your machine with `ergon up`, or on k3s (including
   [bento](https://github.com/tenishai/bento)) with `ergon render` and `ergon apply`.
 - **Talks to your chat client.** `ergon serve` is an MCP server: from Claude Code or any other
