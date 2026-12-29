@@ -111,8 +111,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import plans, waits, work
+from . import planrun, plans, waits, work
 from .asks import write_askconf
+from .cabal_client import CabalError
 from .childenv import child_env
 from .config import Brief, ConfigError, RunConfig, Set, load_brief
 from .ledger_mcp import NOTIFY_COMMAND
@@ -390,12 +391,33 @@ def _kill_group(proc: subprocess.Popen) -> None:
         pass
 
 
+class _Stopped(Exception):
+    pass
+
+
+def _wait(proc: subprocess.Popen, timeout_s: float, should_stop: Callable[[], bool] | None) -> str:
+    """The output of `proc` once it ends. Raises TimeoutExpired, or _Stopped when `should_stop` says so."""
+    if should_stop is None:
+        return proc.communicate(timeout=timeout_s)[0]
+    deadline = time.monotonic() + timeout_s
+    while True:
+        if should_stop():
+            raise _Stopped
+        left = deadline - time.monotonic()
+        try:
+            return proc.communicate(timeout=max(0.0, min(1.0, left)))[0]
+        except subprocess.TimeoutExpired:  # nothing read so far is lost: communicate goes on where it was
+            if left <= 1.0:
+                raise
+
+
 def run_done_check(repo: Path, check: str, pass_env: tuple[str, ...] = (),
-                   timeout_s: float = CHECK_TIMEOUT_S) -> CheckResult:
+                   timeout_s: float = CHECK_TIMEOUT_S, should_stop: Callable[[], bool] | None = None) -> CheckResult:
     """`check` (as `sh -c`) in a throwaway checkout of `repo`'s default branch after a fetch.
     A checkout of its own, so it can't see a worker's branch or uncommitted work. The check runs
     merged code, so it gets the base environment and the variables `pass_env` names, never the
-    operator's whole environment (issue 123)."""
+    operator's whole environment (issue 123). `should_stop` is asked every second; the check is killed once it
+    says so."""
     if not repo.is_dir():
         return CheckResult(False, f"done.repo {repo} is not a directory")
     try:
@@ -424,7 +446,10 @@ def run_done_check(repo: Path, check: str, pass_env: tuple[str, ...] = (),
                                 stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True,
                                 env=env)
         try:
-            out, _ = proc.communicate(timeout=timeout_s)
+            out = _wait(proc, timeout_s, should_stop)
+        except _Stopped:
+            _kill_group(proc)
+            return CheckResult(False, "the check was stopped", sha)
         except subprocess.TimeoutExpired:
             _kill_group(proc)
             return CheckResult(False, f"the check ran past {timeout_s:.0f}s and was killed", sha)
@@ -685,6 +710,7 @@ class Result:
     keep_open: bool = False  # a refused resume (open questions), or a resume whose root was dispatched that lost a child, raised in bring-up, or could not read the open questions: its record keeps no outcome, so a later start can resume
     left: list[str] = field(default_factory=list)  # children the final stop could not stop
     finish: str | None = None  # the summary the primus's `finish` wrote, when the run ended on it
+    plan_state: str | None = None  # where the run's plan stood at the end, for `ergon run --plan`
 
 
 def root_file_for(record_path: Path) -> Path:
@@ -920,7 +946,7 @@ def follow_root(suite, sup: Supervisor, should_stop: Callable[[], bool], brief: 
                 safety_s: float, result: Result, questions: Callable[[StateDir], list[dict[str, Any]]],
                 set_name: str, resume_id: str | None = None, resuming: bool = False,
                 finish_file: Path | None = None, watch: FinishWatch | None = None,
-                ask: RunConfig | None = None) -> int:
+                ask: RunConfig | None = None, plan: planrun.PlanRun | None = None) -> int:
     """Follow the root to the run's end. With `finish_file` (the primus got the ledger environment)
     the end is the primus's `finish`, not the root settling: see `settled` below."""
     watch = watch or FinishWatch()
@@ -1090,7 +1116,7 @@ def follow_root(suite, sup: Supervisor, should_stop: Callable[[], bool], brief: 
             # A declared wait or settles waiting for their wake keep the run alive (issue 116): the
             # primus waits in ergon's loop, not in a scheduled task cabal would list as open.
             active = (watch.busy(state, brief.agent) or bool(open_in_tree(body))
-                      or (waker is not None and waker.active()))
+                      or (waker is not None and waker.active()) or (plan is not None and plan.busy()))
         except work.Unknown as e:
             log.warning("quiet look: couldn't read cabal (%s)", e)
             active = True
@@ -1154,6 +1180,8 @@ def follow_root(suite, sup: Supervisor, should_stop: Callable[[], bool], brief: 
             seen["quiet_since"] = None
         elif waker is not None:
             try:
+                if plan is not None:
+                    waker.news += plan.step(now)
                 waker.step()  # at most every watch_s; never once the finish exists
             except Exception:  # noqa: BLE001 -- a wake that fails (a full disk, say) must not end the run
                 log.exception("wake: the step failed; trying again at the next one")
@@ -1239,13 +1267,59 @@ def follow_root(suite, sup: Supervisor, should_stop: Callable[[], bool], brief: 
     return result.code
 
 
+def start_plan(plan: planrun.PlanRun, should_stop: Callable[[], bool], result: Result, resuming: bool) -> int | None:
+    """Read the plan and try its checks before the primus starts. An exit code if the run ends here."""
+    try:
+        body = plan.read()
+        if body["state"] == "approved":
+            plan.try_checks(body, should_stop)
+    except (CabalError, OSError) as e:
+        result.outcome, result.code, result.keep_open = "failed", EX_FAILED, resuming
+        result.reason = f"couldn't start on the plan, so nothing was dispatched: {e}"
+        return result.code
+    if body["state"] == "proposed":
+        result.outcome, result.code = "refused", EX_FAILED
+        result.reason = f"plan {plan.plan_id} isn't approved; read it and approve it with `ergon plan approve`"
+        return result.code
+    if body["state"] != "approved" and not resuming:
+        result.plan_state, result.outcome, result.code = body["state"], "completed", EX_OK
+        return result.code  # nothing left to do: the done-check decides
+    return None
+
+
+def end_plan(plan: planrun.PlanRun, result: Result) -> None:
+    """Let go of the plan, and say where it stands for the exit code and the report, while cabal is still up."""
+    try:
+        plan.let_go()
+    except (CabalError, OSError) as e:
+        log.warning("couldn't cancel what still runs on the plan; a try may be counted as failed (%s)", e)
+    try:
+        body = plan.read()
+    except (CabalError, OSError) as e:
+        log.warning("couldn't read the plan at the end of the run (%s)", e)
+        result.report.append(f"ergon: couldn't read plan {plan.plan_id} at the end: {e}")
+        return
+    result.plan_state = body["state"]
+    result.report += [f"ergon: left in the plan: {line}" for line in planrun.left(body)]
+
+
+def plan_not_done(plan_id: str, plan_state: str | None) -> tuple[str, int, str]:
+    if plan_state == "approved":
+        return "plan-open", EX_TEMPFAIL, (f"plan {plan_id} has work left, listed above; `ergon run --plan {plan_id}` "
+                                          "carries on with it")
+    return "failed", EX_FAILED, (f"plan {plan_id} is {plan_state}" if plan_state
+                                 else f"the primus finished but plan {plan_id} couldn't be read")
+
+
 def execute(s: Set, state: StateDir, brief_path: Path, sup: Supervisor, run_up: Callable[..., int],
             suite_class: type, *, drain: Callable[[StateDir], None] = default_drain,
             check: Callable[[Path, str, tuple[str, ...]], CheckResult] = run_done_check, safety_s: float = SAFETY_S,
             questions: Callable[[StateDir], list[dict[str, Any]]] = default_questions,
             fresh: bool = False, watch: FinishWatch | None = None, job: dict[str, Any] | None = None) -> int:
     """`job` says what the run is for when it isn't to do the brief's work (plans.py). `{"mode": "new"}`
-    writes a plan: the run ends well when one was proposed, and the brief's done-check is not run."""
+    writes a plan: the run ends well when one was proposed, and the brief's done-check is not run.
+    `{"mode": "run", "plan": <id>}` works through one (planrun.py): with every issue done the done-check
+    decides, and with some left the run exits 75 and says which."""
     brief = load_brief(brief_path)
     watch = watch or FinishWatch.from_env()
     if brief.agent not in {a.name for a in s.agents}:
@@ -1295,9 +1369,22 @@ def execute(s: Set, state: StateDir, brief_path: Path, sup: Supervisor, run_up: 
         seat = getattr(suite, "seat", None)
         agent = next(a for a in s.agents if a.name == brief.agent)
         finish_file = seat.finish_file if seat is not None and uses_ledger(agent) else None
-        code = follow_root(suite, sup, should_stop, brief, record, record_path, notices, state, drain,
-                           safety_s, result, questions, s.name, resume_id, bool(earlier and not fresh),
-                           finish_file, watch, getattr(s, "run", None))
+        plan = None
+        if job is not None and job["mode"] == "run":
+            plan = planrun.PlanRun(
+                job["plan"], state, record_path, brief.done_repo,
+                lambda text, stop: run_done_check(brief.done_repo, text, brief.done_env, should_stop=stop),
+                resumed=resume_id is not None)
+            if (code := start_plan(plan, should_stop, result, resume_id is not None)) is not None:
+                return code
+        try:
+            code = follow_root(suite, sup, should_stop, brief, record, record_path, notices, state, drain,
+                               safety_s, result, questions, s.name, resume_id, bool(earlier and not fresh),
+                               finish_file, watch, getattr(s, "run", None), plan)
+        finally:
+            if plan is not None:
+                plan.close()
+                end_plan(plan, result)
         result.followed = True
         return code
 
@@ -1356,9 +1443,12 @@ def execute(s: Set, state: StateDir, brief_path: Path, sup: Supervisor, run_up: 
             elif job is not None and job["mode"] == "new":
                 ids = plans.proposed(plans.proposed_file_for(record_path))
                 if ids:
+                    plans.keep_goal(state, ids[-1], brief.text)
                     outcome, code, reason = "done", EX_OK, f"plan {ids[-1]} is proposed; nothing starts until you approve it"
                 else:
                     outcome, code, reason = "no-plan", EX_FAILED, "the primus finished without proposing a plan"
+            elif job is not None and result.plan_state != "done":
+                outcome, code, reason = plan_not_done(job["plan"], result.plan_state)
             elif gate["stop"]:  # a stop landed after the root settled, before the check began
                 outcome, code, reason = "stopped", EX_STOPPED, "stopped by the operator before the done-check"
             else:
@@ -1371,12 +1461,15 @@ def execute(s: Set, state: StateDir, brief_path: Path, sup: Supervisor, run_up: 
                     outcome, code, reason = "stopped", EX_STOPPED, "stopped by the operator during the done-check"
                 else:
                     at = f" at {res.sha[:12]}" if res.sha else ""
-                    if res.passed:
+                    if res.passed and job is not None:
+                        outcome, code, reason = "done", EX_OK, f"every issue of the plan is finished and the done-check passed{at}"
+                    elif res.passed:
                         outcome, code, reason = "done", EX_OK, (
                             f"the primus finished and the done-check passed{at}" if result.finish is not None
                             else f"the root completed and the done-check passed{at}")
                     else:
-                        outcome, code, reason = "check-failed", EX_CHECK_FAILED, f"the root completed but {res.detail}"
+                        outcome, code, reason = "check-failed", EX_CHECK_FAILED, (
+                            f"{'every issue of the plan is finished' if job is not None else 'the root completed'} but {res.detail}")
                 finally:
                     gate["checking"] = False
     finally:

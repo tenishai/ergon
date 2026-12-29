@@ -92,7 +92,15 @@ from .asks import (
     same_question,
 )
 from .cabal_client import Cabal, CabalError
-from .plans import NEEDS, plan_file_for, proposed, proposed_file_for, read_job
+from .plans import (
+    NEEDS,
+    checks_file_for,
+    plan_file_for,
+    proposed,
+    proposed_file_for,
+    read_checks,
+    read_job,
+)
 from .scrub import scrub
 
 PROTOCOL_VERSION = "2025-03-26"
@@ -429,7 +437,8 @@ class Ledger:
         return Path(self.cfg.finish_file).with_name(f"{self.cfg.run_id}.json")
 
     def _job(self) -> dict[str, Any]:
-        """What the run is for: `{"mode": "new"}` for one that writes a plan, {} for an ordinary run."""
+        """What the run is for: `{"mode": "new"}` for one that writes a plan, `{"mode": "run", "plan": <id>}` for
+        one that works through it, {} for an ordinary run."""
         record = self._record_path()
         try:
             return (read_job(plan_file_for(record)) if record else None) or {}
@@ -474,6 +483,68 @@ class Ledger:
                     "before that. Put the plan id in your summary.",
         }
 
+    def _plan(self) -> dict[str, Any]:
+        """The plan this run works through, or the one it proposed, read now."""
+        job, mine = self._job(), self._proposed()
+        plan_id = job.get("plan") or (mine[-1] if mine else None)
+        if not plan_id:
+            raise ToolError("this run has no plan")
+        return self._work("GET", f"/plans/{urllib.parse.quote(str(plan_id), safe='')}")
+
+    def _issue(self, plan: dict[str, Any], issue: Any) -> dict[str, Any]:
+        """An issue of the plan, by its number in the plan or its id."""
+        found = next((i for i in plan["issues"] if str(issue).strip() in (str(i["position"]), i["id"])), None)
+        if found is None:
+            raise ToolError(f"the plan has no issue {issue!r}; it has 1 to {len(plan['issues'])}")
+        return found
+
+    def _run_issue(self, issue: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+        if self._job().get("mode") != "run":
+            raise ToolError("this run doesn't work through a plan, so it has no issues")
+        plan = self._plan()
+        return plan, self._issue(plan, issue)
+
+    def plan(self, issue: str | None = None) -> dict[str, Any]:
+        plan = self._plan()
+        number = {i["id"]: i["position"] for i in plan["issues"]}
+        if issue is not None:
+            return self._issue(plan, issue)
+        fields = ("position", "id", "title", "state", "ready", "next", "files", "repo", "branch", "pr", "failed_tries",
+                  "blocked_reason", "done_kind", "done_check")
+        return {
+            **{k: plan[k] for k in ("id", "title", "goal", "state", "paused_reason")},
+            "issues": [{**{k: i[k] for k in fields}, "needs": [number.get(n, n) for n in i["needs"]]} for i in plan["issues"]],
+        }
+
+    def record_pr(self, issue: str, pr: int, branch: str | None = None) -> dict[str, Any]:
+        if isinstance(pr, bool) or not isinstance(pr, int) or pr < 1:
+            raise ToolError("pr is the pull request's number")
+        _, row = self._run_issue(issue)
+        body = {"pr": pr, "agent": self.cfg.primus, **({"branch": branch} if branch else {})}
+        after = self._issue(self._work("POST", f"/issues/{row['id']}/pr", body), row["id"])
+        return {"issue": after["position"], "state": after["state"], "repo": after["repo"], "pr": after["pr"], "next": after["next"]}
+
+    def block_issue(self, issue: str, reason: str, for_whom: str | None = None) -> dict[str, Any]:
+        _, row = self._run_issue(issue)
+        body = {"reason": reason, "agent": self.cfg.primus, **({"on": for_whom} if for_whom else {})}
+        after = self._issue(self._work("POST", f"/issues/{row['id']}/block", body), row["id"])
+        return {"issue": after["position"], "state": after["state"], "next": after["next"]}
+
+    def run_check(self, issue: str) -> dict[str, Any]:
+        _, row = self._run_issue(issue)
+        if row["done_kind"] != "check":
+            raise ToolError(f"issue {row['position']} is done when its pull request merges; it has no check")
+        if row["state"] not in ("open", "in_review"):
+            raise ToolError(f"issue {row['position']} is {row['state']}; its check runs once its work is handed in")
+        record = self._record_path()
+        assert record is not None  # the job file is beside it
+        path = checks_file_for(record)
+        if not any(c["issue"] == row["id"] for c in read_checks(path)):
+            append_line(path, {"id": uuid.uuid4().hex[:12], "issue": row["id"], "at": iso(time.time())})
+        return {"issue": row["position"], "check": row["done_check"],
+                "next": "ergon runs it on the default branch and wakes you with the result. Call wait_for with an until "
+                        "time and end your turn."}
+
     # -- tools ------------------------------------------------------------------
 
     def _check_not_before(self, value: Any) -> str:
@@ -506,7 +577,7 @@ class Ledger:
         return value.strip(), at
 
     def create_task(self, agent_or_group: str, brief: str, budget: int | None = None,
-                    not_before: str | None = None) -> dict[str, Any]:
+                    not_before: str | None = None, issue: str | None = None) -> dict[str, Any]:
         if not isinstance(brief, str) or not brief.strip():
             raise ToolError("brief is empty")
         if agent_or_group == self.cfg.primus:
@@ -531,6 +602,11 @@ class Ledger:
             metadata["ergon_budget"] = budget
         if not_before_text is not None:
             metadata["cabal_not_before"] = not_before_text
+        if issue is not None:
+            plan, row = self._run_issue(issue)
+            # The dispatch claims the issue: cabal refuses it if the issue can't start or someone else has it.
+            metadata["cabal_work_issue"] = row["id"]
+            brief = issue_brief(plan, row, brief)
         task = self._send(target, brief, metadata, notify=True)
         out = {"task_id": task["id"], "state": _state(task)}
         if not_before_text is not None:
@@ -805,6 +881,8 @@ class Ledger:
                             "run goes on. Call wait_for with those tasks and end your turn, then finish once they have "
                             "settled. To abandon that work instead, say so in the summary and call finish with force "
                             "true: open tasks get up to 60 seconds, then are stopped, and what they had not done is lost.")
+        if self._job().get("mode") == "run" and not force:
+            self._refuse_to_leave_work()
         planning = self._job().get("mode") == "new"
         if planning and not force and not self._proposed():
             raise ToolError("this run is for writing a plan and none was proposed. Nothing was recorded. Call propose_plan "
@@ -822,9 +900,22 @@ class Ledger:
                            "are still open. End your turn now with the summary as your whole reply.")
         else:
             out["next"] = "The run is finished and this cannot be undone. End your turn now with the summary as your whole reply."
-        if not planning:
+        if self._job().get("mode") == "run":
+            out["next"] += " If every issue is done, ergon now runs the done-check; if not, the next run carries on."
+        elif not planning:
             out["next"] += " ergon now runs the done-check, which is in the brief tool."
         return out
+
+    def _refuse_to_leave_work(self) -> None:
+        """A run of a plan ends when the primus can do nothing more: the rest waits for a person or a review."""
+        record = self._record_path()
+        if record and read_checks(checks_file_for(record)):
+            raise ToolError("a check you asked for hasn't finished. Nothing was recorded. Wait for its result with wait_for.")
+        plan = self._plan()
+        yours = [f"issue {i['position']}: {i['next']['why']}" for i in plan["issues"] if (i["next"] or {}).get("who") == "lead"]
+        if yours:
+            raise ToolError(f"these are still yours to act on: {'; '.join(yours)}. Nothing was recorded. To leave them for "
+                            "the next run, say so in the summary and call finish with force true.")
 
     def brief(self) -> dict[str, Any]:
         """The run's brief as `ergon run` dispatched it, and its done-check. A wake after the first
@@ -887,6 +978,45 @@ class Ledger:
             return f"no knowledge: {exc}"
 
 
+def issue_brief(plan: dict[str, Any], issue: dict[str, Any], notes: str) -> str:
+    """The text a worker gets for an issue. It is the text the person approved, word for word, and the primus's
+    notes come after it under their own heading, so a worker can tell the two apart."""
+    def bullets(items: list[str]) -> str:
+        return "\n".join(f"- {i}" for i in items)
+
+    parts = [
+        f"# {issue['title']}",
+        f"This is issue {issue['position']} of the plan \"{plan['title']}\". A person approved the text down to \"How this "
+        "task goes\". Do what it says and nothing more. If it is wrong, or can't be done as written, stop and say so with "
+        "`STATUS: blocked`: don't work around it.",
+        f"## The goal of the whole plan\n\n{plan['goal']}",
+        f"## The work\n\n{issue['brief']}",
+        "## What must be true at the end\n\n" + bullets(
+            [f"{a['id']}: {a['text']} (checked by: {a['verify']})" for a in issue["acceptance"]]),
+    ]
+    if issue["non_goals"]:
+        parts.append("## What not to do\n\n" + bullets(issue["non_goals"]))
+    if issue["files"]:
+        parts.append("## The files this issue owns\n\n" + bullets(issue["files"]) + "\n\nOther issues own other files. If you "
+                     "have to change one that isn't listed, say which and why in your reply.")
+    if issue["done_check"]:
+        parts.append(f"## When it is done\n\nThis command exits 0 on the default branch:\n\n    {issue['done_check']}")
+    how = []
+    if issue["done_kind"] == "pr_merged":
+        how.append(f"Open a pull request in {issue['repo']} from your branch when the work is ready, and give its number in "
+                   "your last line. The issue is done when it merges; you don't merge it.")
+    if issue["failed_tries"] >= 2:
+        how.append("This is the last try before a person is asked. Start again from the default branch, on a branch with a new "
+                   "name, and don't build on the earlier work: it may be what is wrong.")
+    elif issue["branch"]:
+        pr = f" (pull request {issue['pr']})" if issue["pr"] else ""
+        how.append(f"Continue branch {issue['branch']}{pr}.")
+    if issue["failures"]:
+        how.append("Earlier tries failed:\n" + bullets(issue["failures"]))
+    parts.append("## How this task goes\n\n" + "\n\n".join([*how, f"Notes from the primus:\n\n{notes}"]))
+    return "\n\n".join(parts)
+
+
 # -- the MCP wire ------------------------------------------------------------------
 
 def _schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
@@ -909,8 +1039,8 @@ _ISSUE = _schema({
     "done_check": {**_S, "description": "for check only: the exact command ergon runs on the default branch; exit 0 is done"},
 }, ["key", "title", "brief", "acceptance", "done_kind"])
 _TOOLS: list[dict[str, Any]] = [
-    {"name": "create_task", "description": "Dispatch a brief to an agent or group:<name>, detached. Returns the task id. When it settles, ergon records it (no model runs) and reports it in your next wake; to be woken by it, name it in wait_for. budget is this task's allowance, a label: the run as a whole is held to its budget by cabal's meter, by measured spend, and a run whose budget is spent has its model calls refused. not_before (ISO 8601 with a UTC offset, e.g. 2026-12-08T17:00:00-05:00) holds the task until then (a build window, say); a held task counts as open, so the run waits for it. Refused if it is after this run's login expires. A task to yourself, or to a group whose first member is you, is refused, with or without not_before: to wait, use wait_for.",
-     "inputSchema": _schema({"agent_or_group": _S, "brief": _S, "budget": {"type": "integer"}, "not_before": _S}, ["agent_or_group", "brief"])},
+    {"name": "create_task", "description": "Dispatch a brief to an agent or group:<name>, detached. Returns the task id. When it settles, ergon records it (no model runs) and reports it in your next wake; to be woken by it, name it in wait_for. budget is this task's allowance, a label: the run as a whole is held to its budget by cabal's meter, by measured spend, and a run whose budget is spent has its model calls refused. not_before (ISO 8601 with a UTC offset, e.g. 2026-12-08T17:00:00-05:00) holds the task until then (a build window, say); a held task counts as open, so the run waits for it. Refused if it is after this run's login expires. A task to yourself, or to a group whose first member is you, is refused, with or without not_before: to wait, use wait_for. In a run of a plan, issue (its number or id) starts that issue: the worker gets the approved text of the issue with your brief after it as notes, and it is refused if the issue can't start now or another task has it.",
+     "inputSchema": _schema({"agent_or_group": _S, "brief": _S, "budget": {"type": "integer"}, "not_before": _S, "issue": _S}, ["agent_or_group", "brief"])},
     {"name": "wait_for", "description": "Say what you wait for, then end your turn: nothing runs while you wait, and ergon wakes you once, when the wait fires, with what changed, every task that settled since your last wake, and your note. It fires when the tasks settle (mode any: one of them; all: every one), when a pull request's head commit, review decision, labels or state change from what they are now (a pull request GitHub updated after you set the wait but before ergon first looks at it, which can be minutes or, across a restart, longer, wakes you too, comments included), when cabal's review of a pull request you named ends (stopped, failed, changes, approved, unmerged or canceled; read it with review; one that ended before this call doesn't fire it, so call review first), or at until, whichever comes first. until is required (ISO 8601 with a UTC offset; not after this run's login expires) and is also a plain clock wake. note is your own text, given back in the wake: put the brief's key points and where you stand in it. A new call replaces the earlier wait; a fired wait is cleared, so call it again before you end a later turn. Some wakes don't fire the wait (an answered question, or a watched pull request ergon can't read or can read again): the wake says your wait still stands, so end your turn to keep it. With no wait, a batch of settled tasks still wakes you, at most every few minutes.",
      "inputSchema": _schema({"until": _S, "tasks": {"type": "array", "items": _S}, "mode": {"type": "string", "enum": ["any", "all"]},
                              "prs": {"type": "array", "items": _S, "description": "owner/repo#123"}, "note": _S}, ["until"])},
@@ -934,6 +1064,14 @@ _TOOLS: list[dict[str, Any]] = [
      "inputSchema": _schema({"title": _S, "goal": {**_S, "description": "what is true when the plan is done, and why it is wanted"},
                              "issues": {"type": "array", "items": _ISSUE}, "replaces": {**_S, "description": "the id of a proposed plan this one replaces"}},
                             ["title", "goal", "issues"])},
+    {"name": "plan", "description": "The plan this run works through (or the one it proposed): the goal, and for each issue its state, whether it is ready to start, who acts next and why, its pull request and what it needs. An issue whose next is lead is yours. With issue (its number or id), everything about that one, its whole text and why earlier tries failed included.",
+     "inputSchema": _schema({"issue": _S}, [])},
+    {"name": "record_pr", "description": "Note the pull request that holds an issue's work, and its branch. cabal watches it and marks the issue done when it merges. Until you do this, the issue can't be finished.",
+     "inputSchema": _schema({"issue": _S, "pr": {"type": "integer", "description": "the pull request's number, in the issue's repo"}, "branch": _S}, ["issue", "pr"])},
+    {"name": "run_check", "description": "Have ergon run an issue's check, the exact command a person approved, on the default branch. It returns at once and you are woken with the result; if it passes, the issue is done. Call it when the work is on the default branch: if a pull request holds it, after that merged.",
+     "inputSchema": _schema({"issue": _S}, ["issue"])},
+    {"name": "block_issue", "description": "Stop an issue until a person acts, for when its text is wrong, a worker says it can't be done as written, or it needs something only a person has. The reason is what they read, so say what you need from them. for_whom names someone other than the operator. Only a person can unblock it.",
+     "inputSchema": _schema({"issue": _S, "reason": _S, "for_whom": _S}, ["issue", "reason"])},
 ]
 _ARGS = {t["name"]: (set(t["inputSchema"]["properties"]), set(t["inputSchema"]["required"])) for t in _TOOLS}
 

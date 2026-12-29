@@ -137,7 +137,7 @@ def test_up_and_run_are_refused_while_a_run_is_live(tmp_path, monkeypatch, capsy
         monkeypatch.setattr(cli, "resolve_set_file", lambda _p: None)
         monkeypatch.setattr(cli, "StateDir", lambda _n: st)
         assert cli.cmd_up(SimpleNamespace(set_file=None)) == cli.EX_CONFIG
-        assert cli.cmd_run(SimpleNamespace(set_file=None, brief="f")) == cli.EX_CONFIG
+        assert cli.cmd_run(SimpleNamespace(set_file=None, brief="f", plan=None)) == cli.EX_CONFIG
         err = capsys.readouterr().err
         assert err.count(f"t is already up (ergon pid {ergon.pid})") == 2
     finally:

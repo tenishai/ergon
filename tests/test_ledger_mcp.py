@@ -831,7 +831,7 @@ def test_wire_lists_exactly_the_contract_tools(cabal):
     assert got[0]["result"]["capabilities"] == {"tools": {}}
     assert {t["name"] for t in got[1]["result"]["tools"]} == {
         "create_task", "wait_for", "outcome", "review", "inbox", "answer", "ask", "brief", "finish", "consult",
-        "propose_plan"}
+        "propose_plan", "plan", "record_pr", "run_check", "block_issue"}
 
 
 def test_tools_list_names_the_primus_its_own_agent_name_in_create_task(cabal):

@@ -232,11 +232,11 @@ def test_a_plan_command_uses_the_cabal_that_is_up(set_with_cbl, monkeypatch):
     assert started == [] and "work list" in (tmp_path / "calls").read_text()
 
 
-def test_a_cabal_without_plans_is_named(set_with_cbl, capfd):
-    tmp_path, _ = set_with_cbl
+def test_a_cabal_without_plans_is_named_and_not_started(set_with_cbl, capfd):
+    tmp_path, started = set_with_cbl
     (tmp_path / "old").touch()
     assert main(["plan", "list", str(tmp_path / "ergon.toml")]) == cli.EX_CONFIG
-    assert "this cabal has no plans" in capfd.readouterr().err and not (tmp_path / "calls").exists()
+    assert "this cabal has no plans" in capfd.readouterr().err and started == [] and not (tmp_path / "calls").exists()
 
 
 def test_a_plan_is_not_started_on_a_cabal_without_plans(set_with_cbl, monkeypatch, capfd):
@@ -244,8 +244,11 @@ def test_a_plan_is_not_started_on_a_cabal_without_plans(set_with_cbl, monkeypatc
     (tmp_path / "old").touch()
     (tmp_path / "goal.md").write_text(BRIEF)
     monkeypatch.setattr(run, "execute", lambda *a, **kw: pytest.fail("a model would run for nothing"))
-    assert main(["plan", "new", str(tmp_path / "ergon.toml"), "--brief", str(tmp_path / "goal.md")]) == cli.EX_CONFIG
-    assert "this cabal has no plans" in capfd.readouterr().err and started == []
+    brief = ["--brief", str(tmp_path / "goal.md")]
+    for command in (["plan", "new"], ["run", "--plan", "p1"]):
+        assert main([*command, str(tmp_path / "ergon.toml"), *brief]) == cli.EX_CONFIG
+        assert "this cabal has no plans" in capfd.readouterr().err
+    assert started == []
 
 
 def test_a_running_plan_command_counts_as_a_live_set(monkeypatch):
