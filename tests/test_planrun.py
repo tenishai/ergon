@@ -405,6 +405,17 @@ def test_the_brief_of_a_plans_runs_is_the_goals_header_and_stays_the_same(state,
         plans.run_brief(state, "../x", None)
 
 
+def test_both_briefs_name_the_agents_the_primus_can_send_work_to(state, tmp_path):
+    source = tmp_path / "goal.md"
+    source.write_text(BRIEF)
+    s = make_set(tmp_path)
+    said = "The agents you can send work to: `worker`."
+    planning = load_brief(plans.planning_brief(state, source, s)).body
+    assert said in planning and planning.index(said) < planning.index("The goal:")
+    assert said in load_brief(plans.run_brief(state, "p1", source, s)).body
+    assert "send work to" not in load_brief(plans.planning_brief(state, source)).body
+
+
 def plan_run(cabal, state, tmp_path, monkeypatch, check=OK):
     """`execute` on plan p1 with a primus that finishes in its first turn. (exit code, record, was it dispatched)."""
     s = make_set(tmp_path)

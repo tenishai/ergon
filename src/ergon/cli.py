@@ -182,7 +182,7 @@ def cmd_run(args) -> int:
     path = Path(args.brief).expanduser() if args.brief else None
     job = None
     if args.plan:
-        path, job = plans.run_brief(state, args.plan, path), {"mode": "run", "plan": args.plan}
+        path, job = plans.run_brief(state, args.plan, path, s), {"mode": "run", "plan": args.plan}
         needs_primus(s, load_brief(path).agent, "work through a plan")
     refused = preflight(s, state)
     if refused is not None:
@@ -204,7 +204,7 @@ def cmd_plan_new(args) -> int:
     s = load(resolve_set_file(args.set_file))
     state = StateDir(s.name)
     state.ensure()
-    path = plans.planning_brief(state, Path(args.brief).expanduser())
+    path = plans.planning_brief(state, Path(args.brief).expanduser(), s)
     needs_primus(s, load_brief(path).agent, "write a plan")
     refused = preflight(s, state)
     if refused is not None:
