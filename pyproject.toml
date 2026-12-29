@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tenish-ergon"
-version = "0.5.0"
+version = "0.6.0"
 description = "Run the tenish suite (cabal, daedalus agents) on one machine as supervised processes."
 readme = "README.md"
 license = "MIT"
@@ -17,7 +17,7 @@ requires-python = ">=3.12"
 # the extra.
 dependencies = [
     "tenish-techne[vectors,security]==0.22.0",
-    "tenish-cabal[memory]==0.9.0",
+    "tenish-cabal[memory]==0.10.0",
     "tenish-daedalus[techne,a2a,claude-code]==0.19.1",
     "tenish-kobo==0.3.139",
     # ergon serve checks sign-in tokens itself (signin.py); cabal needs it too, and

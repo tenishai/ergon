@@ -78,6 +78,8 @@ def test_builtin_or_no_agents_key_renders_every_seat_from_the_package(tmp_path, 
         bundle = yaml.safe_load(text)
         assert bundle["persona"] == str(co / seat / "persona.md")
         assert bundle["card"] == str(co / seat / "agent-card.json")
+        assert str(home / "wright" / "workspaces") in bundle["tools"]["workspace"]["parent"]
+    assert (home / "wright" / "workspaces").is_dir()  # a seat won't start without it (issue 143)
     for script in (co / "scripts").glob("*.sh"):
         assert os.access(script, os.X_OK), script
     assert main(["fates", str(p)]) == 0  # unpacking again replaces the copy in place

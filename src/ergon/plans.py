@@ -35,7 +35,7 @@ from .state import StateDir
 log = logging.getLogger(__name__)
 
 PLAN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
-NEEDS = "this cabal has no plans; they need one with tenishai/cabal issue 581"
+NEEDS = "this cabal has no plans; they need cabal 0.10.0 or later"
 
 PLAN_NOTE = """\
 This run writes a plan and builds nothing. The goal is below. Read "Planning" in your instructions, find out

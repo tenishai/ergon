@@ -310,6 +310,8 @@ def sync(state: StateDir, fates: Fates, seats: dict[str, str], bind_all: bool = 
         d.mkdir(parents=True, exist_ok=True)
         (d / "agent.yaml").write_text(render(seat, state, co, sha, fates, engine, bind_all))
         log.info("rendered %s from agents %s", seat, fates.tag)
+    # The bundles name this folder and daedalus won't start a seat without it (ergon issue 143).
+    (state.root / "workspaces").mkdir(parents=True, exist_ok=True)
     record = {"tag": fates.tag, "sha": sha, "repo": fates.repo, "seats": sorted(seats)}
     (fates_dir(state) / RECORD).write_text(json.dumps(record, indent=2) + "\n")
     return record

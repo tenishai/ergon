@@ -5,20 +5,23 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ## Unreleased
 
+## 0.6.0 (2026-12-29)
+
 ### Added
 
 - **A plan that outlives one run** (issue 121). `ergon plan new` has the primus split a goal into issues and store them in
   cabal. `ergon plan show` and `ergon plan approve` let you read it and approve it. `ergon run --plan <id>` works through it:
   the primus sends out the issues that can start, ergon runs their checks, and a run that is stopped or waits for you is carried
-  on by the next one. The Work page shows each plan and who acts next. It needs a cabal with plans (tenishai/cabal issue 581), which 0.9.0 doesn't have.
+  on by the next one. The Work page shows each plan and who acts next.
 - **`[fates] efforts` sets how hard each reviewer thinks**, such as `{ prudence = "medium" }`, for reviewers on Claude Code.
 
 ### Changed
 
+- ergon pins cabal 0.10.0 (was 0.9.0). **It migrates cabal's database when it starts, so back that up first.**
 - **The built-in reviewers run newer models, cost more and block more.** Prudence runs Claude Opus 5.6 at high effort;
   Constance and Temperance run Sonnet 5.6 at medium. A review by all three goes from about $0.71 to $2.30 at list price. In
   a test on past pull requests, Prudence found the known problem in 16 of 19, up from 10, and blocked 10 of 18 she had
-  approved before. To keep the old ones, set `models = { prudence = "claude-opus-5-5", constance = "claude-sonnet-5-5",
+  approved before. To go back to the old models at about their old effort, set `models = { prudence = "claude-opus-5-5", constance = "claude-sonnet-5-5",
   temperance = "claude-sonnet-5-5" }` and `efforts = { prudence = "medium" }` under `[fates]`. A set that names an
   `agents` release without `models` gets the new models too.
 - **Constance and Temperance give their whole list in one report**, and mark each problem as behaviour or wording. With
@@ -29,6 +32,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 - **ergon installs on an Intel Mac** (issue 135). It pinned a cryptography that has no Intel Mac build, so the install tried to
   compile it and failed without Rust. An Intel Mac now gets 48.0.1, which has three known flaws; see
   [using ergon](docs/guide/03-using-ergon.md#install). Other machines still get 51.0.1.
+- **A new set with reviewers starts** (issue 143). On one machine, `ergon up` stopped with `tools.workspace.parent ... is not a
+  directory`, because nothing made that folder before the first review. `ergon fates` now makes it.
 
 ## 0.5.0 (2026-12-28)
 
