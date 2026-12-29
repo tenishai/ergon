@@ -105,7 +105,7 @@ in `~/.ergon/<set>/runs/<id>.*`: the record (`.json`), brief, waits, asks, answe
 ## Plans
 
 A plan is a goal split into issues, for work too big for one run. It lives in cabal's database, so it is
-still there after ergon stops. It needs a cabal with plans (tenishai/cabal issue 581).
+still there after ergon stops. It needs cabal 0.10.0 or later.
 
 ```sh
 ergon plan new path/to/ergon.toml --brief goal.md        # the primus writes it; no work starts
