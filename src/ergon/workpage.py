@@ -239,13 +239,15 @@ def _plan(plan: dict[str, Any]) -> str:
     return "".join(out) + "</li>"
 
 
+def _waits_on_you(plan: dict[str, Any]) -> bool:
+    return plan.get("state") != "done" and bool(plan.get("state") == "proposed" or plan.get("paused") or any(
+        i.get("state") == "blocked" and i.get("who") == "operator" for i in plan.get("issues") or []))
+
+
 def _plans(plans: list[dict[str, Any]]) -> str:
     def order(plan: dict[str, Any]) -> int:
-        if plan.get("state") == "done":
-            return 2
-        waits = plan.get("state") == "proposed" or plan.get("paused") or any(
-            i.get("state") == "blocked" and i.get("who") == "operator" for i in plan.get("issues") or [])
-        return 0 if waits else 1
+        return 0 if _waits_on_you(plan) else 2 if plan.get("state") == "done" else 1
+
     return f'<h3>Plans ({len(plans)})</h3><ul>{"".join(_plan(p) for p in sorted(plans, key=order))}</ul>'
 
 
@@ -265,6 +267,8 @@ def _set(block: dict[str, Any], now: datetime) -> str:
         if items:
             out.append(f'<ul{cls}>{"".join(_item(i, now, group == "done_today") for i in items)}</ul>')
         else:  # an empty list means nothing when the source of it failed
+            if group == "needs_you" and any(_waits_on_you(p) for p in block.get("plans") or []):
+                empty = "Nothing apart from the plans above."
             out.append(f'<p class="dim">{"Not known right now." if "cabal" in failed else empty}</p>')
     out.append("<h3>Agents</h3>")
     if block.get("seats"):

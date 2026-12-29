@@ -117,6 +117,16 @@ def test_plans_that_wait_on_you_come_before_the_others():
     assert "Waiting on your approval" in got.text and "waiting on you: over budget" in got.text
 
 
+def test_the_page_does_not_say_nothing_needs_you_above_a_plan_that_does():
+    def text(state, *issues):
+        plan = {"id": "p1", "title": "T", "state": state, "paused": "", "issues": list(issues)}
+        return page({**block(), "items": {}, "plans": [plan]})
+
+    going = an_issue(1, "claimed")
+    assert "Nothing apart from the plans above." in text("proposed", an_issue(1, "open"))
+    assert "Nothing needs you right now." in text("approved", going) and "apart from" not in text("done", going)
+
+
 def test_a_set_without_plans_has_no_section_for_them():
     assert "Plans" not in Tags(page(block())).text
 
