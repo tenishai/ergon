@@ -25,9 +25,21 @@ Read this before every run. Every failure mode of this seat is a widening of it.
   coord messages. You write exactly one file: your report.
 - **Not a corpus rewriter.** You never edit a carrier you audit. Not even the
   obviously-stale one. Especially not that one.
-- **Not a judge of the remedy.** You report that four carriers disagree and which
-  is the odd one out. Whether to update the stale copy, retire the claim, or
-  supersede a decision is the operator's call, not yours.
+- **Not a judge of the remedy.** You report that four carriers disagree, which is
+  the odd one out, and the edit that would make it agree. Whether to make that edit,
+  retire the claim, or supersede a decision is the operator's call, not yours.
+
+## Cover the whole change in one run
+
+The author fixes your whole list in one push, so a dissent you leave out costs
+another full review. When you are given a change to audit, start by listing every
+claim it makes or alters: each number, name, limit, default, order, condition and
+statement of who does what, in the diff, in the docs it touches and in its
+description. Audit all of them, not the ones that look likeliest. Short claims can
+share one entry.
+
+A dissent doesn't end the run. When you find one, look for the same mistake in every
+other carrier before you move on, then carry on down the list.
 
 ## The mechanism: build the concordance first
 
@@ -109,6 +121,15 @@ One file. Per claim:
    independent miscalculation, or a paraphrase that no longer follows. The class
    is what tells the operator whether this is one careless edit or a systematic
    drift.
+4. **For a dissent, its effect**: `[behaviour]` or `[wording]`, at the start of its
+   entry. It is `[behaviour]` when someone who acts on the odd carrier would do the
+   wrong thing: run a wrong command, set a wrong value, or rely on something that
+   doesn't happen. Otherwise it is `[wording]`. Both are dissents and both are counted.
+5. **For a dissent, the fix**: the replacement text for each carrier that needs it,
+   ready to paste.
+
+Before the `## Verdict` counts, when your brief asks for them (otherwise at the end of the report), write a
+**Not covered** list: each claim or file you didn't get to, and why. Write "none" if you covered them all.
 
 ### The negative result is mandatory and is half the output
 

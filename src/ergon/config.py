@@ -17,7 +17,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .fates import (BUILTIN, BUNDLE_ARCHETYPES, DEFAULT_REPO, RUNNER_POD_CLIENT, SEATS, Fates, archetype_dir,
+from .fates import (BUILTIN, BUNDLE_ARCHETYPES, DEFAULT_REPO, EFFORTS, RUNNER_POD_CLIENT, SEATS, Fates, archetype_dir,
                     bundle_dir, valid_tag)
 from .schedule import DAYS, Schedule
 from .state import StateDir
@@ -556,9 +556,10 @@ def _fates(raw: dict) -> Fates | None:
     if table is None:
         return None
     where = "[fates]"
-    unknown = set(table) - {"agents", "repo", "python", "post", "models", "runner"}
+    unknown = set(table) - {"agents", "repo", "python", "post", "models", "efforts", "runner"}
     if unknown:
-        raise ConfigError(f"{where}: unknown key {min(unknown)!r}; known: agents, repo, python, post, models, runner")
+        raise ConfigError(f"{where}: unknown key {min(unknown)!r}; known: agents, repo, python, post, models, "
+                          "efforts, runner")
     tag = table.get("agents", BUILTIN)
     if not valid_tag(tag):
         raise ConfigError(f"{where} agents must be \"{BUILTIN}\" (ergon's own Fates) or a tenishai/agents "
@@ -571,6 +572,9 @@ def _fates(raw: dict) -> Fates | None:
     models = table.get("models", {})
     if not isinstance(models, dict) or set(models) - set(SEATS) or not all(isinstance(v, str) for v in models.values()):
         raise ConfigError(f"{where} models must map {', '.join(SEATS)} to model ids")
+    efforts = table.get("efforts", {})
+    if not isinstance(efforts, dict) or set(efforts) - set(SEATS) or not all(v in EFFORTS for v in efforts.values()):
+        raise ConfigError(f"{where} efforts must map {', '.join(SEATS)} to one of {', '.join(EFFORTS)}")
     runner = table.get("runner")
     runner_pod = runner == "pod"
     if runner_pod:
@@ -585,7 +589,8 @@ def _fates(raw: dict) -> Fates | None:
     python = _opt(table, "python", where)
     return Fates(tag=tag, repo=_opt(table, "repo", where) or DEFAULT_REPO,
                  python=str(Path(python).expanduser()) if python else None, post=post,
-                 models=tuple(sorted(models.items())), runner=tuple(runner) if runner else None,
+                 models=tuple(sorted(models.items())), efforts=tuple(sorted(efforts.items())),
+                 runner=tuple(runner) if runner else None,
                  runner_pod=runner_pod)
 
 

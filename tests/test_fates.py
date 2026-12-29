@@ -17,6 +17,7 @@ from ergon import EX_CONFIG, fates
 from ergon.cli import main
 from ergon.config import ConfigError, check_bundle_binds_loopback, load
 from ergon.state import StateDir
+from ergon.suite import Suite
 
 FIXTURES = Path(__file__).parent / "fixtures" / "agents"
 
@@ -104,15 +105,15 @@ def test_fates_renders_each_seat_from_the_pinned_checkout(tmp_path, release, hom
     assert "${PRUDENCE_PYTHON:-/venv/bin/python}" in text
     assert "${PRUDENCE_POST:-1}" in text
     assert f"${{PRUDENCE_GH_TOKEN_FILE:-{state.secrets / 'prudence-gh-token'}}}" in text
-    assert "${PRUDENCE_MODEL:-claude-opus-5-5}" in text and "${PRUDENCE_ENGINE:-claude-code}" in text
+    assert "${PRUDENCE_MODEL:-claude-opus-5-6}" in text and "${PRUDENCE_ENGINE:-claude-code}" in text
     # What the claude-code engine actually runs (model.id is only recorded).
-    assert spec["engine"]["claude_code"]["model"] == "${PRUDENCE_CLAUDE_MODEL:-claude-opus-5-5}"
+    assert spec["engine"]["claude_code"]["model"] == "${PRUDENCE_CLAUDE_MODEL:-claude-opus-5-6}"
     assert f"${{PRUDENCE_WORKSPACES:-{state.root / 'workspaces'}}}" in text
     assert str(Path.home() / "working") not in text  # never the operator's checkout
     tem = yaml.safe_load((fates.bundle_dir(state, "temperance") / "agent.yaml").read_text())
     assert tem["memory"]["personal"] == "${TEMPERANCE_MEMORY:-techne}"
-    assert tem["model"]["id"] == "${TEMPERANCE_MODEL:-claude-sonnet-5-5}"
-    assert tem["engine"]["claude_code"]["model"] == "${TEMPERANCE_CLAUDE_MODEL:-claude-sonnet-5-5}"
+    assert tem["model"]["id"] == "${TEMPERANCE_MODEL:-claude-sonnet-5-6}"
+    assert tem["engine"]["claude_code"]["model"] == "${TEMPERANCE_CLAUDE_MODEL:-claude-sonnet-5-6}"
     # A rendered bundle passes the set's own checks, so a load after `ergon fates` reads it.
     s = load(p)
     for a in s.agents:
@@ -296,6 +297,28 @@ def test_models_choose_each_seats_model(tmp_path, release, home):
     spec = yaml.safe_load((fates.bundle_dir(StateDir("wright"), "prudence") / "agent.yaml").read_text())
     assert spec["engine"]["claude_code"]["model"] == "${PRUDENCE_CLAUDE_MODEL:-claude-sonnet-5-5}"
     assert spec["model"]["id"] == "${PRUDENCE_MODEL:-claude-sonnet-5-5}"
+
+
+@pytest.mark.parametrize("extra, want", [
+    ("", {"prudence": "high", "temperance": "medium"}),
+    ('efforts = { prudence = "medium" }', {"prudence": "medium", "temperance": "medium"}),
+])
+def test_each_claude_code_seat_gets_its_effort(tmp_path, release, home, extra, want):
+    s = load(set_file(tmp_path, release, extra=extra))
+    suite = Suite(s, StateDir(s.name), None)
+    assert {a.name: suite.agent_env(a)["CLAUDE_CODE_EFFORT_LEVEL"] for a in s.agents if a.fate in want} == want
+
+
+def test_the_built_in_bundles_pass_the_effort_to_claude_code():
+    for seat in fates.SEATS:
+        spec = yaml.safe_load((fates.builtin_root() / seat / "agent.yaml").read_text())
+        assert fates.EFFORT_VAR in spec["engine"]["claude_code"]["env"]
+
+
+@pytest.mark.parametrize("value", ['{ prudence = "highest" }', '{ primus = "high" }', '"high"'])
+def test_an_effort_claude_code_has_no_name_for_is_refused(tmp_path, release, home, value):
+    with pytest.raises(ConfigError, match="efforts must map"):
+        load(set_file(tmp_path, release, extra=f"efforts = {value}"))
 
 
 @pytest.mark.parametrize("drift", ["post_off", "other_model", "other_python", "other_engine", "hand_edit"])
