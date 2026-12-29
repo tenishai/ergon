@@ -80,6 +80,7 @@ import urllib.parse
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from .asks import (
@@ -91,6 +92,7 @@ from .asks import (
     same_question,
 )
 from .cabal_client import Cabal, CabalError
+from .plans import NEEDS, plan_file_for, proposed, proposed_file_for, read_job
 from .scrub import scrub
 
 PROTOCOL_VERSION = "2025-03-26"
@@ -417,6 +419,60 @@ class Ledger:
         if task_id not in self._members(root):
             raise ToolError(f"task {task_id} is not in this run")
         return target, self._get_task(target, task_id)
+
+    # -- plans (issue 121) --------------------------------------------------------
+
+    def _record_path(self) -> Path | None:
+        """The run's record, whose neighbours hold what the run is for and what it proposed."""
+        if not self.cfg.finish_file:
+            return None
+        return Path(self.cfg.finish_file).with_name(f"{self.cfg.run_id}.json")
+
+    def _job(self) -> dict[str, Any]:
+        """What the run is for: `{"mode": "new"}` for one that writes a plan, {} for an ordinary run."""
+        record = self._record_path()
+        try:
+            return (read_job(plan_file_for(record)) if record else None) or {}
+        except (OSError, ValueError) as exc:
+            raise ToolError(f"can't tell what this run is for ({exc}); ask the operator") from exc
+
+    def _proposed(self) -> list[str]:
+        record = self._record_path()
+        return proposed(proposed_file_for(record)) if record else []
+
+    def _work(self, method: str, path: str, body: Any = None) -> dict[str, Any]:
+        try:
+            out = self._cabal.call(method, f"/work{path}", body=body)
+        except CabalError as exc:
+            # A cabal with no such route says only "Not Found"; one that has it names the id.
+            if exc.status == 404 and str(exc).endswith("Not Found"):
+                raise ToolError(NEEDS) from exc
+            raise ToolError(str(exc)) from exc
+        return (out.get("plan") or {}) if isinstance(out, dict) else {}
+
+    def propose_plan(self, title: str, goal: str, issues: list[dict[str, Any]],
+                     replaces: str | None = None) -> dict[str, Any]:
+        earlier = self._proposed()
+        if self._job().get("mode") == "new" and earlier and replaces is None:
+            raise ToolError(f"this run already proposed plan {earlier[-1]}; to change it, send the whole plan again "
+                            "with replaces set to that id")
+        body: dict[str, Any] = {"title": title, "goal": goal, "issues": issues, "agent": self.cfg.primus}
+        if replaces is not None:
+            body["replaces"] = replaces
+        plan = self._work("POST", "/plans", body)
+        record = self._record_path()
+        if record is not None:
+            try:
+                append_line(proposed_file_for(record), {"plan": plan["id"], "at": iso(time.time())})
+            except OSError as exc:
+                raise ToolError(f"plan {plan['id']} is stored, but ergon couldn't note it ({exc.__class__.__name__}); "
+                                "put the id in your summary") from exc
+        return {
+            "plan_id": plan["id"], "state": plan["state"],
+            "issues": [{"position": i["position"], "id": i["id"], "title": i["title"]} for i in plan["issues"]],
+            "next": "A person reads this plan and approves it or doesn't. You can't, and nothing in it starts "
+                    "before that. Put the plan id in your summary.",
+        }
 
     # -- tools ------------------------------------------------------------------
 
@@ -749,6 +805,10 @@ class Ledger:
                             "run goes on. Call wait_for with those tasks and end your turn, then finish once they have "
                             "settled. To abandon that work instead, say so in the summary and call finish with force "
                             "true: open tasks get up to 60 seconds, then are stopped, and what they had not done is lost.")
+        planning = self._job().get("mode") == "new"
+        if planning and not force and not self._proposed():
+            raise ToolError("this run is for writing a plan and none was proposed. Nothing was recorded. Call propose_plan "
+                            "first; if there is nothing to plan, say why in the summary and call finish with force true.")
         self._write_finish(summary)
         out: dict[str, Any] = {"recorded": True, "root_task": root, "open_tasks": open_tasks}
         if open_tasks:
@@ -762,7 +822,8 @@ class Ledger:
                            "are still open. End your turn now with the summary as your whole reply.")
         else:
             out["next"] = "The run is finished and this cannot be undone. End your turn now with the summary as your whole reply."
-        out["next"] += " ergon now runs the done-check, which is in the brief tool."
+        if not planning:
+            out["next"] += " ergon now runs the done-check, which is in the brief tool."
         return out
 
     def brief(self) -> dict[str, Any]:
@@ -833,6 +894,20 @@ def _schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
 
 
 _S = {"type": "string"}
+_SS = {"type": "array", "items": _S}
+_ISSUE = _schema({
+    "key": {**_S, "description": "a short name other issues use in needs"},
+    "title": _S,
+    "brief": {**_S, "description": "the context and the work: what exists now and where, what to change, decisions already made"},
+    "acceptance": {"type": "array", "description": "what must be true, each with how someone checks it; cabal numbers them",
+                   "items": _schema({"text": _S, "verify": {**_S, "description": "the test, command or look that shows it"}}, ["text", "verify"])},
+    "non_goals": {**_SS, "description": "what a worker might be tempted to do and must not"},
+    "files": {**_SS, "description": "the files this issue creates or changes, from the repo's root; it owns them"},
+    "needs": {**_SS, "description": "keys of issues in this plan, or ids of issues in others, that must be done first"},
+    "repo": {**_S, "description": "owner/name; required for pr_merged"},
+    "done_kind": {**_S, "enum": ["pr_merged", "check"]},
+    "done_check": {**_S, "description": "for check only: the exact command ergon runs on the default branch; exit 0 is done"},
+}, ["key", "title", "brief", "acceptance", "done_kind"])
 _TOOLS: list[dict[str, Any]] = [
     {"name": "create_task", "description": "Dispatch a brief to an agent or group:<name>, detached. Returns the task id. When it settles, ergon records it (no model runs) and reports it in your next wake; to be woken by it, name it in wait_for. budget is this task's allowance, a label: the run as a whole is held to its budget by cabal's meter, by measured spend, and a run whose budget is spent has its model calls refused. not_before (ISO 8601 with a UTC offset, e.g. 2026-12-08T17:00:00-05:00) holds the task until then (a build window, say); a held task counts as open, so the run waits for it. Refused if it is after this run's login expires. A task to yourself, or to a group whose first member is you, is refused, with or without not_before: to wait, use wait_for.",
      "inputSchema": _schema({"agent_or_group": _S, "brief": _S, "budget": {"type": "integer"}, "not_before": _S}, ["agent_or_group", "brief"])},
@@ -855,6 +930,10 @@ _TOOLS: list[dict[str, Any]] = [
      "inputSchema": _schema({"summary": _S, "force": {"type": "boolean"}}, ["summary"])},
     {"name": "consult", "description": "Ask a curator persona; returns its answer, or 'no knowledge: <reason>' (for a consult that failed, with what the curator said).",
      "inputSchema": _schema({"curator": _S, "question": _S}, ["curator", "question"])},
+    {"name": "propose_plan", "description": "Store a plan: a goal split into issues that agents work through over as many runs as it takes. It starts nothing. A person reads it and approves it, and you have no tool for that. Once approved its text can't change, so each issue must say everything a worker with no other context needs. cabal refuses a plan with a circle in `needs`, and one where two issues own the same file and neither needs the other, directly or through others; the refusal says which. To change a plan nobody has approved yet, send the whole plan again with `replaces` set to its id.",
+     "inputSchema": _schema({"title": _S, "goal": {**_S, "description": "what is true when the plan is done, and why it is wanted"},
+                             "issues": {"type": "array", "items": _ISSUE}, "replaces": {**_S, "description": "the id of a proposed plan this one replaces"}},
+                            ["title", "goal", "issues"])},
 ]
 _ARGS = {t["name"]: (set(t["inputSchema"]["properties"]), set(t["inputSchema"]["required"])) for t in _TOOLS}
 

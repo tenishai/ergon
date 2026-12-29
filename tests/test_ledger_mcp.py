@@ -830,7 +830,8 @@ def test_wire_lists_exactly_the_contract_tools(cabal):
     assert len(got) == 2  # the notification gets no reply
     assert got[0]["result"]["capabilities"] == {"tools": {}}
     assert {t["name"] for t in got[1]["result"]["tools"]} == {
-        "create_task", "wait_for", "outcome", "review", "inbox", "answer", "ask", "brief", "finish", "consult"}
+        "create_task", "wait_for", "outcome", "review", "inbox", "answer", "ask", "brief", "finish", "consult",
+        "propose_plan"}
 
 
 def test_tools_list_names_the_primus_its_own_agent_name_in_create_task(cabal):

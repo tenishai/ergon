@@ -16,7 +16,7 @@ from test_k8s_wright import wright_set
 
 ROOT = fates.builtin_root().parent
 LEDGER = ["ledger." + n for n in ("create_task", "outcome", "review", "inbox", "answer", "ask", "brief",
-                                   "finish", "consult", "wait_for")]
+                                   "finish", "consult", "wait_for", "propose_plan")]
 LEDGER_ENV = ["ERGON_CABAL_URL", "ERGON_LEDGER_TOKEN", "ERGON_RUN_ID", "ERGON_PRIMUS", "ERGON_ROOT_TASK",
               "ERGON_ROOT_TASK_FILE", "ERGON_FINISH_FILE", "ERGON_PRIMUS_SUB",
               "ERGON_CONSULT_TIMEOUT_S"]
