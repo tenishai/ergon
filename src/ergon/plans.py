@@ -29,7 +29,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .config import BRIEF_FENCE, ConfigError, load_brief
+from .config import BRIEF_FENCE, ConfigError, Set, load_brief
 from .state import StateDir
 
 log = logging.getLogger(__name__)
@@ -43,7 +43,7 @@ what you need to know, call `propose_plan` once the plan is ready, then call `fi
 and approves it; another run does the work. The done-check in the header is for the finished goal, not for
 this run.
 
-The goal:
+{team}The goal:
 
 """
 
@@ -52,7 +52,8 @@ RUN_NOTE = """\
 This run works through plan {plan}, which a person approved. Read "Working a plan" in your instructions, then
 call `plan`: the goal, the issues and where each one stands are there. The done-check in the header is for the
 whole goal. ergon runs it once every issue is done.
-"""
+
+{team}"""
 
 
 def plan_file_for(record_path: Path) -> Path:
@@ -123,11 +124,19 @@ def proposed(path: Path) -> list[str]:
     return ids
 
 
-def planning_brief(state: StateDir, source: Path) -> Path:
+def _team(s: Set | None, lead: str) -> str:
+    """A paragraph with the agents `lead` can send work to. No tool of a primus lists them, and the goal a
+    person writes may not name them."""
+    names = [f"`{a.name}`" + (f" (in `group:{a.group}`)" if a.group else "")
+             for a in (s.agents if s else ()) if a.name != lead and not a.fate]
+    return f"The agents you can send work to: {', '.join(names)}.\n\n" if names else ""
+
+
+def planning_brief(state: StateDir, source: Path, s: Set | None = None) -> Path:
     """The brief `ergon plan new` runs: `source` with PLAN_NOTE in front of its body. The same source gives
     the same file, so a planning run that was cut off resumes, as any run does."""
     head, body, text = _split(source)
-    return _write(state, f"new-{hashlib.sha256(text.encode()).hexdigest()[:12]}.md", head + PLAN_NOTE + body)
+    return _write(state, f"new-{hashlib.sha256(text.encode()).hexdigest()[:12]}.md", head + PLAN_NOTE.replace("{team}", _team(s, load_brief(source).agent)) + body)
 
 
 def _split(source: Path) -> tuple[str, str, str]:
@@ -152,7 +161,7 @@ def keep_goal(state: StateDir, plan_id: str, text: str) -> None:
     _write(state, f"{plan_id}.goal", text)
 
 
-def run_brief(state: StateDir, plan_id: str, source: Path | None) -> Path:
+def run_brief(state: StateDir, plan_id: str, source: Path | None, s: Set | None = None) -> Path:
     """The brief of a run of the plan: the header of `source`, or of the brief the plan was made from. A run
     that was cut off resumes, because the same plan and header give the same file."""
     if not PLAN_ID.match(plan_id):
@@ -161,4 +170,5 @@ def run_brief(state: StateDir, plan_id: str, source: Path | None) -> Path:
     if not source.is_file():
         raise ConfigError(f"ergon doesn't have the brief plan {plan_id} was made from; give one with --brief "
                           "(its agent, budget and [done] are used)")
-    return _write(state, f"{plan_id}.md", _split(source)[0] + RUN_NOTE.format(plan=plan_id))
+    note = RUN_NOTE.format(plan=plan_id, team=_team(s, load_brief(source).agent))
+    return _write(state, f"{plan_id}.md", _split(source)[0] + note)
