@@ -47,6 +47,10 @@ ledger's, served by `python -m ergon.ledger_mcp`, a thin client over cabal:
 | `brief` | Re-read the job's brief and done-check (each wake is a fresh session) |
 | `consult` | Ask the knowledge curators |
 | `propose_plan` | Store a plan for you to approve; it starts nothing |
+| `plan` | Read the plan this run works through: each issue, its state and who acts next |
+| `record_pr` | Note the pull request that holds an issue's work |
+| `run_check` | Have ergon run an issue's check on the default branch |
+| `block_issue` | Stop an issue until you act |
 | `finish` | Declare the job done; ergon ends the run once the primus stops. Refused while a task of the job is still open, or cabal can't say, unless the primus passes `force` to abandon it |
 
 It can't edit files, push or merge: those tools aren't in its engine's list, which is enforced by
@@ -107,6 +111,7 @@ still there after ergon stops. It needs a cabal with plans (tenishai/cabal issue
 ergon plan new path/to/ergon.toml --brief goal.md        # the primus writes it; no work starts
 ergon plan show path/to/ergon.toml <plan id> --full      # every word of it
 ergon plan approve path/to/ergon.toml <plan id>          # shows it again, then you type "approve"
+ergon run path/to/ergon.toml --plan <plan id>            # works through it; run it again to carry on
 ```
 
 The goal file is a brief like any other. In a planning run the primus sends workers to read the code, not to
@@ -115,6 +120,20 @@ check it, which files it owns, and which issues come first.
 
 Read the plan before you approve it: its text can't change afterwards. To change a plan you haven't approved,
 run `ergon plan new` again with a better goal, and abandon the first one.
+
+`ergon run --plan` uses the agent, budget and done-check of the goal file (or of another one you give with
+`--brief`). The budget is for one run. Workers get each issue's text exactly as you approved it, with the
+primus's notes under a heading of their own.
+
+- **Before the primus starts**, ergon runs the check of every issue no one has worked on. If one already passes,
+  it proves nothing about the work, so ergon blocks the issue and asks you to drop or unblock it.
+- **An issue is done** when its pull request merges, or when ergon ran its check on the default branch and it
+  passed. The primus asks for the check, but can't report a result.
+- **After three failed tries** the issue waits for you. The third try starts again from the default branch with
+  the reasons the first two failed.
+- **When the plan is done**, ergon runs the goal's done-check, and the run exits 0 if that passes. If issues are
+  left, the run exits 75 and lists each one and who acts next. Merge, unblock or drop what is yours, then run the
+  same command again.
 
 `ergon plan list`, `history`, `abandon`, `resume`, `drop` and `unblock` are cabal's `cbl work` commands. If the
 set is down, ergon starts its cabal for the command and stops it after.

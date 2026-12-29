@@ -173,14 +173,28 @@ def preflight(s: Set, state: StateDir) -> int | None:
 def cmd_run(args) -> int:
     from . import run
 
+    if not args.plan and not args.brief:
+        print("ergon: run needs --brief <file> or --plan <plan id>", file=sys.stderr)
+        return 2
     s = load(resolve_set_file(args.set_file))
     state = StateDir(s.name)
     state.ensure()
+    path = Path(args.brief).expanduser() if args.brief else None
+    job = None
+    if args.plan:
+        path, job = plans.run_brief(state, args.plan, path), {"mode": "run", "plan": args.plan}
+        needs_primus(s, load_brief(path).agent, "work through a plan")
     refused = preflight(s, state)
     if refused is not None:
         return refused
-    return run.execute(s, state, Path(args.brief).expanduser(), Supervisor(state), run_up,
-                       run.make_suite_class(Suite), fresh=args.fresh)
+    assert path is not None
+    return run.execute(s, state, path, Supervisor(state), run_up, run.make_suite_class(Suite), fresh=args.fresh, job=job)
+
+
+def needs_primus(s: Set, agent: str, what: str) -> None:
+    found = next((a for a in s.agents if a.name == agent), None)
+    if found is not None and not uses_ledger(found):  # an agent the set lacks is `execute`'s to refuse
+        raise ConfigError(f"{agent} can't {what}: only a primus has the tools for it")
 
 
 def cmd_plan_new(args) -> int:
@@ -191,10 +205,7 @@ def cmd_plan_new(args) -> int:
     state = StateDir(s.name)
     state.ensure()
     path = plans.planning_brief(state, Path(args.brief).expanduser())
-    agent = load_brief(path).agent
-    found = next((a for a in s.agents if a.name == agent), None)
-    if found is not None and not uses_ledger(found):
-        raise ConfigError(f"{agent} can't write a plan: only a primus has the tool for it")
+    needs_primus(s, load_brief(path).agent, "write a plan")
     refused = preflight(s, state)
     if refused is not None:
         return refused
@@ -202,7 +213,7 @@ def cmd_plan_new(args) -> int:
                        job={"mode": "new"})
     if code == 0:
         print(f"ergon: read it with `ergon plan show {args.set_file} <plan id> --full`, then "
-              f"`ergon plan approve {args.set_file} <plan id>`")
+              f"`ergon plan approve {args.set_file} <plan id>`. `ergon run {args.set_file} --plan <plan id>` then starts the work")
     return code
 
 
@@ -926,7 +937,9 @@ def main(argv: list[str] | None = None) -> int:
     u.set_defaults(func=cmd_up)
     ru = sub.add_parser("run", help="start a set from a brief, and stop it when the work is done")
     ru.add_argument("set_file", help="a set file, or the name of a packaged set")
-    ru.add_argument("--brief", required=True, help="the brief: a TOML header (agent, budget, [done]) and the task")
+    ru.add_argument("--brief", help="the brief: a TOML header (agent, budget, [done]) and the task")
+    ru.add_argument("--plan", metavar="ID", help="work through this approved plan instead; the header comes from the brief the "
+                    "plan was made from, or from --brief")
     ru.add_argument("--fresh", action="store_true",
                     help="dispatch anew even though an earlier run of this brief has no outcome "
                          "(the run record notes the operator override)")

@@ -5,11 +5,19 @@
 that says to plan and not to build, calls `propose_plan` and finishes. Nothing in a plan can start until
 a person approves it, and only `ergon plan approve` does that: the primus has no tool for it.
 
+`ergon run --plan <id>` works through an approved plan (planrun.py). A run may end with issues left, because it
+was stopped or because the rest waits for a person; the next one carries on, since what is left is in cabal.
+
 Files, beside the run's record as the finish file is:
 
-    runs/<id>.plan      what the run is for, `{"mode": "new"}`, written by ergon, read by the ledger server
+    runs/<id>.plan      what the run is for, `{"mode": "new"}` or `{"mode": "run", "plan": <id>}`, written by
+                        ergon, read by the ledger server
     runs/<id>.proposed  one JSON line for each plan the primus proposed, written by the ledger server
+    runs/<id>.checks    the checks the primus asked for (`run_check`) and which of them are finished
     plans/new-<sha>.md  the brief of a planning run: the person's header and goal, with the note in front
+    plans/<id>.md       the brief of the runs of plan <id>: the same header, with RUN_NOTE as the body
+    plans/<id>.goal     the brief the plan was made from, whose header its runs use
+    plans/<id>.tried    the issues whose check was tried before their work started
 """
 from __future__ import annotations
 
@@ -17,14 +25,16 @@ import hashlib
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any
 
-from .config import BRIEF_FENCE, load_brief
+from .config import BRIEF_FENCE, ConfigError, load_brief
 from .state import StateDir
 
 log = logging.getLogger(__name__)
 
+PLAN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
 NEEDS = "this cabal has no plans; they need one with tenishai/cabal issue 581"
 
 PLAN_NOTE = """\
@@ -38,12 +48,43 @@ The goal:
 """
 
 
+RUN_NOTE = """\
+This run works through plan {plan}, which a person approved. Read "Working a plan" in your instructions, then
+call `plan`: the goal, the issues and where each one stands are there. The done-check in the header is for the
+whole goal. ergon runs it once every issue is done.
+"""
+
+
 def plan_file_for(record_path: Path) -> Path:
     return record_path.with_suffix(".plan")
 
 
 def proposed_file_for(record_path: Path) -> Path:
     return record_path.with_suffix(".proposed")
+
+
+def checks_file_for(record_path: Path) -> Path:
+    return record_path.with_suffix(".checks")
+
+
+def read_checks(path: Path) -> list[dict[str, Any]]:
+    """The checks asked for and not finished, oldest first."""
+    try:
+        lines = path.read_text().splitlines()
+    except FileNotFoundError:
+        return []
+    rows = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            row = None
+        if isinstance(row, dict):
+            rows.append(row)
+        else:
+            log.warning("%s has a line that isn't a check", path)
+    finished = {row.get("done") for row in rows}
+    return [row for row in rows if row.get("id") and row.get("issue") and row["id"] not in finished]
 
 
 def write_job(path: Path, job: dict[str, Any]) -> None:
@@ -85,13 +126,39 @@ def proposed(path: Path) -> list[str]:
 def planning_brief(state: StateDir, source: Path) -> Path:
     """The brief `ergon plan new` runs: `source` with PLAN_NOTE in front of its body. The same source gives
     the same file, so a planning run that was cut off resumes, as any run does."""
+    head, body, text = _split(source)
+    return _write(state, f"new-{hashlib.sha256(text.encode()).hexdigest()[:12]}.md", head + PLAN_NOTE + body)
+
+
+def _split(source: Path) -> tuple[str, str, str]:
+    """(the header with its fences, the body, the whole text) of a brief."""
     text = load_brief(source).text  # refused here, with the person's own path, if it isn't a brief
     lines = text.split("\n")
     end = next(i for i in range(1, len(lines)) if lines[i].rstrip() == BRIEF_FENCE)
-    out = "\n".join(lines[: end + 1]) + "\n" + PLAN_NOTE + "\n".join(lines[end + 1:]).strip("\n") + "\n"
+    return "\n".join(lines[: end + 1]) + "\n", "\n".join(lines[end + 1:]).strip("\n") + "\n", text
+
+
+def _write(state: StateDir, name: str, text: str) -> Path:
     folder = state.root / "plans"
     folder.mkdir(parents=True, exist_ok=True)
     folder.chmod(0o700)
-    path = folder / f"new-{hashlib.sha256(text.encode()).hexdigest()[:12]}.md"
-    path.write_text(out, encoding="utf-8")
+    path = folder / name
+    path.write_text(text, encoding="utf-8")
     return path
+
+
+def keep_goal(state: StateDir, plan_id: str, text: str) -> None:
+    """Keep the brief a plan was made from: `ergon run --plan` takes its agent, budget and done-check."""
+    _write(state, f"{plan_id}.goal", text)
+
+
+def run_brief(state: StateDir, plan_id: str, source: Path | None) -> Path:
+    """The brief of a run of the plan: the header of `source`, or of the brief the plan was made from. A run
+    that was cut off resumes, because the same plan and header give the same file."""
+    if not PLAN_ID.match(plan_id):
+        raise ConfigError(f"{plan_id!r} is not a plan id; `ergon plan list` shows them")
+    source = source or state.root / "plans" / f"{plan_id}.goal"
+    if not source.is_file():
+        raise ConfigError(f"ergon doesn't have the brief plan {plan_id} was made from; give one with --brief "
+                          "(its agent, budget and [done] are used)")
+    return _write(state, f"{plan_id}.md", _split(source)[0] + RUN_NOTE.format(plan=plan_id))

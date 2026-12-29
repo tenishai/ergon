@@ -634,6 +634,7 @@ class _Sent:
     before: set[str]  # the primus's tasks in the run just before the send
     note: str | None = None  # the wait's note it gave back
     again: list[str] = field(default_factory=list)  # the failed wakes it repeats
+    news: list[str] = field(default_factory=list)  # what it said about the plan
 
 
 @dataclass
@@ -668,6 +669,7 @@ class Waker:
     max_wakes_per_hour: int = MAX_WAKES_PER_HOUR
     asks: Asks | None = None
     unreported: list[dict[str, Any]] = field(default_factory=list)
+    news: list[str] = field(default_factory=list)  # what the run's plan has to say (planrun.py): it wakes, and ends no wait
     wake_times: list[float] = field(default_factory=list)
     last_wake_at: float | None = None
     last_wake_id: str | None = None
@@ -763,7 +765,7 @@ class Waker:
         if self.capped:
             return False
         wait = read_wait(self.wait_path)
-        return (bool(self.unreported) or bool(self._failed) or (wait is not None and wait["id"] != self._ended_wait)
+        return (bool(self.unreported) or bool(self.news) or bool(self._failed) or (wait is not None and wait["id"] != self._ended_wait)
                 or (self.asks is not None and bool(self.asks.open())))
 
     def _reasons(self, wait: dict[str, Any] | None, now: float) -> tuple[list[str], bool]:
@@ -922,7 +924,8 @@ class Waker:
                 log.exception("ask: the step failed; trying again at the next one")
         if self._failed and wait is None:
             reasons = []  # only "N settle(s) and you set no wait": the repeat below lists them
-        reasons += [e.reason for e in ask_events]
+        news = list(self.news)
+        reasons += news + [e.reason for e in ask_events]
         repeat = list(self._failed)
         if repeat and (reasons or now - (self.last_wake_at or 0.0) >= self.batch_s):
             told = [str(r) for row in repeat for r in row.get("reasons") or []]
@@ -996,7 +999,7 @@ class Waker:
         sent = _Sent(at=now, reasons=reasons, settles=[s for s in self.unreported if s["task_id"] in listed],
                      carry=[s for s in self.unreported if s["task_id"] not in listed], notes=list(self._pr_notes),
                      ask_events=ask_events, wait_id=wait["id"] if fired and wait else None, offset=self.offset(),
-                     before=before, note=note, again=again)
+                     before=before, note=note, again=again, news=news)
         try:
             task_id = self.dispatch(text)
         except Exception as e:  # noqa: BLE001 -- cabal may have taken it all the same (a timeout, say): look first
@@ -1032,6 +1035,7 @@ class Waker:
         told = {id(s) for s in sent.settles}
         self.unreported = [s for s in self.unreported if id(s) not in told]
         self._pr_notes = [n for n in self._pr_notes if n not in sent.notes]
+        self.news = [n for n in self.news if n not in sent.news]
         if sent.wait_id is not None and self._wait_id == sent.wait_id:
             self._wait_id, self._snapshot, self._pr_fired, self._wait_settled = None, {}, [], set()
         self._failed = [row for row in self._failed if str(row["task_id"]) not in sent.again]

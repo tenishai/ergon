@@ -16,7 +16,7 @@ in the same pull request.
 |---|---|
 | `src/ergon/cli.py` | Every command |
 | `src/ergon/suite.py`, `supervisor.py` | Starting and supervising the children |
-| `src/ergon/run.py`, `waits.py`, `asks.py`, `plans.py`, `ledger_mcp.py` | `ergon run`, plans, the primus and its tool server |
+| `src/ergon/run.py`, `waits.py`, `asks.py`, `plans.py`, `planrun.py`, `ledger_mcp.py` | `ergon run`, plans, the primus and its tool server |
 | `src/ergon/k8s*.py` | `ergon render` and `ergon apply` |
 | `src/ergon/serve.py`, `workpage.py`, `signin.py`, `cabal_client.py` | `ergon serve`: the MCP server, the Work page and its sign-in |
 | `src/ergon/setup.py`, `setup_serve.py` | `ergon setup serve`, bento's setup helper |
