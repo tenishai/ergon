@@ -90,6 +90,45 @@ def test_a_question_is_shown_with_its_text():
     assert "task 01234567" in got.text and "Waiting on your answer" in got.text
 
 
+def an_issue(n, state, who=None, why="", **over):
+    return {"position": n, "title": f"Issue {n}", "state": state, "who": who, "why": why, "pr": None, "failed_tries": 0, **over}
+
+
+def test_a_plan_shows_what_needs_you_first_and_who_acts_next():
+    plan = {"id": "p1", "title": "Parser", "state": "approved", "paused": None, "issues": [
+        an_issue(1, "done"), an_issue(2, "claimed", "wright-a", "working on it in task t"),
+        an_issue(3, "in_review", "review", "decide", pr="o/r#7"), an_issue(4, "open", "nobody", "waits for issue 2"),
+        an_issue(5, "blocked", "operator", "which grammar?", failed_tries=3), an_issue(6, "open", "lead", "start it")]}
+    got = Tags(page({**block(), "plans": [plan]}))
+    order = [int(w[-1]) for w in got.words if w.startswith("Issue ")]
+    assert order == [5, 3, 2, 6, 4, 1]
+    for said in ("1 of 6 issues finished", "Waiting on you: which grammar? · 3 failed so far", "wright-a is working on it",
+                 "Not started: waits for issue 2", "a review, or your merge · o/r#7", "Next for the lead agent: start it"):
+        assert said in got.text, said
+    assert ("a", "https://github.com/o/r/pull/7") in [(t, a.get("href")) for t, a in got.tags]
+
+
+def test_plans_that_wait_on_you_come_before_the_others():
+    def plan(title, state="approved", paused=None, *issues):
+        return {"id": title, "title": title, "state": state, "paused": paused, "issues": list(issues)}
+    got = Tags(page({**block(), "plans": [plan("P-done", "done"), plan("P-going"), plan("P-new", "proposed", None, an_issue(1, "open")),
+                                          plan("P-paused", paused="over budget")]}))
+    assert [w for w in got.words if w.startswith("P-")] == ["P-new", "P-paused", "P-going", "P-done"]
+    assert "Waiting on your approval" in got.text and "waiting on you: over budget" in got.text
+
+
+def test_a_set_without_plans_has_no_section_for_them():
+    assert "Plans" not in Tags(page(block())).text
+
+
+def test_nothing_a_plan_says_can_run():
+    plan = {"id": EVIL, "title": EVIL, "state": "approved", "paused": EVIL,
+            "issues": [an_issue(EVIL, s, EVIL, EVIL, title=EVIL, pr=EVIL, failed_tries=EVIL)
+                       for s in ("blocked", "claimed", "open", "in_review", "done")]}
+    text = page({**block(), "plans": [plan]})
+    assert not {"script", "img"} & {t for t, _ in Tags(text).tags} and "onmouseover='x'" not in text
+
+
 def test_every_value_from_outside_is_escaped():
     hostile = pr(key=EVIL, title=EVIL, state=EVIL, who=EVIL, waiting_on=[EVIL], since=EVIL, question=EVIL,
                  github={"checks": {"passed": EVIL}, "url": "javascript:alert(1)"},

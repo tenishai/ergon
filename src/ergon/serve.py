@@ -11,6 +11,7 @@ Nothing is cached but GitHub's answers: every request reads the sources afresh.
   gave that is no longer running or waiting, for `done_today` (those that ended today);
 - the set's `serve/work.jsonl`, which `start_work` writes: which tasks it gave, when, and each
   one's title (its brief's first line, cut at TITLE_MAX);
+- the plans of that cabal that are open or were done today, with who acts next on each issue (issue 121);
 - the seats: pods in the set's namespace when this ergon runs in the cluster beside a rendered set
   (a ServiceAccount that can list pods), else the processes `ergon up` recorded;
 - GitHub: a PR's title, state and checks, cached for `GITHUB_CACHE_S` (GITHUB_TOKEN or GH_TOKEN
@@ -106,6 +107,7 @@ GITHUB_CACHE_S = 60.0
 GITHUB_AT_ONCE = 8
 #: Review runs that ended this long ago are left out (open ones always show).
 WINDOW = timedelta(days=7)
+PLANS_LIMIT = 50  # of each state
 REVIEWS_LIMIT = 100
 #: The most of one reply `get_work` returns.
 REPLY_MAX = 4000
@@ -476,12 +478,38 @@ def _chat_tasks(h: Housed, cabal: Any, open_ids: set[Any], today: datetime,
     return titles, set(given), ended
 
 
+def _plans(cabal: Any, today: datetime) -> list[dict[str, Any]]:
+    """The plans that wait for approval, are being worked through, or were done today (issue 121), newest first.
+    Empty on a cabal that has no plans."""
+    rows: list[dict[str, Any]] = []
+    try:
+        for state in ("proposed", "approved", "done"):
+            rows += cabal.get("/work/plans", state=state, limit=PLANS_LIMIT).get("plans") or []
+    except CabalError as e:
+        if e.status == 404:
+            return []
+        raise
+    out = []
+    for row in rows:
+        ended = _when(row.get("updated_at"))
+        if row.get("state") == "done" and (ended is None or ended < today):
+            continue
+        plan = cabal.get(f"/work/plans/{urllib.parse.quote(str(row['id']), safe='')}").get("plan") or {}
+        issues = [{"position": i.get("position"), "title": i.get("title"), "state": i.get("state"),
+                   "who": (i.get("next") or {}).get("who"), "why": _reason((i.get("next") or {}).get("why")),
+                   "pr": f"{i['repo']}#{i['pr']}" if i.get("repo") and i.get("pr") else None,
+                   "failed_tries": i.get("failed_tries") or 0} for i in plan.get("issues") or []]
+        out.append({"id": plan.get("id"), "title": plan.get("title"), "state": plan.get("state"),
+                    "paused": _reason(plan.get("paused_reason")), "issues": issues})
+    return out
+
+
 def build_set(h: Housed, github: GitHub, now: datetime | None = None) -> dict[str, Any]:
     """One set's block of `GET /work`: seats, items grouped, and the sources that failed."""
     now = now or datetime.now(UTC)
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
     errors: list[dict[str, str]] = []
-    out: dict[str, Any] = {"set": h.set.name, "seats": [], "items": {g: [] for g in GROUPS}, "errors": errors}
+    out: dict[str, Any] = {"set": h.set.name, "seats": [], "items": {g: [] for g in GROUPS}, "plans": [], "errors": errors}
 
     try:
         out["seats"] = h.seats(now)
@@ -502,6 +530,11 @@ def build_set(h: Housed, github: GitHub, now: datetime | None = None) -> dict[st
         errors.append({"source": "cabal", "detail": str(e)})
         runs, running, questions, waiting = [], [], [], []  # all or nothing: a part read before the failure is dropped too
         cabal = None
+    if cabal is not None:
+        try:
+            out["plans"] = _plans(cabal, today)
+        except CabalError as e:
+            errors.append({"source": "plans", "detail": str(e)})
 
     seen: set[tuple[str, int]] = set()
     step_of: dict[str, str] = {}  # a review seat's task id -> the item key
