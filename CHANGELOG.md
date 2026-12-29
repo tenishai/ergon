@@ -5,6 +5,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ## Unreleased
 
+## 0.5.0 (2026-12-28)
+
 ### Added
 
 - **The primus hears when a review ends, however it ends.** In an `ergon run`, a review that Constance or Temperance stopped is not
@@ -18,6 +20,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 - A wright with a question no longer has to guess. It pushes what it can, puts its questions first in its reply and ends with
   `STATUS: question`. The answers go in a new task that any wright can continue from the branch. Every wright reply now ends
   with a `STATUS:` line.
+- ergon pins kobo 0.3.139 (was 0.3.138).
+- ergon's tests also run on Python 3.14.
 
 ### Fixed
 
