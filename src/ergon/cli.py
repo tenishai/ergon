@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import dataclasses
 import logging
 import os
 import signal
@@ -13,12 +15,12 @@ from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
 
-from . import EX_CONFIG, fates, githooks, work, worktrees
+from . import EX_CONFIG, fates, githooks, plans, work, worktrees
 from .childenv import child_env
-from .config import LOOPBACK, ConfigError, Set, bundle_spec, load
+from .config import LOOPBACK, ConfigError, Set, bundle_spec, load, load_brief
 from .schedule import Scheduler
 from .state import Holder, StateDir
-from .suite import DISPATCH_TIMEOUT_FILE, Suite, copy_claude_config, tool
+from .suite import DISPATCH_TIMEOUT_FILE, Suite, copy_claude_config, tool, uses_ledger
 from .supervisor import (
     ChildFailed,
     Supervisor,
@@ -179,6 +181,78 @@ def cmd_run(args) -> int:
         return refused
     return run.execute(s, state, Path(args.brief).expanduser(), Supervisor(state), run_up,
                        run.make_suite_class(Suite), fresh=args.fresh)
+
+
+def cmd_plan_new(args) -> int:
+    """Have the primus write a plan for a goal: an `ergon run` that plans and builds nothing (plans.py)."""
+    from . import run
+
+    s = load(resolve_set_file(args.set_file))
+    state = StateDir(s.name)
+    state.ensure()
+    path = plans.planning_brief(state, Path(args.brief).expanduser())
+    agent = load_brief(path).agent
+    found = next((a for a in s.agents if a.name == agent), None)
+    if found is not None and not uses_ledger(found):
+        raise ConfigError(f"{agent} can't write a plan: only a primus has the tool for it")
+    refused = preflight(s, state)
+    if refused is not None:
+        return refused
+    code = run.execute(s, state, path, Supervisor(state), run_up, run.make_suite_class(Suite), fresh=args.fresh,
+                       job={"mode": "new"})
+    if code == 0:
+        print(f"ergon: read it with `ergon plan show {args.set_file} <plan id> --full`, then "
+              f"`ergon plan approve {args.set_file} <plan id>`")
+    return code
+
+
+class CabalOnly(Suite):
+    """The set's cabal and no agent, for a command that only reads or decides."""
+
+    def up(self) -> None:
+        self.state.ensure()
+        self.start_cabal()
+        self.login()
+
+
+#: What `ergon plan` hands to cabal's `cbl work`, by the same name.
+PLAN_VERBS = {
+    "list": "the set's plans, newest first",
+    "show": "a plan and where each issue stands; --full for every word",
+    "approve": "read a plan and let its work start; asks you at the terminal",
+    "history": "everything that happened to a plan",
+    "abandon": "give up on a plan",
+    "resume": "let a paused plan start work again",
+    "drop": "decide not to do an issue",
+    "unblock": "let a blocked issue be tried again",
+}
+
+
+def cmd_plan(args) -> int:
+    """`cbl work <verb>` against the set's cabal. If the set is down, its cabal is started for the command and
+    stopped after it, with no agent and no review loop, so no work starts."""
+    s = load(resolve_set_file(args.set_file))
+    state = StateDir(s.name)
+
+    def cbl(suite: Suite) -> int:
+        env = dict(os.environ, **suite.cabal_env())
+        if subprocess.run([tool("cbl"), "work", "--help"], env=env, capture_output=True, timeout=60).returncode != 0:
+            print(f"ergon: {plans.NEEDS}", file=sys.stderr)
+            return EX_CONFIG
+        # The terminal is the command's own: `approve` shows the plan and reads a typed answer.
+        return subprocess.run([tool("cbl"), "work", args.verb, *args.rest], env=env).returncode
+
+    me = next((h for h in state.holders() if h.child == "ergon"), None)
+    if me and is_ergon_up(me):
+        return cbl(Suite(s, state, Supervisor(state)))  # it starts nothing
+    state.ensure()
+    refused = preflight(s, state)
+    if refused is not None:
+        return refused
+    print(f"ergon: {s.name} is down; starting its cabal for this command", file=sys.stderr, flush=True)
+    with contextlib.redirect_stdout(sys.stderr):  # ergon's own lines; the command writes to the real stdout
+        return run_up(dataclasses.replace(s, cabal_review=None), state, Supervisor(state), CabalOnly,
+                      lambda suite, _should_stop: cbl(suite))
 
 
 def cmd_answer(args) -> int:
@@ -459,7 +533,7 @@ def _cmdline(pid: int, proc_root: Path = Path("/proc")) -> str | None:
     return r.stdout.strip() or None
 
 
-SUPERVISOR_VERBS = ("up", "run", "restart")  # `restart` ends in `up`, in the same process
+SUPERVISOR_VERBS = ("up", "run", "restart", "plan")  # `restart` ends in `up`, in the same process
 
 
 def is_ergon_up(h: Holder) -> bool:
@@ -857,6 +931,18 @@ def main(argv: list[str] | None = None) -> int:
                     help="dispatch anew even though an earlier run of this brief has no outcome "
                          "(the run record notes the operator override)")
     ru.set_defaults(func=cmd_run)
+    pl = sub.add_parser("plan", help="plans that outlive one run: have one written, read it, approve it")
+    plsub = pl.add_subparsers(dest="plan_cmd", required=True)
+    pn = plsub.add_parser("new", help="have the primus write a plan for a goal; it starts no work")
+    pn.add_argument("set_file", help="a set file, or the name of a packaged set")
+    pn.add_argument("--brief", required=True, help="the goal, as a brief: a TOML header (agent, budget, [done]) and the text")
+    pn.add_argument("--fresh", action="store_true", help="start over even though an earlier run for this goal has no outcome")
+    pn.set_defaults(func=cmd_plan_new)
+    for verb, what in PLAN_VERBS.items():
+        pv = plsub.add_parser(verb, help=what)
+        pv.add_argument("set_file", help="a set file, or the name of a packaged set")
+        pv.add_argument("rest", nargs=argparse.REMAINDER, help=f"what `cbl work {verb}` takes")
+        pv.set_defaults(func=cmd_plan, verb=verb)
     an = sub.add_parser("answer", help="answer a question the primus asked (it is woken by the answer)")
     an.add_argument("--set", default=os.environ.get("ERGON_SET", DEFAULT_SET))
     an.add_argument("question_id", help="the question's id, such as q-1a2b3c4d")

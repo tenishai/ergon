@@ -5,6 +5,12 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ## Unreleased
 
+### Added
+
+- **A plan that outlives one run, part 1** (issue 121). `ergon plan new` has the primus split a goal into issues and store them in
+  cabal. `ergon plan show` and `ergon plan approve` let you read it and approve it. Nothing starts from a plan yet. It needs a
+  cabal with plans (tenishai/cabal issue 581), which 0.9.0 doesn't have.
+
 ## 0.5.0 (2026-12-28)
 
 ### Added

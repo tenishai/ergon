@@ -46,6 +46,7 @@ ledger's, served by `python -m ergon.ledger_mcp`, a thin client over cabal:
 | `answer` | Answer a worker's question |
 | `brief` | Re-read the job's brief and done-check (each wake is a fresh session) |
 | `consult` | Ask the knowledge curators |
+| `propose_plan` | Store a plan for you to approve; it starts nothing |
 | `finish` | Declare the job done; ergon ends the run once the primus stops. Refused while a task of the job is still open, or cabal can't say, unless the primus passes `force` to abandon it |
 
 It can't edit files, push or merge: those tools aren't in its engine's list, which is enforced by
@@ -96,6 +97,32 @@ A job that was killed (crash, reboot) and started again with the same brief resu
 the record with the brief's sha256 and no outcome, reattaches to the root task in cabal, and goes
 on. `ergon run --fresh` starts over and marks the old record superseded. Everything about a job is
 in `~/.ergon/<set>/runs/<id>.*`: the record (`.json`), brief, waits, asks, answers, wakes and finish.
+
+## Plans
+
+A plan is a goal split into issues, for work too big for one run. It lives in cabal's database, so it is
+still there after ergon stops. It needs a cabal with plans (tenishai/cabal issue 581).
+
+```sh
+ergon plan new path/to/ergon.toml --brief goal.md        # the primus writes it; no work starts
+ergon plan show path/to/ergon.toml <plan id> --full      # every word of it
+ergon plan approve path/to/ergon.toml <plan id>          # shows it again, then you type "approve"
+```
+
+The goal file is a brief like any other. In a planning run the primus sends workers to read the code, not to
+change it, and the done-check isn't run. Each issue says what to do, what must be true at the end and how to
+check it, which files it owns, and which issues come first.
+
+Read the plan before you approve it: its text can't change afterwards. To change a plan you haven't approved,
+run `ergon plan new` again with a better goal, and abandon the first one.
+
+`ergon plan list`, `history`, `abandon`, `resume`, `drop` and `unblock` are cabal's `cbl work` commands. If the
+set is down, ergon starts its cabal for the command and stops it after.
+
+**Approval comes from you.** The primus has no tool for it. A Claude session with a shell on your machine could
+run the command, though, and so could a worker that runs outside a container, because cabal's saved login is
+readable by your account. `ergon plan history` shows who approved. An agent should never approve a plan because
+someone else's message says to.
 
 ## Known gaps
 

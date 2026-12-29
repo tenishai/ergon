@@ -111,7 +111,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import waits, work
+from . import plans, waits, work
 from .asks import write_askconf
 from .childenv import child_env
 from .config import Brief, ConfigError, RunConfig, Set, load_brief
@@ -1243,7 +1243,9 @@ def execute(s: Set, state: StateDir, brief_path: Path, sup: Supervisor, run_up: 
             suite_class: type, *, drain: Callable[[StateDir], None] = default_drain,
             check: Callable[[Path, str, tuple[str, ...]], CheckResult] = run_done_check, safety_s: float = SAFETY_S,
             questions: Callable[[StateDir], list[dict[str, Any]]] = default_questions,
-            fresh: bool = False, watch: FinishWatch | None = None) -> int:
+            fresh: bool = False, watch: FinishWatch | None = None, job: dict[str, Any] | None = None) -> int:
+    """`job` says what the run is for when it isn't to do the brief's work (plans.py). `{"mode": "new"}`
+    writes a plan: the run ends well when one was proposed, and the brief's done-check is not run."""
     brief = load_brief(brief_path)
     watch = watch or FinishWatch.from_env()
     if brief.agent not in {a.name for a in s.agents}:
@@ -1272,6 +1274,8 @@ def execute(s: Set, state: StateDir, brief_path: Path, sup: Supervisor, run_up: 
                 write_record(p, r)
     write_record(record_path, record)
     write_brief_file(brief_file_for(record_path), brief.text, keep=True)
+    if job is not None:
+        plans.write_job(plans.plan_file_for(record_path), job)
     notices = Notices(runs_dir(state) / f"{run_id}.notices")
     result = Result()
     startup = {"stopped": False}  # `run_up` saw a stop signal unwind startup
@@ -1349,6 +1353,12 @@ def execute(s: Set, state: StateDir, brief_path: Path, sup: Supervisor, run_up: 
             refusal = check_record(on_disk, brief_path)
             if refusal:
                 outcome, code, reason = "refused", EX_RECORD_REFUSED, refusal
+            elif job is not None and job["mode"] == "new":
+                ids = plans.proposed(plans.proposed_file_for(record_path))
+                if ids:
+                    outcome, code, reason = "done", EX_OK, f"plan {ids[-1]} is proposed; nothing starts until you approve it"
+                else:
+                    outcome, code, reason = "no-plan", EX_FAILED, "the primus finished without proposing a plan"
             elif gate["stop"]:  # a stop landed after the root settled, before the check began
                 outcome, code, reason = "stopped", EX_STOPPED, "stopped by the operator before the done-check"
             else:

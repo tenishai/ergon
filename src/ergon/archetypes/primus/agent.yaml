@@ -51,7 +51,7 @@ tools:
         ERGON_FINISH_FILE: "${ERGON_FINISH_FILE:-}"
         ERGON_PRIMUS_SUB: "${ERGON_PRIMUS_SUB:-}"
         ERGON_CONSULT_TIMEOUT_S: "${ERGON_CONSULT_TIMEOUT_S:-}"
-  # Exactly the ten ledger tools. An empty list would deny everything; a name not listed is
+  # Exactly the eleven ledger tools. An empty list would deny everything; a name not listed is
   # refused when the tools are listed and again at call time.
   allow:
     - ledger.create_task
@@ -64,6 +64,7 @@ tools:
     - ledger.finish
     - ledger.consult
     - ledger.wait_for
+    - ledger.propose_plan
   max_steps: "${PRIMUS_MAX_STEPS:-60}"
   on_exhausted: "${PRIMUS_ON_EXHAUSTED:-wrap_up}"
 memory:
