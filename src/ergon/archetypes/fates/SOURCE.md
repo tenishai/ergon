@@ -4,13 +4,12 @@ These are the three review seats, Prudence, Temperance and Constance, as daedalu
 plus the scripts cabal's review engine runs to prepare each seat's workspace. A set file
 runs them with `[fates] agents = "builtin"`, or with no `agents` key at all (ergon issue 178).
 
-Copied from tenishai/agents at v0.1.5, commit 9fbb1adb8be6d6d3b784731c1a95b743e969be8d,
+Copied from tenishai/agents at v0.2.0, commit 92a9ae24c8c745a328bf297c93d71a672c71f1ff,
 and licensed with the rest of ergon (see LICENSE at the repository root).
 
 - Only the files the daedalus path loads are here. The Claude Code seat (`launch.sh`,
   `seat.md`, `claude/`) stays in tenishai/agents.
-- Two changes from the source: each `agent-card.json` names `tenishai` as operator, and
-  `prudence/review_mcp.py` has the fix for tenishai/agents issue 338, which v0.1.5 lacks.
+- One change from the source: each `agent-card.json` names `tenishai` as operator.
 - Some references point at files that stay in tenishai/agents: the cards' `spec` fields
   (`../CONSTANCE-SPEC.md`, `../TEMPERANCE-SPEC.md`), `REVIEW-PROCESS.md` in Prudence's
   persona, and the `*-daedalus.sh` launchers named in comments. None of them is loaded

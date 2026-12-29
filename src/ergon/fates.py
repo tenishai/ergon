@@ -59,7 +59,7 @@ RECORD = "fates.json"
 #: `[fates] agents = "builtin"` (or no `agents`): the Fates packaged with ergon.
 BUILTIN = "builtin"
 #: Where the built-in copy came from; SOURCE.md beside it says the same (a test checks).
-BUILTIN_FROM = ("v0.1.5", "9fbb1adb8be6d6d3b784731c1a95b743e969be8d")
+BUILTIN_FROM = ("v0.2.0", "92a9ae24c8c745a328bf297c93d71a672c71f1ff")
 #: Where `ergon render` mounts a Fate's runner-pod client (ergon/k8s_runner.py) in its pod.
 RUNNER_POD_CLIENT = "/etc/ergon/runner/runner-pod"
 _TAG = re.compile(r"^v\d+\.\d+\.\d+$")
