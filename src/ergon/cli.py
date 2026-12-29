@@ -214,6 +214,7 @@ def cmd_plan_new(args) -> int:
     s = load(resolve_set_file(args.set_file))
     state = StateDir(s.name)
     state.ensure()
+    path = plans.planning_brief(state, Path(args.brief).expanduser(), s)
     needs_primus(s, load_brief(path).agent, "write a plan")
     if not cabal_has_plans():
         return EX_CONFIG
