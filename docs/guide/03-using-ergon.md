@@ -74,12 +74,35 @@ is deliberate: it tests the wiring with no key.
 | Stop | `ergon down --set <set>` (refuses while tasks run) |
 | Stop once the running tasks finish | `ergon down --set <set> --drain [--timeout S]` |
 | Stop now; running tasks fail | `ergon down --set <set> --force` |
-| Restart, e.g. after an upgrade | `ergon restart --drain <set file>` |
+| Restart, e.g. after changing the set file | `ergon restart --drain <set file>` |
+| Upgrade ergon | back up cabal's database first: [Upgrading](#upgrading) |
 | Do one job and stop | `ergon run <set file> --brief <brief>` ([07](07-ergon-run.md)) |
 | Split a big goal into issues, approve them, and work through them | `ergon plan new`, `show` and `approve`, then `ergon run --plan` ([07](07-ergon-run.md#plans)) |
 
 `ergon cbl` is cabal's own `cbl` with the set's address and operator login filled in, so anything
 `cbl --help` lists works through it.
+
+## Upgrading
+
+A new ergon can bring a new cabal, which changes its database when it first starts. An older cabal can't be relied on to
+read the changed one, so back it up first. It holds the set's tasks, review runs, spend and plans. The
+[changelog](../../CHANGELOG.md) says when a version changes the database.
+
+```sh
+ergon down --set <set> --drain                            # let running tasks finish, then stop
+cd ~/.ergon/<set>/cabal/data
+sqlite3 cabal.db ".backup cabal-before-upgrade.db"        # a plain file copy can miss recent writes
+sqlite3 cabal-before-upgrade.db "pragma quick_check"      # prints ok
+uv tool upgrade tenish-ergon
+ergon fates path/to/ergon.toml                            # only if a seat is a Fate
+ergon up path/to/ergon.toml
+```
+
+To go back, stop the set and install the version you had (`uv tool install tenish-ergon==<version>`). In the same
+directory, delete `cabal.db-wal` and `cabal.db-shm` if they're there, and copy `cabal-before-upgrade.db` over `cabal.db`.
+Run `ergon fates` again if a seat is a Fate, then start the set. Anything done since the backup is lost.
+
+These steps are for a set under `ergon up`, with cabal's database where ergon puts it.
 
 ## Watching and asking: `ergon serve`
 
