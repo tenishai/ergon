@@ -184,6 +184,8 @@ def cmd_run(args) -> int:
     if args.plan:
         path, job = plans.run_brief(state, args.plan, path, s), {"mode": "run", "plan": args.plan}
         needs_primus(s, load_brief(path).agent, "work through a plan")
+        if not cabal_has_plans():
+            return EX_CONFIG
     refused = preflight(s, state)
     if refused is not None:
         return refused
@@ -197,6 +199,14 @@ def needs_primus(s: Set, agent: str, what: str) -> None:
         raise ConfigError(f"{agent} can't {what}: only a primus has the tools for it")
 
 
+def cabal_has_plans() -> bool:
+    """Whether the cabal installed beside ergon has plans; says so if not. Asked before any model runs."""
+    if subprocess.run([tool("cbl"), "work", "--help"], capture_output=True, timeout=60).returncode == 0:
+        return True
+    print(f"ergon: {plans.NEEDS}", file=sys.stderr)
+    return False
+
+
 def cmd_plan_new(args) -> int:
     """Have the primus write a plan for a goal: an `ergon run` that plans and builds nothing (plans.py)."""
     from . import run
@@ -204,8 +214,9 @@ def cmd_plan_new(args) -> int:
     s = load(resolve_set_file(args.set_file))
     state = StateDir(s.name)
     state.ensure()
-    path = plans.planning_brief(state, Path(args.brief).expanduser(), s)
     needs_primus(s, load_brief(path).agent, "write a plan")
+    if not cabal_has_plans():
+        return EX_CONFIG
     refused = preflight(s, state)
     if refused is not None:
         return refused
@@ -247,8 +258,7 @@ def cmd_plan(args) -> int:
 
     def cbl(suite: Suite) -> int:
         env = dict(os.environ, **suite.cabal_env())
-        if subprocess.run([tool("cbl"), "work", "--help"], env=env, capture_output=True, timeout=60).returncode != 0:
-            print(f"ergon: {plans.NEEDS}", file=sys.stderr)
+        if not cabal_has_plans():
             return EX_CONFIG
         # The terminal is the command's own: `approve` shows the plan and reads a typed answer.
         return subprocess.run([tool("cbl"), "work", args.verb, *args.rest], env=env).returncode

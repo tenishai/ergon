@@ -239,6 +239,18 @@ def test_a_cabal_without_plans_is_named(set_with_cbl, capfd):
     assert "this cabal has no plans" in capfd.readouterr().err and not (tmp_path / "calls").exists()
 
 
+def test_a_plan_is_not_started_on_a_cabal_without_plans(set_with_cbl, monkeypatch, capfd):
+    tmp_path, started = set_with_cbl
+    (tmp_path / "old").touch()
+    (tmp_path / "goal.md").write_text(BRIEF)
+    monkeypatch.setattr(run, "execute", lambda *a, **kw: pytest.fail("a model would run for nothing"))
+    brief = ["--brief", str(tmp_path / "goal.md")]
+    for command in (["plan", "new"], ["run", "--plan", "p1"]):
+        assert main([*command, str(tmp_path / "ergon.toml"), *brief]) == cli.EX_CONFIG
+        assert "this cabal has no plans" in capfd.readouterr().err
+    assert started == []
+
+
 def test_a_running_plan_command_counts_as_a_live_set(monkeypatch):
     monkeypatch.setattr(cli, "_pid_alive", lambda pid: True)
     monkeypatch.setattr(cli, "_cmdline", lambda pid: "python /bin/ergon plan new x.toml")
