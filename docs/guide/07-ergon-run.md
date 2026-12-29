@@ -85,9 +85,9 @@ this way: they end their task with their questions ([page 06](06-wrights.md#when
 
 | Exit | Meaning |
 |---|---|
-| 0 | Done: the root completed (or the primus finished) and the done-check passed |
+| 0 | Done: the root completed (or the primus finished) and the done-check passed. For `ergon plan new`: a plan was proposed |
 | 75 | A question is open, the primus went quiet (idle 30 min with nothing open and no finish), or cabal or an agent gave no usable answer for 10 min. The record stays open; the same command resumes it |
-| 1 | The root failed, a child died, or the set couldn't start |
+| 1 | The root failed, a child died, the set couldn't start, `ergon plan new` ended with no plan, or the plan to run isn't approved |
 | 10 | The root was cancelled |
 | 11 | The job went over its token budget |
 | 12 | The root completed but the done-check failed |
