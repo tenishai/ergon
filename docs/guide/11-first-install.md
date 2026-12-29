@@ -56,7 +56,7 @@ python3 -m venv ~/.ergon-venv
 export PATH="$HOME/.ergon-venv/bin:$PATH"
 ```
 
-`<version>` is the release tag, such as `v0.4.0`. Use the same version for the image in step 4.
+`<version>` is the release tag, such as `v0.5.0`. Use the same version for the image in step 4.
 
 ## 3. Store the reviewer token
 

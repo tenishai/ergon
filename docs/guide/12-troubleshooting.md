@@ -10,6 +10,8 @@ Problems we have actually hit, and what fixed them.
 | A restart leaves the set down | The down half failed, so the up half never ran | Start it again: `nohup ergon up <set file> >> ~/.ergon/<set>/logs/ergon-up.log 2>&1 < /dev/null & disown`, then `ergon status --set <set>` |
 | `status` right after a restart still shows old pids | `down && nohup up & disown` backgrounds the whole `&&` list | Run `ergon down --set <set>` on its own, then start `up` |
 | An agent shows busy but nothing happens | Its daedalus process is wedged | `pgrep -P <daedalus pid>`: no child process means wedged, not working. Cancel the task, then restart |
+| `ergon run` exits 75 and says cabal or an agent "gave no usable answer" | It was running but didn't answer for 10 minutes, so ergon stopped the set. Tasks that were running are lost | Read that child's log (`ergon logs --set <set> <child>`), then run the same command again to resume. `ERGON_RUN_UNANSWERED_S` changes the limit ([reference](../reference.md#running-a-set-as-a-job)) |
+| A set file is refused: a Fate has no `[fates] models` entry | A Fate on a model gateway needs its model id there too; the one in its `model` isn't used | Add it as the message says, e.g. `models = { prudence = "openai/<model id>" }` under `[fates]` ([04](04-set-file.md#fates)) |
 | `up` refuses: config dir not logged in | A claude-code set needs its own login | `ergon login <set file>` |
 | `up` refuses: Fates not rendered for agents vX | `[fates]` changed, or never rendered | `ergon fates <set file>` |
 | `pip install "ergon @ git+..."` fails with no matching distribution | The distribution is `tenish-ergon` | `pip install tenish-ergon`, or `pip install "tenish-ergon @ git+https://github.com/tenishai/ergon@<sha>"` for one commit |
@@ -24,6 +26,7 @@ Problems we have actually hit, and what fixed them.
 | Symptom | Cause | Fix |
 |---|---|---|
 | The label was removed but no review ran | The head moved, or a run for that head already ended other than `failed` | Push, then label again |
+| A review ended but nothing is on the pull request | Constance or Temperance found a wrong claim, so the run is `stopped` and Prudence never posted | `ergon cbl --set <set> review list` gives the reason and the seats' task ids; read a report with `ergon cbl --set <set> task <id>`. Fix it, push, and label again |
 | A run fails at a prepass seat | Its reply had no `## Verdict` with an "N wrong" count | Read the seat's task (`ergon cbl task <id>`); it's retried once automatically |
 | Prudence "failed" though she wrote a review | Her seat kind is `github_review`, which passes only on a posted review, and she didn't post (her token can't post, or `review_logins` names another account) | Fix the token or `review_logins`. A set that shouldn't post needs `[fates] post = false` and `seat_kinds` prudence `"reply_review"`, as the image and `ergon init` write; `ergon check` refuses `post = false` with `github_review` |
 | A review's checkout is left behind | No `cleanup_command`, and none could be derived | Give `[cabal.review] cleanup_command`, or use `fates-dispatch.sh --prepare-only` so ergon derives it |
