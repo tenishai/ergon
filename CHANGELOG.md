@@ -32,6 +32,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 - **ergon installs on an Intel Mac** (issue 135). It pinned a cryptography that has no Intel Mac build, so the install tried to
   compile it and failed without Rust. An Intel Mac now gets 48.0.1, which has three known flaws; see
   [using ergon](docs/guide/03-using-ergon.md#install). Other machines still get 51.0.1.
+- **A new set with reviewers starts** (issue 143). On one machine, `ergon up` stopped with `tools.workspace.parent ... is not a
+  directory`, because nothing made that folder before the first review. `ergon fates` now makes it.
 
 ## 0.5.0 (2026-12-28)
 
