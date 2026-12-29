@@ -12,6 +12,11 @@ techne 0.22.0, daedalus 0.19.1, kobo 0.3.139). All of it comes from PyPI:
 uv tool install tenish-ergon
 ```
 
+cryptography publishes no Intel Mac build after version 48, so an Intel Mac gets 48.0.1 and every other machine gets
+51.0.1. Three flaws fixed in 49 and 50 stay open there: GHSA-jwv3-5hgf-82ww and GHSA-m2h6-j472-rp4c, in checking
+certificate chains, and GHSA-g6cj-pr64-35w5, in decrypting PKCS#7 messages. ergon's own code uses neither. To avoid them,
+run ergon on Linux or an Apple silicon Mac.
+
 From a clone, `uv tool install ./ergon` does the same. To install one commit into an existing venv:
 
 ```sh

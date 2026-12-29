@@ -45,3 +45,12 @@ jobs:
         run: python -m pip install --upgrade uv
       - name: Co-install smoke test
         run: sh smoke/run.sh python${{ matrix.python }} "$RUNNER_TEMP/venv"
+      # No Mac runs here, so check that every package has a prebuilt file for each kind (issue 135).
+      - name: The set resolves on a Mac without building anything
+        run: |
+          for platform in x86_64-apple-darwin aarch64-apple-darwin; do
+            uv pip compile -q --only-binary :all: --python-platform "$platform" \
+              --python-version ${{ matrix.python }} smoke/requirements.txt -o "$RUNNER_TEMP/$platform.txt"
+          done
+          grep -x 'cryptography==48.0.1' "$RUNNER_TEMP/x86_64-apple-darwin.txt"
+          grep -x 'cryptography==51.0.1' "$RUNNER_TEMP/aarch64-apple-darwin.txt"

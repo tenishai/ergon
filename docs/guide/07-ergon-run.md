@@ -135,7 +135,7 @@ primus's notes under a heading of their own.
   left, the run exits 75 and lists each one and who acts next. Merge, unblock or drop what is yours, then run the
   same command again.
 
-The Work page (`ergon serve`) shows each open plan: what waits on you comes first, then who has each of the other
+The Work page (`ergon serve`) shows each plan that is open or was done today: what waits on you comes first, then who has each of the other
 issues. You can't change a plan there.
 
 `ergon plan list`, `history`, `abandon`, `resume`, `drop` and `unblock` are cabal's `cbl work` commands. If the
