@@ -10,9 +10,9 @@ def _pins(lines):
     for line in lines:
         line = line.split("#")[0].strip()
         if line:
-            m = re.fullmatch(r"([a-z0-9-]+)(\[[a-z0-9,-]+\])?==(\S+)", line)
+            m = re.fullmatch(r"([a-z0-9-]+)(\[[a-z0-9,-]+\])?==([^\s;]+)(?:; (.+))?", line)
             assert m, f"not an exact pin: {line!r}"
-            out[m[1]] = (m[2] or "", m[3])
+            out[m[1], m[4] or ""] = (m[2] or "", m[3])
     return out
 
 

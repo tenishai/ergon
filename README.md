@@ -52,6 +52,8 @@ You need Python 3.12 or later and [uv](https://docs.astral.sh/uv/).
 uv tool install tenish-ergon
 ```
 
+On an Intel Mac you get cryptography 48.0.1, the last release with a prebuilt file for it. Everyone else gets 51.0.1. [What that means](https://github.com/tenishai/ergon/blob/main/docs/guide/03-using-ergon.md#install)
+
 ## Quick start
 
 ```sh

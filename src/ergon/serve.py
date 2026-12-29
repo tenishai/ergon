@@ -479,8 +479,8 @@ def _chat_tasks(h: Housed, cabal: Any, open_ids: set[Any], today: datetime,
 
 
 def _plans(cabal: Any, today: datetime) -> list[dict[str, Any]]:
-    """The plans that wait for approval, are being worked through, or were done today (issue 121), newest first.
-    Empty on a cabal that has no plans."""
+    """The plans that wait for approval, are being worked through, or were done today (issue 121), in that
+    order.    Empty on a cabal that has no plans."""
     rows: list[dict[str, Any]] = []
     try:
         for state in ("proposed", "approved", "done"):
