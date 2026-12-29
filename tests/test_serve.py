@@ -220,6 +220,35 @@ def test_a_cabal_failure_on_its_last_call_drops_what_the_earlier_calls_read(worl
     assert all(s["working_on"] is None for s in b["seats"])
 
 
+def plan_routes(old_done=False):
+    issue = {"id": "i1", "position": 1, "title": "Parse", "state": "blocked", "repo": "o/r", "pr": 7, "failed_tries": 1,
+             "next": {"who": "operator", "why": "which grammar?"}, "brief": "not on the page"}
+    rows = {"approved": {"id": "p1", "title": "Parser", "state": "approved", "paused_reason": None, "updated_at": iso(NOW)},
+            "done": {"id": "p0", "title": "Old", "state": "done", "paused_reason": None, "updated_at": iso(NOW - timedelta(days=2))}}
+    return {"/work/plans": lambda q: {"plans": [rows[s] for s in q["state"] if s in rows]},
+            "/work/plans/p1": {"plan": {**rows["approved"], "issues": [issue]}}}
+
+
+def test_open_plans_are_listed_with_who_acts_next(world):
+    housed, github, cabal = world.housed, world.github, world.cabal
+    cabal.routes.update(plan_routes())
+    [block] = serve.build(housed, github)["sets"]
+    assert block["plans"] == [{"id": "p1", "title": "Parser", "state": "approved", "paused": "", "issues": [
+        {"position": 1, "title": "Parse", "state": "blocked", "who": "operator", "why": "which grammar?", "pr": "o/r#7",
+         "failed_tries": 1}]}]
+    assert "/work/plans/p0" not in [path for path, _ in cabal.calls]  # done before today
+
+
+def test_a_cabal_without_plans_is_no_error_but_a_failure_is_and_costs_nothing_else(world):
+    housed, github, cabal = world.housed, world.github, world.cabal
+    [block] = serve.build(housed, github)["sets"]
+    assert block["plans"] == [] and "plans" not in [e["source"] for e in block["errors"]]
+    items = block["items"]
+    cabal.status["/work/plans"] = 500
+    [block] = serve.build(housed, github)["sets"]
+    assert [e["source"] for e in block["errors"] if e["source"] == "plans"] == ["plans"] and block["items"] == items
+
+
 def test_a_missing_pr_is_its_own_error_but_a_github_failure_stops_the_rest(world):
     del world.gh.routes["/repos/o/r/pulls/7"]
     b = serve.build_set(world.housed[0], world.github, NOW)

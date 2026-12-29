@@ -65,7 +65,8 @@ OTHER_HEADERS = [("Content-Security-Policy", "default-src 'none'; frame-ancestor
 GROUPS = (("needs_you", "Needs you", "Nothing needs you right now."),
           ("in_progress", "In progress", "Nothing is in progress."),
           ("done_today", "Done today", "Nothing finished yet today."))
-SOURCES = {"cabal": "the list of work", "github": "pull request details from GitHub", "seats": "the agents' status"}
+SOURCES = {"cabal": "the list of work", "github": "pull request details from GitHub", "seats": "the agents' status",
+           "plans": "the plans"}
 SEAT_STATUS = {"Gone": "Stopped", "Pending": "Starting", "ContainerCreating": "Starting",
                "CrashLoopBackOff": "Keeps crashing", "ImagePullBackOff": "Can't download its image",
                "ErrImagePull": "Can't download its image"}
@@ -197,6 +198,59 @@ def _seats(seats: list[dict[str, Any]], now: datetime) -> str:
             f'<th>Restarts</th><th>Started</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>')
 
 
+def _step(issue: dict[str, Any]) -> tuple[int, str, str]:
+    """(where the issue goes in the list, its class, what happens next in plain words)."""
+    state, who, why = issue.get("state"), issue.get("who"), _t(issue.get("why"))
+    if state == "done":
+        return 5, "dim", "Done"
+    if state == "dropped":
+        return 5, "dim", "Dropped"
+    if state == "blocked":
+        return 0, "wait", f"Waiting on {'you' if who == 'operator' else _t(who)}: {why}"
+    if who == "review":
+        return 1, "wait", "Waiting on its pull request: a review, or your merge"
+    if state == "claimed":
+        return 2, "dim", f"{_t(who)} is working on it" if str(issue.get("why")).startswith("working on it") else f"{_t(who)}: {why}"
+    if who == "nobody":
+        return 4, "dim", f"Not started: {why}"
+    return 3, "dim", f"Next for the lead agent: {why}"
+
+
+def _plan(plan: dict[str, Any]) -> str:
+    issues = plan.get("issues") or []
+    ended = sum(i.get("state") in ("done", "dropped") for i in issues)
+    out = [f'<li><p class="title"><bdi>{_t(plan.get("title"))}</bdi></p>'
+           f'<p class="dim">plan {_t(plan.get("id"))} · {ended} of {len(issues)} issues finished</p>']
+    waits_for_approval = plan.get("state") == "proposed"
+    if waits_for_approval:
+        out.append('<p class="wait">Waiting on your approval. Nothing starts before it.</p>')
+    elif plan.get("paused"):
+        out.append(f'<p class="wait">Paused, and waiting on you: {_t(plan["paused"])}</p>')
+    rows = []
+    for i in issues:
+        order, cls, what = (4, "dim", "") if waits_for_approval else _step(i)
+        tries = f' · {_t(i["failed_tries"])} failed so far' if i.get("failed_tries") and order < 5 else ""
+        pr = f' · {_key(i["pr"])}' if i.get("pr") else ""
+        rows.append((order, f'<tr><td>{_t(i.get("position"))}</td><td><bdi>{_t(i.get("title"))}</bdi></td>'
+                            f'<td><span class="{cls}">{what}</span>{tries}{pr}</td></tr>'))
+    rows.sort(key=lambda r: r[0])  # what needs you first; the plan's own order within each kind
+    out.append('<div class="scroll"><table><thead><tr><th>Issue</th><th>What</th><th>Next</th></tr></thead>'
+               f'<tbody>{"".join(r for _, r in rows)}</tbody></table></div>')
+    return "".join(out) + "</li>"
+
+
+def _waits_on_you(plan: dict[str, Any]) -> bool:
+    return plan.get("state") != "done" and bool(plan.get("state") == "proposed" or plan.get("paused") or any(
+        i.get("state") == "blocked" and i.get("who") == "operator" for i in plan.get("issues") or []))
+
+
+def _plans(plans: list[dict[str, Any]]) -> str:
+    def order(plan: dict[str, Any]) -> int:
+        return 0 if _waits_on_you(plan) else 2 if plan.get("state") == "done" else 1
+
+    return f'<h3>Plans ({len(plans)})</h3><ul>{"".join(_plan(p) for p in sorted(plans, key=order))}</ul>'
+
+
 def _set(block: dict[str, Any], now: datetime) -> str:
     out = [f'<section><h2>{_t(block.get("set"))}</h2>']
     failed = {e.get("source") for e in block.get("errors") or []}
@@ -204,6 +258,8 @@ def _set(block: dict[str, Any], now: datetime) -> str:
         source = e.get("source")
         out.append(f'<p class="bad">Couldn\'t read {_t(SOURCES.get(str(source), source))}, so some of this is '
                    f'missing. <span class="dim">({_t(e.get("detail"))})</span></p>')
+    if block.get("plans"):
+        out.append(_plans(block["plans"]))
     for group, name, empty in GROUPS:
         items = (block.get("items") or {}).get(group) or []
         cls = ' class="ask"' if group == "needs_you" else ""
@@ -211,6 +267,8 @@ def _set(block: dict[str, Any], now: datetime) -> str:
         if items:
             out.append(f'<ul{cls}>{"".join(_item(i, now, group == "done_today") for i in items)}</ul>')
         else:  # an empty list means nothing when the source of it failed
+            if group == "needs_you" and any(_waits_on_you(p) for p in block.get("plans") or []):
+                empty = "Nothing apart from the plans above."
             out.append(f'<p class="dim">{"Not known right now." if "cabal" in failed else empty}</p>')
     out.append("<h3>Agents</h3>")
     if block.get("seats"):

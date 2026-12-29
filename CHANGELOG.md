@@ -10,7 +10,7 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 - **A plan that outlives one run** (issue 121). `ergon plan new` has the primus split a goal into issues and store them in
   cabal. `ergon plan show` and `ergon plan approve` let you read it and approve it. `ergon run --plan <id>` works through it:
   the primus sends out the issues that can start, ergon runs their checks, and a run that is stopped or waits for you is carried
-  on by the next one. It needs a cabal with plans (tenishai/cabal issue 581), which 0.9.0 doesn't have.
+  on by the next one. The Work page shows each plan and who acts next. It needs a cabal with plans (tenishai/cabal issue 581), which 0.9.0 doesn't have.
 
 ## 0.5.0 (2026-12-28)
 
