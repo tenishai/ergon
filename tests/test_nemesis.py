@@ -1,4 +1,5 @@
 """Nemesis: the findings store, the masking, the scanners' reports and her tools."""
+import dataclasses
 import json
 import subprocess
 
@@ -178,6 +179,20 @@ def test_a_code_finding_survives_moving_down_the_file(store, clone):
     (clone / "app.py").write_text("\n\n" + (clone / "app.py").read_text())
     assert scan(5) == 0
     assert store.groups()[0]["line"] == 5
+
+
+@pytest.mark.parametrize("cwe, title", [(["CWE-798: Hard-coded Credentials"], "shell true; CWE-798: Hard-coded Credentials"),
+                                        ("CWE-798", "shell true; CWE-798"), (None, "shell true")])
+def test_the_code_semgrep_quotes_in_a_message_is_not_kept(store, clone, cwe, title):
+    # Too plain for mask(), and semgrep 1.189.0 puts it in the message as is.
+    row = semgrep("/src/acme/priv/app.py", 3)
+    row["extra"] |= {"message": 'hard-coded login "Tr0ub4dor-plain" here', "metadata": {"cwe": cwe} if cwe else {}}
+    found, _ = n.parse_semgrep(json.dumps({"results": [row]}), "/src", store.clones)
+    (f,) = found["acme/priv"]
+    store.record("acme/priv", "semgrep", [dataclasses.replace(f, title='kept by an older scan "Tr0ub4dor-plain"')])
+    assert store.record("acme/priv", "semgrep", [f]) == 0
+    assert store.groups()[0]["title"] == title
+    assert "Tr0ub4dor" not in "\n".join(store.db.iterdump())
 
 
 def test_an_osv_report_becomes_one_finding_per_advisory():
