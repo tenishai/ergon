@@ -104,7 +104,7 @@ def builtin_root() -> Path:
 
 
 #: The archetypes a set file names with `archetype =` that are plain bundles, not Fate seats.
-BUNDLE_ARCHETYPES = ("primus", "wright")
+BUNDLE_ARCHETYPES = ("primus", "wright", "nemesis")
 
 
 def archetype_dir(name: str) -> Path:

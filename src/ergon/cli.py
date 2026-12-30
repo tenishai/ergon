@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 import contextlib
 import dataclasses
+import getpass
+import json
 import logging
 import os
 import signal
@@ -920,6 +922,43 @@ def cmd_reap(args) -> int:
     return code
 
 
+def cmd_nemesis(args: argparse.Namespace) -> int:
+    """Nemesis's scans and findings (nemesis.py). `scan` exits 0 when everything was scanned and 3
+    when something wasn't, whatever it found: a finding is not a failure of the scan."""
+    from . import nemesis
+    store = nemesis.Store(StateDir(args.set).nemesis)
+    try:
+        if args.nemesis_cmd == "scan":
+            cfg = nemesis.load_config(store.home / "nemesis.toml")
+            if missing := nemesis.missing_tools(cfg):
+                raise nemesis.NemesisError(f"not installed: {', '.join(missing)}")
+            new, problems = nemesis.scan(store, cfg, refresh=not args.no_fetch, full=args.full)
+            for line in problems:
+                print(f"ergon: {line}", file=sys.stderr)
+            print(f"{len(store.repos())} repositories, {new} new findings, {len(problems)} problems")
+            return 3 if problems else 0
+        if args.nemesis_cmd == "decide":
+            n = store.decide(args.group, args.verdict, args.reason, f"person:{getpass.getuser()}")
+            print(f"{n} findings in {args.group}: {args.verdict}")
+            return 0
+        if args.nemesis_cmd == "summary":
+            print(json.dumps(store.summary(), indent=2))
+            return 0
+        rows = store.groups(verdicts=args.verdict or ["real", "unsure", "new"], repo=args.repo or "")
+        if not args.verdict:  # of the undecided, only a problem she reported and is due to look at again
+            rows = [r for r in rows if r["verdict"] != "new" or r["tool"] == "nemesis"]
+        if args.json:
+            print(json.dumps(rows, indent=2))
+        for r in rows if not args.json else ():
+            print(f"{r['grp']}  {r['verdict']:<11} {r['severity']:<8} {r['route']:<7} {r['repo']} {r['path']}:{r['line']} "
+                  f"{r['rule']} x{r['findings']}" + (" (not rechecked)" if r["unchecked"] else "")
+                  + (f"\n    {r['reason']}" if r["reason"] else ""))
+        return 0
+    except nemesis.NemesisError as e:
+        print(f"ergon: {e}", file=sys.stderr)
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="ergon", description="Run the tenish suite as supervised processes.")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -1078,6 +1117,23 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("--set", default=os.environ.get("ERGON_SET", DEFAULT_SET))
     rp.add_argument("--apply", action="store_true", help="remove them; without it, only say what would happen")
     rp.set_defaults(func=cmd_reap)
+    ne = sub.add_parser("nemesis", help="scan whole repositories for security problems, and keep the verdicts")
+    ne.add_argument("--set", default=os.environ.get("ERGON_SET", DEFAULT_SET))
+    nsub = ne.add_subparsers(dest="nemesis_cmd", required=True)
+    ns = nsub.add_parser("scan", help="refresh the repositories in <set>/nemesis/nemesis.toml and scan them; "
+                                      "exit 3 if any part couldn't be scanned")
+    ns.add_argument("--no-fetch", action="store_true", help="scan the copies already here")
+    ns.add_argument("--full", action="store_true", help="read all history again, even where nothing changed")
+    nl = nsub.add_parser("list", help="findings, one line per rule and file (default: real and unsure)")
+    nl.add_argument("--verdict", action="append", choices=("new", "real", "fixture", "false_alarm", "unsure", "accepted"))
+    nl.add_argument("--repo", metavar="OWNER/NAME")
+    nl.add_argument("--json", action="store_true")
+    nd = nsub.add_parser("decide", help="settle a group yourself; Nemesis can't change it afterwards")
+    nd.add_argument("group")
+    nd.add_argument("verdict", choices=("real", "fixture", "false_alarm", "unsure", "fixed", "accepted"))
+    nd.add_argument("reason")
+    nsub.add_parser("summary", help="how many findings by verdict, and when each scanner last ran")
+    ne.set_defaults(func=cmd_nemesis)
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")

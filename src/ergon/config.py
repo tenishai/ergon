@@ -337,9 +337,15 @@ def _serve_table(raw: dict) -> ServeConfig:
 
 
 def is_wright(agent: Agent) -> bool:
-    """An agent that takes work: not a Fate seat (its tasks come from cabal's review runs) and
-    not ergon's primus archetype (its work comes from `ergon run`). The one test for "a wright"."""
-    return not agent.fate and Path(agent.bundle).resolve() != archetype_dir("primus").resolve()
+    """An agent that takes work: not a Fate seat (its tasks come from cabal's review runs), not
+    ergon's primus archetype (its work comes from `ergon run`) and not its nemesis archetype,
+    which changes no code. The one test for "a wright"."""
+    return not agent.fate and not any(is_archetype(agent, n) for n in ("primus", "nemesis"))
+
+
+def is_archetype(agent: Agent, name: str) -> bool:
+    """Whether the agent runs the bundle ergon ships under that name, however the set file gives it."""
+    return Path(agent.bundle).resolve() == archetype_dir(name).resolve()
 
 
 def check_work_targets(targets: tuple[str, ...], agents: tuple[Agent, ...]) -> None:

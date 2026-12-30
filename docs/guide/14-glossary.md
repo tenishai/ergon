@@ -9,7 +9,7 @@ components come first, then the Kubernetes and outside pieces they're built on.
 |---|---|
 | **agents** (repo) | The private repo the Fates and the primus came from. ergon now ships its own copy of the Fates (`src/ergon/archetypes/fates/`); a set uses agents only if `[fates] agents` names a release tag. |
 | **apply** (`ergon apply`) | Puts a rendered set into a cluster, creates its Secrets and waits for its Jobs. [08](08-ergon-on-kubernetes.md#apply) |
-| **archetype** | An agent definition ergon ships: the Fates, the primus and a wright. A set file names one with `archetype =`. |
+| **archetype** | An agent definition ergon ships: the Fates, the primus, a wright and Nemesis. A set file names one with `archetype =`. |
 | **bab** | One allow / approve / deny decision per tool call, on OpenFGA. In bento. |
 | **bento** | The whole suite in one container: k3s inside Docker, with kobo, Chat, cabal, agentgateway, sero and bab installed. [10](10-bento.md) |
 | **bundle** | One daedalus agent as a directory: `agent.yaml`, `persona.md`, `agent-card.json`, optional tools and skills. |

@@ -1,0 +1,54 @@
+# Nemesis, the security Fury: judges what the scanners found in whole repositories, after merge.
+# `ergon nemesis scan` does the scanning with no model (src/ergon/nemesis.py); she reads the
+# findings with no verdict and records one. Her only tools are ergon.nemesis_mcp's: they look and
+# they record. She runs no command, reaches no network, posts nothing and changes no repository.
+#
+# `ergon up` sets NEMESIS_PYTHON (an interpreter that can import ergon) and NEMESIS_HOME (the set's
+# findings). NEMESIS_MODEL, NEMESIS_CLAUDE_MODEL, NEMESIS_MAX_STEPS and NEMESIS_TASK_TIMEOUT
+# override the defaults.
+name: nemesis
+card: agent-card.json
+persona: persona.md
+task_timeout: "${NEMESIS_TASK_TIMEOUT:-3600}"
+model:
+  id: "${NEMESIS_MODEL:-claude-opus-5-6}"
+transports:
+  - kind: a2a
+    host: 127.0.0.1
+    port: ${ERGON_A2A_PORT}
+    auth:
+      jwks_url: ${ERGON_JWKS_URL}
+      issuer: ${ERGON_ISSUER}
+      audience: ${ERGON_AUDIENCE}
+tools:
+  provider: mcp
+  servers:
+    - name: findings
+      command: ["${NEMESIS_PYTHON:-python3}", "-m", "ergon.nemesis_mcp"]
+      env:
+        NEMESIS_HOME: "${NEMESIS_HOME:-}"
+  allow:
+    - findings.summary
+    - findings.pending
+    - findings.group
+    - findings.read
+    - findings.search
+    - findings.decide
+    - findings.report
+  max_steps: "${NEMESIS_MAX_STEPS:-300}"
+  on_exhausted: wrap_up
+memory:
+  # Her memory is the verdicts in the store.
+  personal: none
+  team: none
+approvals:
+  ceiling:
+    write: false
+    exec: false
+  gates:
+    - match: "claude.*"
+engine:
+  claude_code:
+    builtin_tools: []
+    permission_mode: dontAsk
+    model: "${NEMESIS_CLAUDE_MODEL:-claude-opus-5-6}"

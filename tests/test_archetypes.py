@@ -42,7 +42,7 @@ def test_no_archetype_file_names_a_house_detail(path):
     assert not hits, f"{path.relative_to(ROOT)} carries {hits}"
 
 
-@pytest.mark.parametrize("name", ["primus", "wright"])
+@pytest.mark.parametrize("name", ["primus", "wright", "nemesis"])
 def test_each_bundle_has_its_card_and_persona(name):
     raw = bundle(name)
     assert (ROOT / name / raw["card"]).is_file() and (ROOT / name / raw["persona"]).is_file()
@@ -112,7 +112,7 @@ def archetype_set(tmp_path, *agents):
     return p
 
 
-@pytest.mark.parametrize("name", ["primus", "wright"])
+@pytest.mark.parametrize("name", ["primus", "wright", "nemesis"])
 def test_archetype_names_a_bundle_ergon_ships(tmp_path, home, name):  # noqa: F811
     from ergon.config import load
     (a,) = load(archetype_set(tmp_path, ("x", f'archetype = "{name}"'))).agents

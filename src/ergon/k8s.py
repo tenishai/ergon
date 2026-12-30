@@ -67,7 +67,7 @@ from urllib.parse import urlsplit
 from pathlib import Path
 
 from . import githooks
-from .config import BIND_ALL, DEFAULT_DISPATCH_TIMEOUT_S, Agent, ConfigError, Set, bundle_spec, is_wright
+from .config import BIND_ALL, DEFAULT_DISPATCH_TIMEOUT_S, Agent, ConfigError, Set, bundle_spec, is_archetype, is_wright
 from .fates import DEFAULT_MODELS, EFFORT_VAR, RUNNER_POD_CLIENT, SEATS, Fates, bundle_dir
 from .state import StateDir
 from .suite import ANTHROPIC_API, ISSUER, _toml_value, agent_audience, identity_toml, toml_key, toml_tables
@@ -129,6 +129,9 @@ def seats(s: Set, profile: str) -> list[Agent]:
     Fate), every other agent a wright."""
     if profile not in PROFILES:
         raise ConfigError(f"profile must be one of {', '.join(PROFILES)}, got {profile!r}")
+    if profile != "fates" and (nemesis := [a.name for a in s.agents if is_archetype(a, "nemesis")]):
+        # Her scans run beside the set on the host; nothing renders them yet.
+        raise ConfigError(f"ergon render can't run the nemesis archetype yet ({', '.join(nemesis)}); run it with ergon up")
     return [a for a in s.agents if profile == "all" or (profile == "fates") == bool(a.fate)]
 
 
