@@ -258,7 +258,7 @@ class ServeConfig:
     oidc_audiences: tuple[str, ...] = ()
     public_url: str | None = None
     # Who `start_work` may send a task to (ergon issue 51): wright names, or group:<name> for a
-    # group of wrights; a Fate or the primus, or a group holding one, is refused. Empty allows none.
+    # group of wrights; a Fate, the primus or nemesis, or a group holding one, is refused. Empty allows none.
     work_targets: tuple[str, ...] = ()
     # The most tokens one task's budget may be (input + output, enforced by cabal's meter), and
     # how many tasks started through `ergon serve` may be open at once.
@@ -362,7 +362,7 @@ def check_work_targets(targets: tuple[str, ...], agents: tuple[Agent, ...]) -> N
             raise ConfigError(f"[serve] work_targets: {target!r} isn't one of this set's agents or groups")
         if not members <= wrights:
             # A Fate's tasks come from cabal's review runs; chat asks for a review with request_review.
-            raise ConfigError(f"[serve] work_targets: {target!r} is or holds a Fate seat or the primus; "
+            raise ConfigError(f"[serve] work_targets: {target!r} is or holds a Fate seat, the primus or nemesis; "
                               "only wrights take work")
 
 

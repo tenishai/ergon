@@ -1126,14 +1126,14 @@ def main(argv: list[str] | None = None) -> int:
     ns.add_argument("--full", action="store_true", help="read all history again, even where nothing changed")
     nl = nsub.add_parser("list", help="findings, one line per rule and file (default: real, unsure, problems "
                                       "Nemesis reported that are due another look, and fixed ones that came back)")
-    nl.add_argument("--verdict", action="append", choices=("new", "real", "fixture", "false_alarm", "unsure", "accepted"))
+    nl.add_argument("--verdict", action="append", choices=("new", "real", "fixture", "false_alarm", "unsure", "accepted", "fixed"))
     nl.add_argument("--repo", metavar="OWNER/NAME")
     nl.add_argument("--json", action="store_true")
     nd = nsub.add_parser("decide", help="settle a group yourself; Nemesis can't change it afterwards")
     nd.add_argument("group")
     nd.add_argument("verdict", choices=("real", "fixture", "false_alarm", "unsure", "fixed", "accepted"))
     nd.add_argument("reason")
-    nsub.add_parser("summary", help="how many findings by verdict, and when each scanner last ran")
+    nsub.add_parser("summary", help="how many findings by verdict, and for each scanner the oldest of its repositories' last runs")
     ne.set_defaults(func=cmd_nemesis)
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,

@@ -67,7 +67,7 @@ nobody runs or fixes it.
 | `scan` | Refresh and scan. `--no-fetch` uses the copies already there; `--full` reads unchanged history again. Exit 3 if any part couldn't be scanned; findings alone are exit 0 |
 | `list` | Real and unsure findings, problems the agent reported that are due another look, and `fixed` ones a scanner found again. `--verdict`, `--repo` and `--json` narrow or change it |
 | `decide <group> <verdict> "<why>"` | Settle one yourself. The agent can't change it afterwards |
-| `summary` | Counts by verdict, and when each scanner last ran |
+| `summary` | Counts by verdict, and for each scanner the oldest of its repositories' last runs |
 
 Verdicts are `real`, `fixture`, `false_alarm`, `unsure`, `fixed`, and `accepted`, which only a person
 can give. `fixed` is for a problem the agent found by reading, or a scanner's finding marked `not rechecked`

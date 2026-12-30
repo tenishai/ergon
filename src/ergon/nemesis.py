@@ -435,7 +435,7 @@ class Store:
 
 def route(tool: str, visibility: str | None) -> str:
     """Where a finding may be written down. `private`: a leaked key wherever it is, and any flaw in
-    a repository that isn't known to be private, since a public issue would point attackers at it."""
+    a repository that isn't known to be private or internal, since a public issue would point attackers at it."""
     return "issue" if visibility in ("private", "internal") and tool not in SECRET_TOOLS else "private"
 
 

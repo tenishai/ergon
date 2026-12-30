@@ -27,7 +27,7 @@ _I = {"type": "integer"}
 _REPO = {**_S, "description": "owner/name"}
 
 TOOLS: list[dict[str, Any]] = [
-    {"name": "summary", "description": "How many findings there are by verdict (`new` ones are waiting for you), and when each scanner last ran.",
+    {"name": "summary", "description": "How many findings there are by verdict (`new` ones are waiting for you), and for each scanner the oldest of its repositories' last runs.",
      "inputSchema": _schema({}, [])},
     {"name": "pending", "description": "Groups of findings with no verdict yet, worst first. A group is one rule in one file. `left` counts the groups not shown.",
      "inputSchema": _schema({"repo": _REPO, "limit": {**_I, "description": "default 20, at most 50"}}, [])},
