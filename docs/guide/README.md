@@ -34,6 +34,7 @@ version it ships with. When this guide and the code disagree, the code is right;
 | [13 Known limits](13-known-limits.md) | What ergon doesn't do yet, or doesn't do well | are about to rely on it |
 | [14 Glossary](14-glossary.md) | Every named component and term, in a sentence or two | meet a word you don't know |
 | [15 Install it for someone (for an AI agent)](15-ai-agent-install.md) | The whole path for an agent setting ergon up for a person: in a bento through the setup helper, or on their machine; then using it, plans included | you're an agent asked to install or use ergon |
+| [16 Security: Nemesis](16-nemesis.md) | Scanning whole repositories for security problems, and who judges them | want what's already merged checked |
 
 ## Words used throughout
 

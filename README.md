@@ -43,8 +43,9 @@ ergon ships its own agents, so you don't write one to get started.
 | **wright** | Takes one task, makes a branch in a checkout, changes the code, runs the tests for what it touched, and pushes. Its instructions forbid force-pushing and pushing to main, and it opens a pull request only when the brief asks. It runs on Claude Code or on pi, locally or on Kubernetes. A set can have several wrights in a group, and cabal hands each task to the first idle one. |
 | **primus** | Leads a job under `ergon run`: turns the brief into tasks for the wrights, reads what comes back, and ends the run when the done-check passes. It writes no code. |
 | **the Fates** | Constance, Temperance and Prudence, the three reviewers above. Prudence posts the verdict on GitHub. |
+| **nemesis** | Looks for security problems in code that has already merged. `ergon nemesis scan` runs four scanners with no model; she judges what they find and records why. Her tools only look and record, and she changes no code. |
 
-You can also bring your own agent as a daedalus bundle. The guide covers [the wrights](https://github.com/tenishai/ergon/blob/main/docs/guide/06-wrights.md), [the primus](https://github.com/tenishai/ergon/blob/main/docs/guide/07-ergon-run.md) and [the Fates](https://github.com/tenishai/ergon/blob/main/docs/guide/05-fates.md).
+You can also bring your own agent as a daedalus bundle. The guide covers [the wrights](https://github.com/tenishai/ergon/blob/main/docs/guide/06-wrights.md), [the primus](https://github.com/tenishai/ergon/blob/main/docs/guide/07-ergon-run.md), [the Fates](https://github.com/tenishai/ergon/blob/main/docs/guide/05-fates.md) and [Nemesis](https://github.com/tenishai/ergon/blob/main/docs/guide/16-nemesis.md).
 
 ## Install
 

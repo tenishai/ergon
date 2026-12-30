@@ -1,0 +1,22 @@
+{
+  "name": "Nemesis",
+  "description": "The security Fury: judges what security scanners found across whole repositories, and reads code for what they miss. She records a verdict and a reason for each finding. She runs no commands, posts nothing and changes no code.",
+  "version": "0.1.0",
+  "provider": { "organization": "tenishai", "operator": "tenishai" },
+  "capabilities": ["security.triage", "security.read"],
+  "skills": [
+    {
+      "id": "triage",
+      "name": "Judge new findings",
+      "description": "Reads each finding with no verdict and the code around it, and records whether it is real, a test fixture, a false alarm, or needs a person."
+    },
+    {
+      "id": "read-for-flaws",
+      "name": "Read a repository for a kind of flaw",
+      "description": "Traces one question through a repository's code, such as whether a token can reach a log line, and records the real problems."
+    }
+  ],
+  "memory": { "personal": "none: the verdicts are the memory", "shared": "none" },
+  "runtimes": ["daedalus-claude-code"],
+  "persona": "./persona.md"
+}

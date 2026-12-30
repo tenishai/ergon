@@ -67,7 +67,7 @@ from urllib.parse import urlsplit
 from pathlib import Path
 
 from . import githooks
-from .config import BIND_ALL, DEFAULT_DISPATCH_TIMEOUT_S, Agent, ConfigError, Set, bundle_spec, is_wright
+from .config import BIND_ALL, DEFAULT_DISPATCH_TIMEOUT_S, Agent, ConfigError, Set, bundle_spec, is_archetype, is_wright
 from .fates import DEFAULT_MODELS, EFFORT_VAR, RUNNER_POD_CLIENT, SEATS, Fates, bundle_dir
 from .state import StateDir
 from .suite import ANTHROPIC_API, ISSUER, _toml_value, agent_audience, identity_toml, toml_key, toml_tables
@@ -129,6 +129,9 @@ def seats(s: Set, profile: str) -> list[Agent]:
     Fate), every other agent a wright."""
     if profile not in PROFILES:
         raise ConfigError(f"profile must be one of {', '.join(PROFILES)}, got {profile!r}")
+    if profile != "fates" and (nemesis := [a.name for a in s.agents if is_archetype(a, "nemesis")]):
+        # Her scans run beside the set on the host; nothing renders them yet.
+        raise ConfigError(f"ergon render can't run the nemesis archetype yet ({', '.join(nemesis)}); run it with ergon up")
     return [a for a in s.agents if profile == "all" or (profile == "fates") == bool(a.fate)]
 
 
@@ -385,13 +388,13 @@ def config_hash(data: dict[str, str]) -> str:
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def fates_only(text: str, serve: bool = False, primus: frozenset[str] = frozenset()) -> str:
+def fates_only(text: str, serve: bool = False, archetypes: dict[str, str] | None = None) -> str:
     """The set file as the render Job reads it: without the wrights' [[agent]] tables, without
     [[schedule]] tables, and without [serve] work_targets (it names wrights this copy drops).
     With `serve`, as `ergon serve` reads it: every agent kept,
     since its work_targets, list_workers and task checks name the wrights, and a wright given
-    by a host `bundle` path written as `archetype = "wright"`, or as `archetype = "primus"` when
-    it is named in `primus` (its bundle is ergon's primus archetype), its bundle not being in the
+    by a host `bundle` path written as `archetype = "wright"`, or as the one `archetypes` gives
+    for its name (its bundle is ergon's primus or nemesis archetype), its bundle not being in the
     pod. serve reads an agent's name, group, engine and model, and whether it is a wright
     (`is_wright`), so that answer stays what it is on the host. Push-key file names (`ssh_key`),
     `tiers` and model key paths (`key_file`) are left out: serve reads none of them.
@@ -405,7 +408,7 @@ def fates_only(text: str, serve: bool = False, primus: frozenset[str] = frozense
     raw.pop("schedule", None)
     if "agent" in raw and serve:
         raw["agent"] = [{**{k: v for k, v in a.items() if k not in ("bundle", "ssh_key", "tiers")},
-                         **({"archetype": "primus" if a.get("name") in primus else "wright"}
+                         **({"archetype": (archetypes or {}).get(a.get("name"), "wright")}
                             if "bundle" in a else {})} for a in raw["agent"]]
         for src in (raw.get("models") or {}).values():
             if isinstance(src, dict):
@@ -603,8 +606,8 @@ class Render:
         a [serve] table, serve.toml, the set file `ergon serve` reads."""
         data = {"identity.toml": self.identity(), "set.toml": fates_only(self.s.path.read_text())}
         if self.s.serve.declared:
-            primus = frozenset(a.name for a in self.s.agents if not a.fate and not is_wright(a))
-            data["serve.toml"] = fates_only(self.s.path.read_text(), serve=True, primus=primus)
+            archetypes = {a.name: n for a in self.s.agents for n in ("primus", "nemesis") if is_archetype(a, n)}
+            data["serve.toml"] = fates_only(self.s.path.read_text(), serve=True, archetypes=archetypes)
         return data
 
     def fates_hash(self) -> str:

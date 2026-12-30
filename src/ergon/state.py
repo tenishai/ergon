@@ -38,6 +38,9 @@ class StateDir:
     # The set's Claude Code config dir. Its login is keyed to this path, so it never moves.
     claude_config = property(lambda self: self.root / "claude")
 
+    # Nemesis's config, repository copies and findings (nemesis.py).
+    nemesis = property(lambda self: self.root / "nemesis")
+
     def home(self, agent: str) -> Path:
         return self.homes / agent
 

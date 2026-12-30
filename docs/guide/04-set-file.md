@@ -105,7 +105,7 @@ A model source, which `[[agent]] model = "<source>/<id>"` points at.
 | Key | Meaning |
 |---|---|
 | `name` | Unique in the set; not `cabal`. Give one of `archetype`, `bundle` or `fate` too |
-| `archetype` | One of ergon's own agents: `wright`, `primus`, or a Fate (`constance`, `temperance`, `prudence`) |
+| `archetype` | One of ergon's own agents: `wright`, `primus`, `nemesis`, or a Fate (`constance`, `temperance`, `prudence`) |
 | `bundle` | The bundle directory |
 | `fate` | `constance`, `temperance` or `prudence`: one of ergon's built-in Fates (or from `[fates] agents`); `archetype = "<Fate>"` says the same |
 | `port` | Its A2A port |
@@ -159,7 +159,7 @@ The limits on `ergon serve`'s write tools (`request_review`, `cancel`, `start_wo
 | `review_repos` | none | Repos (`owner/name`) whose PRs `request_review` may send to the Fates; empty allows none |
 | `max_open_reviews` | 2 | Reviews started through `ergon serve` that may be open at once |
 | `max_reviews_per_day` | 10 | Reviews started through `ergon serve` per UTC day |
-| `work_targets` | none | Who `start_work` may give a task: wright names, or `group:<name>` for a group of wrights; empty allows none. A Fate seat or the primus is refused |
+| `work_targets` | none | Who `start_work` may give a task: wright names, or `group:<name>` for a group of wrights; empty allows none. A Fate seat, the primus or Nemesis is refused |
 | `max_work_budget` | 200000 | The most tokens one task's budget may be; cabal's meter enforces it, so `start_work` needs `[cabal] meter = true` |
 | `max_open_work` | 2 | Tasks started through `ergon serve` that may be open at once; a task waiting on a question counts, and so does a send whose reply was lost until `cancel request:<request_id>` frees it |
 | `token_secret` | none | A file in the set's secrets dir holding `ergon serve`'s bearer token. A rendered set, where a `[serve]` table makes `ergon render` run `ergon serve` beside the set (`40-serve.yaml`), needs it or a sign-in |

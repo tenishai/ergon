@@ -286,8 +286,8 @@ agents = ["w"]
                             {"name": "prudence", "fate": "prudence"}]
 
 
-def test_ergon_serves_set_file_keeps_a_primus_given_by_bundle_not_a_wright(tmp_path):
-    """A bundle that is ergon's primus archetype stays not a wright in serve.toml."""
+def test_ergon_serves_set_file_keeps_a_primus_or_nemesis_given_by_bundle_not_a_wright(tmp_path):
+    """A bundle that is ergon's primus or nemesis archetype stays that archetype, not a wright, in serve.toml."""
     from ergon.config import is_wright, load
     from ergon.fates import archetype_dir
     from ergon.k8s import fates_only
@@ -298,6 +298,10 @@ name = "p"
 port = 9001
 bundle = "{archetype_dir('primus')}"
 [[agent]]
+name = "n"
+port = 9003
+bundle = "{archetype_dir('nemesis')}"
+[[agent]]
 name = "w"
 port = 9002
 bundle = "/host/w"
@@ -305,9 +309,10 @@ tiers = "/host/t.yaml"
 """
     pod = tmp_path / "pod"
     pod.mkdir()
-    (pod / "serve.toml").write_text(fates_only(text, serve=True, primus=frozenset({"p"})))
+    (pod / "serve.toml").write_text(fates_only(text, serve=True, archetypes={"p": "primus", "n": "nemesis"}))
     assert "tiers" not in (pod / "serve.toml").read_text()
-    assert {a.name: is_wright(a) for a in load(pod / "serve.toml").agents} == {"p": False, "w": True}
+    assert {a.name: is_wright(a) for a in load(pod / "serve.toml").agents} == \
+        {"p": False, "n": False, "w": True}
 
 
 def test_fates_only_takes_any_toml_spelling():
