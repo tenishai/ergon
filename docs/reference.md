@@ -146,6 +146,51 @@ ergon nemesis --set S summary              # counts by verdict, and each scanner
 
 Everything is under `~/.ergon/<set>/nemesis/`, mode 700: `nemesis.toml`, the clones and `findings.db`. `scan` takes `--no-fetch` (use the clones as they are) and `--full` (read unchanged history again). It exits 0 when everything was scanned, whatever it found, 3 when some part couldn't be, and 1 when it couldn't start. A part that failed never marks its earlier findings as gone, and neither does a scan that skipped a finding's file or stopped reporting it with the file unchanged: `list` shows those as `not rechecked`. A finding is identified by its repository, scanner, rule, file and content, so moving down a file doesn't make it new. `list --json` gives each group's `route`: `private` for a leaked key or a flaw in a repository that isn't known to be private or internal, otherwise `issue`. The agent's severity replaces the scanner's when she gives one. Setup and limits: [the guide](guide/16-nemesis.md).
 
+### Starting an agent: `ergon dispatch`
+
+```
+ergon dispatch ./my-agent --target repo:owner/name --option full=true --prepare-only
+```
+
+Every agent is to be started the same way, with an agent, a target and options (issue 150). This is the first part: it prepares the work and stops there, so `--prepare-only` is required. It starts no agent, and no agent ergon ships has a `dispatch.yaml` yet, so for now it is for writing and trying your own. The agent is a folder (written with a slash, such as `./my-agent`) or, once they have the file, the name of one ergon ships.
+
+| Target | Means |
+|---|---|
+| `pr:owner/name#1` | a pull request; add `@sha` for one commit of it |
+| `commit:owner/name@sha` | one commit |
+| `repo:owner/name` | a repository |
+| `set:name` | every repository a set covers |
+| `path:/dir` | a folder on this machine; only on the command line |
+
+The agent's folder holds `dispatch.yaml`. It is ergon's file: daedalus never reads it, and `agent.yaml` says nothing about dispatch.
+
+```yaml
+targets: [repo, set]            # the kinds it accepts
+options:                        # none is allowed that isn't here
+  full: {type: boolean, default: false, help: Scan everything again}
+  cpu: {type: integer, default: 1, min: 1, max: 4}
+  depth: {type: choice, default: quick, choices: [quick, deep]}
+prepare: {run: scripts/prepare, timeout: 5400, env: [GH_TOKEN]}   # seconds; the variables it may see
+judge: {timeout: 3600}          # the agent itself
+collect: {run: scripts/collect, timeout: 60}
+```
+
+There is no free-text option, because its text would reach the agent as instructions. A script can't ask for a model's key. Besides the variables in `env`, a script gets only what every child of ergon gets (`PATH`, `HOME`, the proxy settings and the like); `HOME` means it can use logins kept there, such as `gh`'s.
+
+Both scripts run with one argument, a JSON file, in an empty workspace that only you can read. Whatever a script started is stopped when it ends.
+
+- **prepare** gets `v`, `agent`, `target`, `options` and `workspace`, and writes `brief.md` in the workspace. It exits 0 when there is something to judge, 3 when there isn't, and anything else when it failed.
+- **collect** also gets `outcome`, `reply` (a file with what the agent said, or empty when no model ran) and `out`, where it writes `commit`, `verdict`, `findings`, `evidence` and `not_checked`. Only `not_checked` is required, even when it is empty. A finding is an `id`, a `severity` and a `status`; its text doesn't belong there, because the result is stored outside the agent. No command runs collect yet.
+
+The command prints one JSON line on stdout; the script's own output goes to stderr.
+
+| Exit | Means |
+|---|---|
+| 0 | prepared; `workspace` and `brief` say where. The workspace is yours to remove |
+| 3 | nothing to judge |
+| 1 | prepare failed or ran out of time |
+| 78 | refused: the agent takes no dispatches, its file is wrong, or the target or an option isn't accepted |
+
 ### Notifications
 
 A task you dispatch can ask cabal to tell an agent when it settles, so nobody polls for the outcome. Settled means completed, failed, canceled, rejected or input-required, with every task it dispatched from inside it ended. cabal delivers the notice as a new task to the agent you name, which must be an agent registered in the set. If that agent is busy, the notice waits until its running task ends. A notice carries the task's id and its state.

@@ -959,6 +959,39 @@ def cmd_nemesis(args: argparse.Namespace) -> int:
         return 1
 
 
+def cmd_dispatch(args: argparse.Namespace) -> int:
+    """`ergon dispatch --prepare-only` (dispatch.py). Prints one JSON line. Exit 0: prepared, and the
+    workspace is the caller's to remove; 3: nothing to judge; 1: prepare failed; 78: refused."""
+    from . import dispatch
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so the script is stopped and the workspace removed
+    try:
+        # A name is an agent ergon ships; anything with a slash is a folder.
+        folders = [Path(args.agent)] if "/" in args.agent else [
+            root / args.agent for root in (fates.archetype_dir(""), fates.archetype_dir("fates"))
+            if (root / args.agent / "agent.yaml").is_file()]
+        if not folders:
+            raise dispatch.Refused(f"ergon ships no agent named {args.agent!r}; give a folder as ./{args.agent}")
+        spec = dispatch.load(folders[0])
+        req = dispatch.from_words(spec, args.target, args.option)
+    except dispatch.Refused as e:
+        print(f"ergon: {e}", file=sys.stderr)
+        return EX_CONFIG
+    workspace, brief = dispatch.make_workspace(), None
+    try:
+        brief = dispatch.prepare(spec, req, workspace)
+    except dispatch.StepFailed as e:
+        print(f"ergon: {e}", file=sys.stderr)
+        return 1
+    finally:
+        if brief is None:
+            dispatch.remove_workspace(workspace)
+    if brief is None:
+        print(json.dumps({"nothing_to_judge": True, "record": req.record()}))
+        return dispatch.NOTHING_TO_JUDGE
+    print(json.dumps({"workspace": str(workspace), "brief": str(workspace / "brief.md"), "record": req.record()}))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="ergon", description="Run the tenish suite as supervised processes.")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -1117,6 +1150,15 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("--set", default=os.environ.get("ERGON_SET", DEFAULT_SET))
     rp.add_argument("--apply", action="store_true", help="remove them; without it, only say what would happen")
     rp.set_defaults(func=cmd_reap)
+    di = sub.add_parser("dispatch", help="start any agent the same way: an agent, a target and options. For now it only "
+                                         "prepares the work and leaves it for you to look at")
+    di.add_argument("agent", help="an agent ergon ships, or a folder (with a slash in it) that has a dispatch.yaml")
+    di.add_argument("--target", required=True, metavar="KIND:WHAT",
+                    help="pr:owner/repo#1, commit:owner/repo@sha, repo:owner/repo, set:name or path:/dir")
+    di.add_argument("--option", action="append", default=[], metavar="NAME=VALUE", help="repeat for more")
+    di.add_argument("--prepare-only", action="store_true", required=True,
+                    help="run the prepare script, start no agent, and print where the workspace and brief are")
+    di.set_defaults(func=cmd_dispatch)
     ne = sub.add_parser("nemesis", help="scan whole repositories for security problems, and keep the verdicts")
     ne.add_argument("--set", default=os.environ.get("ERGON_SET", DEFAULT_SET))
     nsub = ne.add_subparsers(dest="nemesis_cmd", required=True)

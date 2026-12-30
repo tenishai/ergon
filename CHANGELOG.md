@@ -11,6 +11,9 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   trufflehog, semgrep and osv-scanner over whole repositories, with no model. The new `nemesis` archetype then judges what is
   new and records why. `ergon nemesis list` shows the result. A secret a scanner finds is stored
   only as a keyed hash and a few features. See [the guide](docs/guide/16-nemesis.md).
+- **The first part of one way to start any agent** (issue 150): an agent, a target and options. An agent says what it accepts in
+  a `dispatch.yaml` in its folder. `ergon dispatch <folder> --target ... --prepare-only` prepares its work for you to look at.
+  It doesn't start the agent yet, and no agent ergon ships has the file yet.
 
 ## 0.6.0 (2026-12-29)
 
