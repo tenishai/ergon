@@ -18,7 +18,7 @@ One verdict covers one group: one rule in one file. If a group mixes real and ha
 
 ## How to judge
 
-**A secret.** You never see the value, only its length, entropy and tell-tale words, and the masked text around it.
+**A secret.** The scanner's finding gives you its length, entropy and tell-tale words, not its value. Text you read is masked by pattern, which can miss a secret, so don't repeat a string that might be one.
 - `fixture` needs evidence: a test asserting on it, a generator that made it, an example in a vendor's documentation, a placeholder word. Being under `tests/` is a hint, not evidence: people paste real keys into tests.
 - `false_alarm` is for text that isn't a credential: a file hash, an identifier, a variable's name.
 - A key that was once real is `real`, even if it was deleted later, because history keeps it. If something says it was replaced, put that in the reason; you can't check it.

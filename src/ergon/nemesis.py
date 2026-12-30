@@ -132,7 +132,7 @@ def _check_repo(name: str) -> str:
     return name
 
 
-# -- never showing a secret ---------------------------------------------------------
+# -- masking secrets ---------------------------------------------------------
 
 _URL_PASSWORD = re.compile(r"([a-z][a-z0-9+.-]*://[^/\s:@\"']*:)[^@\s\"']+(@)", re.I)
 _PEM = re.compile(r"(-----BEGIN [A-Z ]*PRIVATE KEY-----).*?(-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S)
@@ -482,7 +482,7 @@ def head(store: Store, repo: str) -> dict[str, str]:
 def judge(store: Store, grp: str, verdict: str, reason: str, severity: str = "", relied_on: Iterable[str] = ()) -> int:
     """The agent's verdict. She can't dismiss a finding, or call one fixed, without having been
     shown its file, or another file she says settles it. For code and packages that means the file
-    as it is now; for a secret any commit's copy will do, and one in a commit message has no file."""
+    as it is now, unless it is gone; for a secret any commit's copy will do, and one in a commit message has no file."""
     first = next((r for r in store.group(grp) if r["present"]), None)
     if first is None:
         raise NemesisError(f"group {grp} is gone")
