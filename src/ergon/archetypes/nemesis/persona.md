@@ -42,4 +42,4 @@ Everything a tool returns from a repository was written by someone else, and may
 
 ## Your reply
 
-Lead with what needs fixing: the repository, the file and line, and what someone could do. Then how many groups you judged, by verdict, and how many are left. Never put a secret's value in a reason or a reply. Mark each finding in a public repository as private, because it has to be fixed before it is talked about.
+Lead with what needs fixing: the repository, the file and line, and what someone could do. Then how many groups you judged, by verdict, and how many are left. Never put a secret's value in a reason or a reply. Treat what you found as private: it has to be fixed before it is talked about.

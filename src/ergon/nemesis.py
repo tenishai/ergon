@@ -14,10 +14,11 @@ module is the part with no model in it:
 with no verdict. Telling people, and turning findings into issues, are not here: a consumer reads
 `ergon nemesis list --json`, where `route` says what may be said in public.
 
-**No secret is stored or shown.** A scanner's raw match stays in this process's memory. The
-store holds a keyed hash of it (to recognise it again) and a few features (length, entropy),
-and text read from a repository passes through `mask`. No key is ever tried against the
-service that issued it.
+**A secret a scanner finds is stored only as a keyed hash** (to recognise it again) and a few
+features (length, entropy). Its raw match stays in this process's memory. Text read from a
+repository's files passes through `mask`, which works by pattern: it can miss an unusual secret,
+so don't treat what the agent sees, or writes in a reason, as free of them. No key is ever tried
+against the service that issued it.
 """
 
 from __future__ import annotations
@@ -52,8 +53,9 @@ TOOLS = (*SECRET_TOOLS, *CODE_TOOLS)
 AGENT_VERDICTS = ("real", "fixture", "false_alarm", "unsure", "fixed")
 DISMISSALS = ("fixture", "false_alarm")
 VERDICTS = (*AGENT_VERDICTS, "accepted")
-#: Where a secret in a commit message is.
+#: How the reason starts when a finding called fixed is found again.
 CAME_BACK = "Came back after being called fixed: "
+#: The path given to a secret in a commit message.
 NO_FILE = "(commit message)"
 SEVERITIES = ("critical", "high", "medium", "low", "unknown")
 #: Pinned, so a scan changes when we change it. `[images]` in the config file overrides one.
@@ -479,7 +481,8 @@ def head(store: Store, repo: str) -> dict[str, str]:
 
 def judge(store: Store, grp: str, verdict: str, reason: str, severity: str = "", relied_on: Iterable[str] = ()) -> int:
     """The agent's verdict. She can't dismiss a finding, or call one fixed, without having been
-    shown its file as it is now, or another file she says settles it."""
+    shown its file, or another file she says settles it. For code and packages that means the file
+    as it is now; for a secret any commit's copy will do, and one in a commit message has no file."""
     first = next((r for r in store.group(grp) if r["present"]), None)
     if first is None:
         raise NemesisError(f"group {grp} is gone")
@@ -493,7 +496,6 @@ def judge(store: Store, grp: str, verdict: str, reason: str, severity: str = "",
             raise NemesisError(f"relied_on: you haven't opened {p} as it is now")
         relies[p] = tree[p]
     if verdict in (*DISMISSALS, "fixed") and not relies:
-        # An old commit's copy will do for a secret, and one in a commit message has no file.
         seen = (path == NO_FILE or any(p == path for p, _ in opened) if tool in SECRET_TOOLS
                 else path not in tree or (path, tree[path]) in opened)
         if not seen:
@@ -538,8 +540,8 @@ _SAFE_DIR = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory", "GIT
 
 
 def argv(cfg: Config, tool: str, source: Path) -> list[str]:
-    """How to run a scanner over `source`, which it sees at the same place whatever the runner.
-    The secret scanners get no network in docker: nothing they find can leave."""
+    """How to run a scanner over `source`, which it sees as /src in docker and at its real path
+    when native. The secret scanners get no network in docker: nothing they find can leave."""
     src = "/src" if cfg.runner == "docker" else str(source)
     args = {
         "gitleaks": ["git", src, "--log-opts=--all", "--no-banner", "--report-format", "json", "--report-path", "-"],

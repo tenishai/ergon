@@ -31,7 +31,7 @@ TOOLS: list[dict[str, Any]] = [
      "inputSchema": _schema({}, [])},
     {"name": "pending", "description": "Groups of findings with no verdict yet, worst first. A group is one rule in one file. `left` counts the groups not shown.",
      "inputSchema": _schema({"repo": _REPO, "limit": {**_I, "description": "default 20, at most 50"}}, [])},
-    {"name": "group", "description": "The findings in a group: where each is, what the scanner said, and for a secret its length, entropy and tell-tale words. A reason that starts with `Reopened` says what changed and what you decided before. A secret's value is never shown. At most 20 come back; `more` counts the rest.",
+    {"name": "group", "description": "The findings in a group: where each is, what the scanner said, and for a secret its length, entropy and tell-tale words. A reason that starts with `Reopened` says what changed and what you decided before. A secret the scanner found is described, not shown. At most 20 come back; `more` counts the rest.",
      "inputSchema": _schema({"group": _S}, ["group"])},
     {"name": "read", "description": "Lines of a file in a scanned repository, with anything shaped like a credential masked. Give a finding's commit to see the file as it was then.",
      "inputSchema": _schema({"repo": _REPO, "path": _S, "start": _I, "lines": {**_I, "description": "default 80, at most 400"}, "commit": _S}, ["repo", "path"])},
