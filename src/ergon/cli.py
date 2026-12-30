@@ -945,8 +945,8 @@ def cmd_nemesis(args: argparse.Namespace) -> int:
             print(json.dumps(store.summary(), indent=2))
             return 0
         rows = store.groups(verdicts=args.verdict or ["real", "unsure", "new"], repo=args.repo or "")
-        if not args.verdict:  # of the undecided, only a problem she reported and is due to look at again
-            rows = [r for r in rows if r["verdict"] != "new" or r["tool"] == "nemesis"]
+        if not args.verdict:
+            rows = [r for r in rows if r["verdict"] != "new" or nemesis.due_again(r)]
         if args.json:
             print(json.dumps(rows, indent=2))
         for r in rows if not args.json else ():
@@ -1124,7 +1124,8 @@ def main(argv: list[str] | None = None) -> int:
                                       "exit 3 if any part couldn't be scanned")
     ns.add_argument("--no-fetch", action="store_true", help="scan the copies already here")
     ns.add_argument("--full", action="store_true", help="read all history again, even where nothing changed")
-    nl = nsub.add_parser("list", help="findings, one line per rule and file (default: real and unsure)")
+    nl = nsub.add_parser("list", help="findings, one line per rule and file (default: real, unsure, problems "
+                                      "Nemesis reported that are due another look, and fixed ones that came back)")
     nl.add_argument("--verdict", action="append", choices=("new", "real", "fixture", "false_alarm", "unsure", "accepted"))
     nl.add_argument("--repo", metavar="OWNER/NAME")
     nl.add_argument("--json", action="store_true")

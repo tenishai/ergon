@@ -65,12 +65,13 @@ nobody runs or fixes it.
 | Command | What it does |
 |---|---|
 | `scan` | Refresh and scan. `--no-fetch` uses the copies already there; `--full` reads unchanged history again. Exit 3 if any part couldn't be scanned; findings alone are exit 0 |
-| `list` | Real and unsure findings, and problems the agent reported that are due another look. `--verdict`, `--repo` and `--json` narrow or change it |
+| `list` | Real and unsure findings, problems the agent reported that are due another look, and `fixed` ones a scanner found again. `--verdict`, `--repo` and `--json` narrow or change it |
 | `decide <group> <verdict> "<why>"` | Settle one yourself. The agent can't change it afterwards |
 | `summary` | Counts by verdict, and when each scanner last ran |
 
 Verdicts are `real`, `fixture`, `false_alarm`, `unsure`, `fixed`, and `accepted`, which only a person
-can give. `fixed` is for a problem the agent found by reading, since no scanner looks for it again.
+can give. `fixed` is for a problem the agent found by reading, or a scanner's finding marked `not rechecked`
+that you know is gone. While a scanner still reports a finding, it can't be called fixed.
 
 ## When a finding comes back or goes away
 
@@ -80,6 +81,7 @@ can give. `fixed` is for a problem the agent found by reading, since no scanner 
 - A finding leaves the list when a scan no longer reports it and something explains why: its file
   changed or went, or the commit holding the key is gone. Otherwise it stays, marked `not rechecked`.
   That happens when a scanner skips a file, or changes its rules. If you know it is gone, decide `fixed`.
+- A `fixed` finding that a scanner reports again is undecided again, whoever settled it.
 
 ## What it protects, and what it doesn't
 
@@ -89,7 +91,8 @@ can give. `fixed` is for a problem the agent found by reading, since no scanner 
 - The agent's tools look and record. It can't run a command, reach the network itself, post or change
   code. A repository can still try to talk it into a wrong verdict, so check what it dismisses. That she opened
   a file doesn't prove she understood it.
-- `route` in `list --json` is `private` for any leaked key and for any flaw in a public repository,
-  and `issue` otherwise. Nothing sends findings anywhere yet.
+- `route` in `list --json` is `private` for any leaked key, and for any flaw in a repository that isn't
+  known to be private or internal. Otherwise it is `issue`. Nothing sends findings anywhere yet.
 - semgrep doesn't trace a value through a whole program, so ask the agent about flaws like that.
-- `ergon render` doesn't run Nemesis yet.
+- `ergon render` doesn't run Nemesis yet: it refuses a set with her in it, except that `--profile fates`
+  leaves her out.

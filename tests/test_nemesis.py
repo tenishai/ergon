@@ -389,7 +389,10 @@ def test_a_finding_that_vanished_for_no_reason_is_kept_as_unchecked(store, clone
     store.decide(grp, "fixed", "the rule was dropped upstream", "person:me")
     assert store.groups() == []
     rescan([finding(path="app.py")])
-    assert [g["verdict"] for g in store.groups()] == ["new"]
+    (g,) = store.groups()
+    assert g["verdict"] == "new" and g["reason"] == n.CAME_BACK + "the rule was dropped upstream" and n.due_again(g)
+    n.read(store, "acme/priv", "app.py")
+    assert n.judge(store, grp, "false_alarm", WHY) == 1  # a person called it fixed, and she may still judge it
 
 
 def test_a_secret_leaves_only_when_its_commit_does(store):
@@ -433,6 +436,7 @@ def test_she_can_record_what_no_scanner_named_and_a_rescan_keeps_it(store, clone
     args = {"repo": "acme/priv", "path": "app.py", "line": 3, "title": "prints the key", "severity": "high", "reason": "x reads the log"}
     assert ask(t, "report", **args)[1] is False
     assert ask(t, "report", **{**args, "path": "no.py"})[1] is True
+    assert store.opened("acme/priv") == set()  # reporting on a file isn't reading it
     for tool in n.TOOLS:
         store.record("acme/priv", tool, [])
     assert [r["verdict"] for r in store.groups()] == ["real"]
@@ -507,6 +511,20 @@ def test_the_command_lists_and_settles(tmp_path, monkeypatch, capsys):
     assert row["route"] == "private" and row["decided_by"].startswith("person:")
     assert main(["nemesis", "--set", "s", "scan"]) == 1
     assert "nemesis.toml" in capsys.readouterr().err
+
+
+def test_the_list_shows_a_fixed_finding_that_came_back(tmp_path, monkeypatch, capsys):
+    nemesis_set(tmp_path, monkeypatch)
+    store = n.Store(StateDir("s").nemesis)
+    store.set_repos([("acme/priv", "PRIVATE", False)])
+    same = {"tree": {"app.py": "same"}}
+    store.record("acme/priv", "semgrep", [finding(path="app.py")], **same)
+    store.record("acme/priv", "semgrep", [], **same)
+    store.decide(store.groups()[0]["grp"], "fixed", WHY, "person:me")
+    store.record("acme/priv", "semgrep", [finding(path="app.py"), finding(path="new.py")], **same)
+    assert main(["nemesis", "--set", "s", "list"]) == 0
+    out = capsys.readouterr().out
+    assert "app.py" in out and "Came back" in out and "new.py" not in out
 
 
 def test_the_list_still_shows_a_problem_she_is_due_to_look_at_again(tmp_path, monkeypatch, capsys):

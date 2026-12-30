@@ -105,7 +105,7 @@ A model source, which `[[agent]] model = "<source>/<id>"` points at.
 | Key | Meaning |
 |---|---|
 | `name` | Unique in the set; not `cabal`. Give one of `archetype`, `bundle` or `fate` too |
-| `archetype` | One of ergon's own agents: `wright`, `primus`, or a Fate (`constance`, `temperance`, `prudence`) |
+| `archetype` | One of ergon's own agents: `wright`, `primus`, `nemesis`, or a Fate (`constance`, `temperance`, `prudence`) |
 | `bundle` | The bundle directory |
 | `fate` | `constance`, `temperance` or `prudence`: one of ergon's built-in Fates (or from `[fates] agents`); `archetype = "<Fate>"` says the same |
 | `port` | Its A2A port |

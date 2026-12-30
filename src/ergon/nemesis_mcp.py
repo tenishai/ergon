@@ -77,9 +77,10 @@ class Tools:
         return {"decided": nemesis.judge(self.store, group, verdict, reason, severity, files)}
 
     def report(self, repo: str, path: str, line: int, title: str, severity: str, reason: str) -> Any:
-        nemesis.read(self.store, repo, path, line, 1)  # refuses a file that isn't there
-        return {"group": self.store.report(repo, path, line, title, severity, reason,
-                                           nemesis.head(self.store, repo).get(path, ""))}
+        blob = nemesis.head(self.store, repo).get(path)
+        if blob is None:
+            raise nemesis.NemesisError(f"{repo} has no file {path}")
+        return {"group": self.store.report(repo, path, line, title, severity, reason, blob)}
 
 
 def call(tools: Tools, name: str, args: Any) -> tuple[str, bool]:

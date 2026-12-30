@@ -53,6 +53,7 @@ AGENT_VERDICTS = ("real", "fixture", "false_alarm", "unsure", "fixed")
 DISMISSALS = ("fixture", "false_alarm")
 VERDICTS = (*AGENT_VERDICTS, "accepted")
 #: Where a secret in a commit message is.
+CAME_BACK = "Came back after being called fixed: "
 NO_FILE = "(commit message)"
 SEVERITIES = ("critical", "high", "medium", "low", "unknown")
 #: Pinned, so a scan changes when we change it. `[images]` in the config file overrides one.
@@ -287,8 +288,10 @@ class Store:
                      json.dumps(f.detail), now, now, tree.get(f.path, "")))
                 if not cur.rowcount:
                     self.db.execute("UPDATE findings SET present = 1, unchecked = 0, last_seen = ?, line = ?, severity = ?, "
-                                    "blob = ?, verdict = CASE verdict WHEN 'fixed' THEN 'new' ELSE verdict END WHERE id = ?",
-                                    (now, f.line, f.severity, tree.get(f.path, ""), fid))
+                                    "blob = ? WHERE id = ?", (now, f.line, f.severity, tree.get(f.path, ""), fid))
+                    # Whoever called it fixed, it isn't: it is anyone's to judge again.
+                    self.db.execute("UPDATE findings SET verdict = 'new', decided_by = '', reason = ? || reason "
+                                    "WHERE id = ? AND verdict = 'fixed'", (CAME_BACK, fid))
                     continue
                 new += 1
                 for k in known:
@@ -456,6 +459,12 @@ def _clone(store: Store, repo: str) -> Path:
     if not (clone / ".git").is_dir():
         raise NemesisError(f"no copy of {repo} here")
     return clone
+
+
+def due_again(row: Mapping[str, Any]) -> bool:
+    """An undecided group a person should see without asking: one she reported herself, or one that
+    was called fixed and came back."""
+    return row["tool"] == "nemesis" or row["reason"].startswith(CAME_BACK)
 
 
 def head(store: Store, repo: str) -> dict[str, str]:

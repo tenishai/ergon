@@ -11,7 +11,7 @@ optional: a missing sibling degrades a feature instead of stopping the service.
 | **cabal** | The broker. Every task between agents goes through its dispatch router, which checks a short-lived JWT and passes the work on. It also keeps task state, schedules tasks, runs the PR review engine, and meters model spend. |
 | **techne** | Agent memory in SQLite: sessions, knowledge, recall. Each agent has its own techne home. |
 | **kobo** | The web app where people compose, deploy, teach and talk to agents. In bento it is the front page. |
-| **agents** (repo) | Private. Where the Fates and the primus were written. ergon now ships its own copy of the Fates (and the primus and a wright), so a set needs agents only if `[fates] agents` names a release tag. |
+| **agents** (repo) | Private. Where the Fates and the primus were written. ergon now ships its own copy of the Fates (and the primus, a wright and Nemesis), so a set needs agents only if `[fates] agents` names a release tag. |
 | **ergon** | Runs a set of daedalus agents with a cabal, either as processes or on Kubernetes. Adds jobs (`ergon run`), worktree tracking and the primus's tools. |
 | **bento** | The whole suite in one container (k3s inside Docker), with kobo, Chat, cabal, agentgateway, sero and bab installed. |
 | **agentgateway** | Upstream project. In bento, kobo configures it as each agent's gateway to models and MCP tools, with a key and a spend limit per agent. |
