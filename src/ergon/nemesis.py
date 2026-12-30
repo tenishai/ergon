@@ -288,7 +288,7 @@ class Store:
                      json.dumps(f.detail), now, now, tree.get(f.path, "")))
                 if not cur.rowcount:
                     self.db.execute("UPDATE findings SET present = 1, unchecked = 0, last_seen = ?, line = ?, severity = ?, "
-                                    "blob = ? WHERE id = ?", (now, f.line, f.severity, tree.get(f.path, ""), fid))
+                                    "title = ?, blob = ? WHERE id = ?", (now, f.line, f.severity, f.title, tree.get(f.path, ""), fid))
                     # Whoever called it fixed, it isn't: it is anyone's to judge again.
                     self.db.execute("UPDATE findings SET verdict = 'new', decided_by = '', reason = ? || reason "
                                     "WHERE id = ? AND verdict = 'fixed'", (CAME_BACK, fid))
@@ -626,10 +626,15 @@ def parse_semgrep(text: str, root: str, clones: Path) -> tuple[dict[str, list[Fi
         same = (repo, r["check_id"], path, text_id)
         seen[same] += 1
         extra = r["extra"]
+        meta, rule = extra.get("metadata", {}), r["check_id"].rsplit(".", 1)[-1]
+        # Never the rule's message: semgrep fills it with the matched code, so it can hold a password
+        # `mask` wouldn't know. The rule's name and metadata are the same for every match.
+        cwe = meta.get("cwe") or ()
+        title = "; ".join([rule.replace("-", " "), *([cwe] if isinstance(cwe, str) else cwe)])
         out.setdefault(repo, []).append(Finding(
-            r["check_id"].rsplit(".", 1)[-1], _SEMGREP_SEVERITY.get(extra["severity"], "unknown"), path, start,
-            " ".join(extra["message"].split())[:300], f"{text_id}:{seen[same]}", "",
-            {"check": r["check_id"], "confidence": extra.get("metadata", {}).get("confidence", "")}))
+            rule, _SEMGREP_SEVERITY.get(extra["severity"], "unknown"), path, start,
+            title[:300], f"{text_id}:{seen[same]}", "",
+            {"check": r["check_id"], "confidence": meta.get("confidence", "")}))
     skipped: dict[str, set[str]] = {}
     for e in raw.get("errors", ()):
         if str(e.get("path", "")).startswith(root):
