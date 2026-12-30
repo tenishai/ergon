@@ -60,7 +60,7 @@ leftovers() {
 for f in glob.glob("/proc/[0-9]*/cmdline"):
     try: c = open(f,"rb").read().replace(b"\0",b" ").decode(errors="replace")
     except OSError: continue
-    if re.search(r"cbl daemon up|daedalus run", c) and "python3 -c" not in c: print(f.split("/")[2], c[:80])'
+    if re.search(r"cbl daemon up|daedalus run|ergon.runner", c) and "python3 -c" not in c: print(f.split("/")[2], c[:80])'
 }
 left=$(leftovers)
 if [ -n "$left" ]; then echo "FAIL: processes left after down: $left"; exit 1; fi
@@ -78,3 +78,85 @@ kill -9 "$up_pid"; wait "$up_pid" 2>/dev/null || true
 left=$(leftovers)
 if [ -n "$left" ]; then echo "FAIL: ergon down left orphans of a killed up: $left"; exit 1; fi
 echo "PASS: after ergon up was killed, ergon down stopped its orphans from their sidecars"
+
+# An agent that takes dispatches (issue 150), through the real cabal and daedalus: refused without a
+# target, nothing to judge, a brief that reaches the model part, and a cancel while it prepares.
+set_dir="$work/dispatch"
+mkdir -p "$set_dir/tester/scripts"
+cp "$here"/src/ergon/sets/lab-6b/agent-a/* "$set_dir/tester/"
+cat > "$set_dir/ergon.toml" <<'EOF'
+[set]
+name = "dispatch"
+[[agent]]
+name = "tester"
+bundle = "tester"
+port = 9201
+EOF
+cat > "$set_dir/tester/dispatch.yaml" <<'EOF'
+targets: [repo]
+options:
+  do: {type: choice, default: judge, choices: [judge, nothing, wait]}
+prepare: {run: scripts/prepare, timeout: 120, env: [SMOKE_TOKEN]}
+judge: {timeout: 60}
+collect: {run: scripts/collect, timeout: 30}
+EOF
+cat > "$set_dir/tester/scripts/prepare" <<'EOF'
+#!/bin/sh
+[ "$SMOKE_TOKEN" = for-prepare ] || exit 9
+case $(cat "$1") in
+  *'"nothing"'*) exit 3 ;;
+  *'"wait"'*) echo $$ > "$SMOKE_PID"; exec sleep 271 ;;
+esac
+echo "judge this" > brief.md
+EOF
+sed -i "s|\"\$SMOKE_PID\"|'$work/prepare.pid'|" "$set_dir/tester/scripts/prepare"
+cat > "$set_dir/tester/scripts/collect" <<'EOF'
+#!/bin/sh
+exec "$ERGON_PYTHON" -c 'import json, sys
+json.dump({"not_checked": []}, open(json.load(open(sys.argv[1]))["out"], "w"))' "$1"
+EOF
+chmod +x "$set_dir"/tester/scripts/*
+SMOKE_TOKEN=for-prepare "$ergon" up "$set_dir/ergon.toml" > "$work/up3.out" 2>&1 &
+up_pid=$!
+fail() {
+  echo "FAIL: $1"
+  cat "$work/up3.out"
+  for f in "$ERGON_HOME"/dispatch/logs/*.log; do echo "== $f"; tail -n 25 "$f"; done
+  "$ergon" down --set dispatch || true
+  exit 1
+}
+for _ in $(seq 1 120); do
+  grep -q "is up" "$work/up3.out" && break
+  kill -0 "$up_pid" 2>/dev/null || break
+  sleep 1
+done
+grep -q "is up" "$work/up3.out" || fail "the dispatch set didn't come up"
+model_pid=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["pid"])' "$ERGON_HOME/dispatch/run/tester.json")
+tr '\0' '\n' < "/proc/$model_pid/environ" > "$work/model.env"
+grep -q '^ERGON_AGENT=tester' "$work/model.env" || fail "couldn't read the model part's environment"
+if grep -qE '^(SMOKE_TOKEN|ERGON_JUDGE_TOKEN)=' "$work/model.env"; then fail "the model part holds a login"; fi
+
+"$ergon" cbl --set dispatch dispatch tester "hello" > "$work/plain.out" 2>&1 || true
+grep -q "takes a dispatch, not a message" "$work/plain.out" || { cat "$work/plain.out"; fail "a plain message wasn't refused"; }
+send() { "$ergon" dispatch tester --set dispatch --target "repo:acme/$1" --option "do=$1" | cut -d' ' -f1; }
+settled() { "$ergon" cbl --set dispatch task "$1" --wait --interval 0.5 --timeout 90 2>&1 || true; }
+settled "$(send nothing)" > "$work/nothing.out"
+cat "$work/nothing.out"
+grep -q "nothing to judge" "$work/nothing.out" || fail "nothing to judge wasn't reported"
+settled "$(send judge)" > "$work/judge.out"
+cat "$work/judge.out"
+grep -q "judge failed" "$work/judge.out" || fail "a judge with no model didn't fail as one"
+grep -q "ergon-no-model" "$ERGON_HOME/dispatch/logs/tester-runner.log" || fail "the brief didn't reach the model part"
+task=$(send wait)
+for _ in $(seq 1 60); do [ -s "$work/prepare.pid" ] && break; sleep 0.5; done
+[ -s "$work/prepare.pid" ] || fail "prepare didn't start"
+"$ergon" cbl --set dispatch task "$task" --cancel || true
+settled "$task" > "$work/wait.out"
+cat "$work/wait.out"
+grep -q "canceled" "$work/wait.out" || fail "the canceled task didn't end canceled"
+if kill -0 "$(cat "$work/prepare.pid")" 2>/dev/null; then fail "canceling left prepare running"; fi
+"$ergon" down --set dispatch
+wait "$up_pid" || true
+left=$(leftovers)
+if [ -n "$left" ]; then echo "FAIL: processes left after down: $left"; exit 1; fi
+echo "PASS: a dispatch was refused, had nothing to judge, reached the model part and was canceled as it should"

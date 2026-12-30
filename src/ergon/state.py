@@ -41,6 +41,10 @@ class StateDir:
     # Nemesis's config, repository copies and findings (nemesis.py).
     nemesis = property(lambda self: self.root / "nemesis")
 
+    def work(self, agent: str) -> Path:
+        """Where an agent's runner makes the workspaces of its dispatches (runner.py)."""
+        return self.root / "work" / agent
+
     def home(self, agent: str) -> Path:
         return self.homes / agent
 

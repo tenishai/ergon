@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import EX_CONFIG, config
+from . import EX_CONFIG, config, dispatch
 from . import githooks
 from .childenv import child_env
 from .config import DEFAULT_DISPATCH_TIMEOUT_S, LOOPBACK, Agent, ConfigError, Set, is_archetype
@@ -191,6 +191,12 @@ def fates_cleanup_command(prepare: object) -> list[str] | None:
 
 def agent_audience(set_name: str, agent: str) -> str:
     return f"ergon-{set_name}-{agent}"
+
+
+def judge_audience(set_name: str, agent: str) -> str:
+    """What the model part of an agent with a runner accepts. cabal signs its own tasks for
+    agent_audience, so only the runner's token gets through."""
+    return f"judge:{agent_audience(set_name, agent)}"
 
 
 class Suite:
@@ -469,8 +475,37 @@ class Suite:
         return {}
 
     def start_agent(self, agent: Agent, colleague: str = "") -> None:
+        env, port, dispatched = self.agent_env(agent, colleague), agent.port, dispatch.takes_dispatch(agent.bundle)
+        if dispatched:
+            # The runner takes the agent's place with cabal; the model part moves behind it.
+            port = free_port()
+            env |= {"ERGON_A2A_PORT": str(port), "ERGON_AUDIENCE": judge_audience(self.s.name, agent.name)}
+        self._start(agent, agent.name, [tool("daedalus"), "run", str(agent.bundle)], env, port)
+        if dispatched:
+            self._start(agent, config.runner_name(agent.name), [sys.executable, "-m", "ergon.runner", str(agent.bundle)],
+                        self.runner_env(agent, port), agent.port)
+
+    def _start(self, agent: Agent, name: str, argv: list[str], env: dict[str, str], port: int) -> None:
         self.sup.start_ready(ChildSpec(
-            agent.name, [tool("daedalus"), "run", str(agent.bundle)], self.agent_env(agent, colleague),
-            port=agent.port, ready=http_probe(f"http://{LOOPBACK}:{agent.port}/.well-known/agent-card.json",
-                                              ok=(200, 401)),
+            name, argv, env, port=port,
+            ready=http_probe(f"http://{LOOPBACK}:{port}/.well-known/agent-card.json", ok=(200, 401)),
             ready_timeout=90, cwd=self.state.home(agent.name)))
+
+    def runner_env(self, agent: Agent, judge_port: int) -> dict[str, str]:
+        """The runner's environment (runner.py): the variables the agent's two scripts name, which
+        the model part never gets, and a token only the model part accepts."""
+        spec = dispatch.load(agent.bundle, agent.name)
+        asked = {k: os.environ[k] for k in (*spec.prepare.env, *spec.collect.env) if k in os.environ}
+        return child_env((), {
+            **asked,
+            "ERGON_SET": self.s.name,
+            "ERGON_AGENT": agent.name,
+            "ERGON_RUNNER_PORT": str(agent.port),
+            "ERGON_JWKS_URL": f"{self.cabal_url}/.well-known/jwks.json",
+            "ERGON_ISSUER": ISSUER,
+            "ERGON_AUDIENCE": agent_audience(self.s.name, agent.name),
+            "ERGON_WORK_DIR": str(self.state.work(agent.name)),
+            "ERGON_JUDGE_URL": f"http://{LOOPBACK}:{judge_port}",
+            "ERGON_JUDGE_TOKEN": self._mint("--sub", f"runner:{agent.name}", "--scope", "dispatch",
+                                            "--aud", judge_audience(self.s.name, agent.name)),
+        })
