@@ -9,8 +9,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 - **Nemesis, an agent that looks for security problems in code that is already merged.** `ergon nemesis scan` runs gitleaks,
   trufflehog, semgrep and osv-scanner over whole repositories, with no model. The new `nemesis` archetype then judges what is
-  new and records why. `ergon nemesis list` shows the result. No secret's value is stored or shown. See
-  [the guide](docs/guide/16-nemesis.md).
+  new and records why. `ergon nemesis list` shows the result. A secret a scanner finds is stored
+  only as a keyed hash and a few features. See [the guide](docs/guide/16-nemesis.md).
 
 ## 0.6.0 (2026-12-29)
 

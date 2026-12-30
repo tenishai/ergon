@@ -85,8 +85,8 @@ that you know is gone. While a scanner still reports a finding, it can't be call
 
 ## What it protects, and what it doesn't
 
-- A secret's value is never stored or shown. The store keeps a keyed hash and a few features such as
-  length. Text shown to the agent is masked by pattern, which can miss an unusual one.
+- A secret a scanner finds is stored only as a keyed hash and a few features such as length. Text
+  shown to the agent is masked by pattern, which can miss an unusual secret.
 - No key is tried against the service it belongs to.
 - The agent's tools look and record. It can't run a command, reach the network itself, post or change
   code. A repository can still try to talk it into a wrong verdict, so check what it dismisses. That she opened
