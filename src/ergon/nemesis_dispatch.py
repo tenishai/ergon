@@ -48,6 +48,7 @@ def prepare(given: dict[str, Any]) -> int:
     cfg = nemesis.load_config(store.home / "nemesis.toml")
     if missing := nemesis.missing_tools(cfg):
         raise nemesis.NemesisError(f"not installed: {', '.join(missing)}")
+    began = nemesis._now()
     new, problems = nemesis.scan(store, cfg, full=given["options"]["full"], only=repo)
     for p in problems:
         print(p, file=sys.stderr)
@@ -56,6 +57,7 @@ def prepare(given: dict[str, Any]) -> int:
     waiting, question = store.groups(verdicts=["new"], repo=repo), LOOK_FOR.get(given["options"]["look_for"])
     print(f"{new} new findings, {len(waiting)} groups waiting for a verdict", file=sys.stderr)
     Path(RUN).write_text(json.dumps({"since": nemesis._now(), "repo": repo, "problems": problems,
+                                     "partly": store.notes(began, repo),
                                      "commit": nemesis.commit(store, repo) if repo else ""}))
     if not waiting and not question:
         return NOTHING_TO_JUDGE
@@ -78,6 +80,11 @@ def collect(given: dict[str, Any]) -> int:
         not_checked.append(f"{more} more problems; the runner's log has them")
     if left := len(store.groups(verdicts=["new"], repo=repo)):
         not_checked.append(f"{left} groups still have no verdict")
+    # A scanner skips some files every night, so that is said and doesn't make the run a failed one.
+    complete, partly = not not_checked, run["partly"]
+    not_checked += partly[:MAX_LINES]
+    if (more := len(partly) - MAX_LINES) > 0:
+        not_checked.append(f"{more} more repositories have files not checked in full")
     evidence = [f"ergon nemesis --set {set_name} list" + (f" --repo {repo}" if repo else "")]
     if given["reply"]:
         # Her own words describe unfixed problems, so they stay here, readable only by the owner.
@@ -87,7 +94,7 @@ def collect(given: dict[str, Any]) -> int:
         evidence.append(str(saved))
     settled = store.settled(run["since"], repo) if given["reply"] else []
     Path(given["out"]).write_text(json.dumps({
-        "commit": run["commit"], "evidence": evidence, "not_checked": not_checked, "complete": not not_checked,
+        "commit": run["commit"], "evidence": evidence, "not_checked": not_checked, "complete": complete,
         "findings": [{"id": r["grp"], "severity": r["severity"], "status": r["verdict"]} for r in settled]}))
     return 0
 

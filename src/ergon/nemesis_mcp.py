@@ -33,7 +33,7 @@ TOOLS: list[dict[str, Any]] = [
      "inputSchema": _schema({"repo": _REPO, "limit": {**_I, "description": "default 20, at most 50"}}, [])},
     {"name": "group", "description": "The findings in a group: where each is, what the scanner said, and for a secret its length, entropy and tell-tale words. A reason that starts with `Reopened` says what changed and what you decided before. A secret the scanner found is described, not shown. At most 20 come back; `more` counts the rest.",
      "inputSchema": _schema({"group": _S}, ["group"])},
-    {"name": "read", "description": "Lines of a file in a scanned repository, with anything shaped like a credential, and every value a secret scanner found, masked. Give a finding's commit to see the file as it was then.",
+    {"name": "read", "description": "Lines of a file in a scanned repository, with anything shaped like a credential, and the values the secret scanners found, masked. A short value, or one run together with other letters, can get through. Give a finding's commit to see the file as it was then.",
      "inputSchema": _schema({"repo": _REPO, "path": _S, "start": _I, "lines": {**_I, "description": "default 80, at most 400"}, "commit": _S}, ["repo", "path"])},
     {"name": "search", "description": "Search a repository's current code with an extended regular expression, optionally under one path.",
      "inputSchema": _schema({"repo": _REPO, "pattern": _S, "path": _S}, ["repo", "pattern"])},
@@ -41,7 +41,7 @@ TOOLS: list[dict[str, Any]] = [
      "inputSchema": _schema({"group": _S, "verdict": {**_S, "enum": list(nemesis.AGENT_VERDICTS)}, "reason": _S, "severity": {**_S, "enum": list(nemesis.SEVERITIES[:4]), "description": "for a real finding, how bad it is here, when that differs from the scanner's rating"},
                              "relied_on": {**_S, "description": "other files that decided it, one path per line, such as the one holding the check that makes this safe. When one changes, the finding comes back to you"}}, ["group", "verdict", "reason"])},
     {"name": "report", "description": "Record a real problem you found by reading that no scanner named.",
-     "inputSchema": _schema({"repo": _REPO, "path": _S, "line": _I, "quote": {**_S, "description": "the code that is wrong, copied from what `read` shows without the line number; it has to be at that line"}, "title": _S, "severity": {**_S, "enum": list(nemesis.SEVERITIES[:4])}, "reason": {**_S, "description": "who could do what, and why nothing stops them"}},
+     "inputSchema": _schema({"repo": _REPO, "path": _S, "line": _I, "quote": {**_S, "description": "the code that is wrong, copied from what `read` shows without the line number; it has to start within three lines of `line`"}, "title": _S, "severity": {**_S, "enum": list(nemesis.SEVERITIES[:4])}, "reason": {**_S, "description": "who could do what, and why nothing stops them"}},
                             ["repo", "path", "line", "quote", "title", "severity", "reason"])},
 ]
 _ARGS = {t["name"]: (t["inputSchema"]["properties"], set(t["inputSchema"]["required"])) for t in TOOLS}
@@ -64,7 +64,9 @@ class Tools:
         rows = self.store.group(group)
         keep = ("path", "line", "commit_sha", "title", "detail", "present", "unchecked", "verdict", "reason", "decided_by")
         head = {k: rows[0][k] for k in ("repo", "tool", "rule", "severity")}
-        return {**head, "findings": [{k: r[k] for k in keep} for r in rows[:20]], "more": max(0, len(rows) - 20)}
+        known = self.store.known_values()  # a reason may be older than what the scanners have found since
+        shown = [{**{k: r[k] for k in keep}, **{k: self.store.mask(r[k], known) for k in ("title", "reason")}} for r in rows[:20]]
+        return {**head, "findings": shown, "more": max(0, len(rows) - 20)}
 
     def read(self, repo: str, path: str, start: int = 1, lines: int = 80, commit: str = "") -> Any:
         return nemesis.read(self.store, repo, path, start, lines, commit)

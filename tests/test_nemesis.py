@@ -583,7 +583,12 @@ def test_a_value_a_scanner_found_is_hidden_wherever_she_looks(store, clone):
     shown = ask(t, "read", repo="acme/priv", path="db.py")[0]
     assert shown == f'1: connect("db", "<masked:16>")\n2: x = "{plain}s"\n3: open("sunflower")'  # a longer word is another word
     assert plain + '"' not in ask(t, "search", repo="acme/priv", pattern="connect")[0]
-    store.decide(store.groups()[0]["grp"], "real", f"db.py line 1 still uses {plain} to sign in", "nemesis")
+    assert store.mask(f'"a\\n{plain}"') == '"a\\n<masked:16>"'
+    grp = store.groups()[0]["grp"]
+    with store.db:  # written before anyone knew the value
+        store.db.execute("UPDATE findings SET reason = ?", (f"the password is {plain}",))
+    assert plain not in ask(t, "group", group=grp)[0]
+    store.decide(grp, "real", f"db.py line 1 still uses {plain} to sign in", "nemesis")
     assert plain not in "\n".join(store.db.iterdump())
 
 
@@ -679,6 +684,22 @@ def test_a_run_that_covered_everything_is_complete(scripts, monkeypatch):
     monkeypatch.setattr(n, "scan", lambda *_, **__: (0, []))
     assert run("prepare") == 3 and run("collect") == 0
     assert (out()["not_checked"], out()["complete"]) == ([], True)
+
+
+def test_files_a_scanner_skipped_are_named_and_do_not_fail_the_run(scripts, monkeypatch, tmp_path):
+    run, _ = scripts
+    monkeypatch.undo()  # the real scan, with the scanners stubbed
+    monkeypatch.setenv("ERGON_HOME", str(tmp_path / "ergon"))
+    monkeypatch.setenv("ERGON_SET", "s")
+    monkeypatch.chdir(tmp_path / "work")
+    root = tmp_path / "ergon/s/nemesis/clones"
+    report = json.dumps({"results": [], "errors": [{"path": f"{root}/acme/priv/app.py"}]})
+    monkeypatch.setattr(n, "missing_tools", lambda cfg: [])
+    monkeypatch.setattr(n, "discover", lambda cfg, only="": [("acme/priv", "PRIVATE", False)])
+    monkeypatch.setattr(n, "fetch", lambda *_: None)
+    monkeypatch.setattr(n, "run_tool", lambda cfg, tool, *_: report if tool == "semgrep" else "")
+    assert run("prepare", "repo:acme/priv") == 3 and run("collect", "repo:acme/priv") == 0
+    assert (out()["not_checked"], out()["complete"]) == (["acme/priv: semgrep: 1 files not checked in full"], True)
 
 
 def test_a_run_reports_ids_and_verdicts_and_never_what_she_wrote(scripts, tmp_path):

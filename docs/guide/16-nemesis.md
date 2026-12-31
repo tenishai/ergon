@@ -77,8 +77,9 @@ history again. `look_for` also has her read the code for one kind of flaw that s
 | `outside-input` | outside input that reaches a shell, a query, a file path, a template or another host unchecked |
 | `cross-site-requests` | a web page that can make a visitor's browser change something |
 
-When something couldn't be scanned, or she left findings without a verdict, the outcome is `incomplete` and the
-task ends `failed`, with what is missing under "Not checked". The verdicts she did give still count. If a repository can
+When a repository or a scanner failed, or she left findings without a verdict, the outcome is `incomplete` and the
+task ends `failed`, with what is missing under "Not checked". The verdicts she did give still count. Files a scanner couldn't
+read in full are listed there too, but don't make a run incomplete. If a repository can
 never be scanned, `exclude` it.
 
 The task's result lists the groups she settled, by id, severity and verdict, and what couldn't be scanned. What
@@ -143,13 +144,14 @@ Four things differ from `ergon up`:
 ## What it protects, and what it doesn't
 
 - A secret a scanner finds is stored only as a keyed hash, a 12-bit checksum of its first characters, and a few features such as length. Text
-  shown to the agent has the values the scanners found masked, and anything shaped like a credential. A
-  secret that no scanner found and that looks like ordinary text gets through.
+  shown to the agent has the values the scanners found masked, and anything shaped like a credential. What
+  looks like ordinary text still gets through when no scanner found it, when it is under 6 characters, or when it
+  is run together with other letters or digits.
 - No key is tried against the service it belongs to.
 - The agent's tools look and record. It can't run a command, reach the network itself, post or change
   code. A repository can still try to talk it into a wrong verdict, so check what it dismisses. That she opened
   a file doesn't prove she understood it. A problem she reports herself is kept only if the code she
-  quotes is at the line she names.
+  quotes is within three lines of where she says.
 - `route` in `list --json` is `private` for any leaked key, and for any flaw in a repository that isn't
   known to be private or internal. Otherwise it is `issue`. Nothing sends findings anywhere yet.
 - semgrep doesn't trace a value through a whole program, so ask the agent about flaws like that.

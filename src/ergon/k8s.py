@@ -78,7 +78,7 @@ from urllib.parse import urlsplit
 from pathlib import Path
 
 from . import dispatch, githooks
-from .childenv import BASE, PROXY
+from .childenv import PROXY as PROXY_VARS
 from .config import BIND_ALL, DEFAULT_DISPATCH_TIMEOUT_S, LOOPBACK, Agent, ConfigError, Set, bundle_spec, is_archetype, is_wright, takes_dispatch
 from .fates import DEFAULT_MODELS, EFFORT_VAR, RUNNER_POD_CLIENT, SEATS, Fates, bundle_dir
 from .state import StateDir
@@ -1284,7 +1284,7 @@ class Render:
         elif GITHUB_VAR in asked:
             log.warning("[[agent]] %s asks for %s, and this set has no GitHub token ([cabal] github_token_secret)",
                         a.name, GITHUB_VAR)
-        if rest := sorted(asked - {e["name"] for e in env} - {GITHUB_VAR, "DOCKER_HOST", *BASE, *PROXY}):  # a pod has no Docker
+        if rest := sorted(asked - {e["name"] for e in env} - {GITHUB_VAR, "DOCKER_HOST", "PATH", "HOME", *PROXY_VARS}):  # a pod has no Docker
             log.warning("[[agent]] %s: a rendered set doesn't give its scripts %s", a.name, ", ".join(rest))
         return env + self.proxy_vars(runner_proxy(a.name))
 

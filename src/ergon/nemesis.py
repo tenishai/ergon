@@ -294,7 +294,9 @@ class Store:
             known = self.known_values()
         if known:
             key, n, out, done = self.value_key(), len(text), [], 0
-            edge = [i == 0 or i == n or not (text[i - 1].isalnum() and text[i].isalnum()) for i in range(n + 1)]
+            # After a backslash, a letter is an escape such as \n, not the start of the word.
+            edge = [i == 0 or i == n or not (text[i - 1].isalnum() and text[i].isalnum()) or i > 1 and text[i - 2] == "\\"
+                    for i in range(n + 1)]
             for i in range(n):
                 if i < done or not edge[i]:
                     continue
@@ -319,6 +321,11 @@ class Store:
     def scanned(self, repo: str, tool: str) -> str:
         row = self.db.execute("SELECT digest FROM scans WHERE repo = ? AND tool = ?", (repo, tool)).fetchone()
         return row["digest"] if row else ""
+
+    def notes(self, since: str, repo: str = "") -> list[str]:
+        """What the scans that finished since then say they couldn't check in full."""
+        return [f"{r['repo']}: {r['tool']}: {r['note']}" for r in self.db.execute(
+            "SELECT * FROM scans WHERE note <> '' AND at >= ? AND ? IN ('', repo) ORDER BY repo, tool", (since, repo))]
 
     def record(self, repo: str, tool: str, found: Iterable[Finding], *, digest: str = "", note: str = "",
                known: Iterable[Known] = (), tree: Mapping[str, str] | None = None, skipped: Container[str] = (),
