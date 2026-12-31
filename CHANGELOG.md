@@ -15,6 +15,10 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   a `dispatch.yaml` in its folder. `ergon dispatch <folder> --target ... --prepare-only` prepares its work for you to look at.
   It doesn't start the agent yet, and no agent ergon ships has the file yet.
 
+### Fixed
+
+- The `-dev` image's pi uses minimatch 11.0.25, which fixes three ways a file pattern could use up CPU or memory.
+
 ## 0.6.0 (2026-12-29)
 
 ### Added
