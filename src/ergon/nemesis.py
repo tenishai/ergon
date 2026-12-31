@@ -59,6 +59,9 @@ CAME_BACK = "Came back after being called fixed: "
 #: The path given to a secret in a commit message.
 NO_FILE = "(commit message)"
 SEVERITIES = ("critical", "high", "medium", "low", "unknown")
+#: SQL for the place in SEVERITIES of the worst one among findings `f`: the judge's where one was given, else the scanner's.
+_WORST = ("MIN(CASE COALESCE(NULLIF(f.judged, ''), f.severity) "
+          + " ".join(f"WHEN '{s}' THEN {i}" for i, s in enumerate(SEVERITIES)) + " END)")
 #: Pinned, so a scan changes when we change it. `[images]` in the config file overrides one.
 IMAGES = {
     "gitleaks": "zricethezav/gitleaks:v8.30.1",
@@ -371,7 +374,8 @@ class Store:
         return row["visibility"]
 
     def groups(self, *, verdicts: Iterable[str] = (), repo: str = "", limit: int = 0) -> list[dict[str, Any]]:
-        """Findings still present, one row per repo, tool, rule and file; worst first."""
+        """Findings still present, one row per repo, tool, rule and file, with the worst severity in
+        it; worst first. A group whose findings were decided differently has a row for each verdict."""
         where, args = ["f.present = 1"], []
         if verdicts := tuple(verdicts):
             where.append(f"f.verdict IN ({','.join('?' * len(verdicts))})")
@@ -379,17 +383,14 @@ class Store:
         if repo:
             where.append("f.repo = ?")
             args.append(repo)
-        # The judge's severity where one was given, else the scanner's.
-        rated = "COALESCE(NULLIF(f.judged, ''), f.severity)"
-        rank = " ".join(f"WHEN '{s}' THEN {i}" for i, s in enumerate(SEVERITIES))
         rows = self.db.execute(
-            f"SELECT f.grp, f.repo, f.tool, f.rule, {rated} AS severity, f.path, f.verdict, f.reason, f.decided_by, "
+            f"SELECT f.grp, f.repo, f.tool, f.rule, {_WORST} AS worst, f.path, f.verdict, f.reason, f.decided_by, "
             "MIN(f.line) AS line, MIN(f.title) AS title, MIN(f.first_seen) AS first_seen, COUNT(*) AS findings, "
             "SUM(f.unchecked) AS unchecked, "
             f"r.visibility FROM findings f LEFT JOIN repos r ON r.name = f.repo WHERE {' AND '.join(where)} "
-            "GROUP BY f.grp, f.verdict, f.reason, f.decided_by, " f"{rated} "
-            f"ORDER BY CASE {rated} {rank} END, f.repo, f.path, f.rule", args).fetchall()
-        out = [{**dict(r), "route": route(r["tool"], r["visibility"])} for r in rows]
+            "GROUP BY f.grp, f.verdict, f.reason, f.decided_by ORDER BY worst, f.repo, f.path, f.rule", args).fetchall()
+        out = [{**{k: r[k] for k in r.keys() if k != "worst"}, "severity": SEVERITIES[r["worst"]],
+                "route": route(r["tool"], r["visibility"])} for r in rows]
         return out[:limit] if limit else out
 
     def group(self, grp: str) -> list[dict[str, Any]]:
@@ -428,10 +429,10 @@ class Store:
 
     def settled(self, since: str, repo: str = "") -> list[dict[str, str]]:
         """The groups the agent has given a verdict since then: group, severity and verdict."""
-        rows = self.db.execute("SELECT DISTINCT grp, COALESCE(NULLIF(judged, ''), severity) AS severity, verdict "
-                               "FROM findings WHERE decided_by = 'nemesis' AND decided_at >= ? AND ? IN ('', repo) "
-                               "ORDER BY grp", (since, repo)).fetchall()
-        return [dict(r) for r in rows]
+        rows = self.db.execute(f"SELECT grp, {_WORST} AS worst, verdict "
+                               "FROM findings f WHERE decided_by = 'nemesis' AND decided_at >= ? AND ? IN ('', repo) "
+                               "GROUP BY grp, verdict ORDER BY grp", (since, repo)).fetchall()
+        return [{"grp": r["grp"], "severity": SEVERITIES[r["worst"]], "verdict": r["verdict"]} for r in rows]
 
     def summary(self) -> dict[str, Any]:
         rows = self.db.execute("SELECT verdict, COUNT(*) AS n, COUNT(DISTINCT grp) AS g FROM findings "

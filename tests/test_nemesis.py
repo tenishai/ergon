@@ -572,6 +572,16 @@ def test_one_repositorys_scan_looks_only_there(store, clone, monkeypatch):
         n.discover(cfg, "other/priv")
 
 
+def test_a_group_with_several_severities_is_listed_once_at_the_worst(store):
+    store.record("acme/priv", "osv-scanner", [finding(identity=str(i), severity=s) for i, s in enumerate(["medium", "high", "low"])])
+    [row] = store.groups()
+    assert (row["severity"], row["findings"]) == ("high", 3) and "worst" not in row
+    store.decide(row["grp"], "false_alarm", "the vulnerable part isn't used", "nemesis")
+    assert store.settled("") == [{"grp": row["grp"], "severity": "high", "verdict": "false_alarm"}]
+    store.decide(row["grp"], "real", "the vulnerable part is used", "nemesis", "low")
+    assert [r["severity"] for r in store.groups()] == ["low"]
+
+
 def test_an_excluded_repository_is_left_out_however_it_is_written(store, clone, monkeypatch):
     monkeypatch.setattr(n, "run_tool", lambda *_: "")
     with pytest.raises(n.NemesisError, match="no repositories"):
