@@ -24,7 +24,7 @@ The set file needs a `[deploy]` table:
 | `wright_image` | | The `-dev` image (toolchains and pi; Claude Code is in every image), required when a wright seat renders |
 | `namespace` | the set name | Where it all goes; the Fates' runner pods go in `<namespace>-runners` |
 | `storage` | `5Gi` | The set's one volume |
-| `proxy_image`, `proxy_allow` | Smokescreen v1.0.1, the three GitHub hosts | The image every egress proxy runs, and the GitHub proxy's allowlist; see [09 Egress](09-egress.md) |
+| `proxy_image`, `proxy_allow` | Smokescreen v1.0.1, the three GitHub hosts | The image every egress proxy runs, and the hosts every proxy but `egress-proxy-claude` allows; see [09 Egress](09-egress.md) |
 | `api_server` | read from the cluster | The API server as pods reach it, `<ip>:<port>`, for `[fates] runner = "pod"` and for `[serve]`. Left out, render and apply read it from the cluster's `kubernetes` EndpointSlice |
 
 Each seat runs on one of two model sources:
@@ -43,7 +43,7 @@ What render writes:
 | File | Objects | Purpose |
 |---|---|---|
 | `00-namespace.yaml` | Namespace, PersistentVolumeClaim | The set's state volume, laid out like `~/.ergon/<set>/` |
-| `05-egress.yaml` | NetworkPolicies, the Smokescreen proxies (one per allowlist) | Deny-all egress, then each role's paths ([09 Egress](09-egress.md)) |
+| `05-egress.yaml` | NetworkPolicies, the Smokescreen proxies (one per allowlist, plus one per agent that takes dispatches) | Deny-all egress, then each role's paths ([09 Egress](09-egress.md)) |
 | `10-cabal.yaml` | ConfigMap, Deployment, Service | The set's broker and review engine; the ConfigMap holds cabal's `identity.toml`, the set file the render Job reads, and with a `[serve]` table `serve.toml`, the set file `ergon serve` reads |
 | `15-render-job.yaml` | Job | Runs `ergon fates --bind-all`, writing the Fates' bundles onto the volume |
 | `20-seat-<name>.yaml` | Deployment, Service, NetworkPolicy (and ConfigMap for a wright or an agent that takes dispatches) | One pod per seat, reachable only from cabal |
@@ -89,7 +89,8 @@ ERGON_KUBECTL="docker exec -i <k3s container> kubectl" \
 
 **cabal and the seats restart themselves when their config changes**. Each carries a
 hash of what it reads at start: cabal's `identity.toml`; for a Fate seat, the set file and the
-image the render Job runs; and for `ergon serve`, `serve.toml` and the image. Apply waits for
+image the render Job runs; for an agent that takes dispatches, its folder and its store's config
+file; and for `ergon serve`, `serve.toml` and the image. Apply waits for
 the render Job before it puts the seats in. Under
 `--drain` it drains cabal again after cabal restarts, and ends the drain only once the seats are
 back. `--no-wait` still waits for the render Job, but not for the register Job or the restarted pods.
@@ -202,12 +203,14 @@ flowchart LR
 - **The two containers are kept apart.** Only the runner has the GitHub token, and only it has the token daedalus
   accepts. Only daedalus has the Claude login or gateway key. Neither can see the other's environment, processes or files,
   except the agent's store, which both write, and the workspaces, which daedalus can only read.
-- **What daedalus can write, the runner may read with the token at hand.** Nemesis's tools can't write files. If you give
+- **What daedalus can write, the runner may read with the token at hand.** Nemesis's tools write nothing but her findings database. If you give
   an agent of yours a shell or a tool that writes files, don't let its scripts run anything from the store, or run git in a
   clone kept there: git obeys the clone's own `.git/config`.
-- **They share the pod's network rules.** Kubernetes sets those per pod, so daedalus could use the runner's proxy too, without a login. An agent whose
-  tools can't reach the network, like Nemesis, has no way to.
-- **The agent's folder travels as it is**, in a ConfigMap: text files under 900 KiB, subfolders and all. So does the
+- **They share the pod's network rules.** Kubernetes sets those per pod. Each container is pointed at its own proxy, but either could use the
+  other's: daedalus the runner's, without a login, and the runner the Claude proxy or the model gateway, without a key. An agent whose tools can't
+  reach the network, like Nemesis, has no way to.
+- **The agent's folder travels in a ConfigMap**: text files, under 900 KiB in all, subfolders included. Names that start with `.` are left out,
+  with a warning, and so is `__pycache__`; of a file's mode, only whether it can be run is kept. So does the
   config file its store names, read from `~/.ergon/<set>/` where you render; neither container can change it.
 - **`image` on its `[[agent]]` table** gives the runner's container tools of its own. The model part always runs `[deploy] image`.
 - **What it keeps is on the set's volume**, so it survives a restart.

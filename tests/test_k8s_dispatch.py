@@ -117,7 +117,7 @@ def test_each_part_has_a_proxy_that_allows_what_it_needs(tmp_path, release, home
     assert not any("rules.example.com" in hosts for name, hosts in acls.items() if name != "looker-egress-proxy")
     _, model, runner = parts(files)
     assert "//looker-egress-proxy." in env(runner)["HTTPS_PROXY"]
-    assert "//egress-proxy-claude." in env(model)["HTTPS_PROXY"]  # no GitHub
+    assert "//egress-proxy-claude." in env(model)["HTTPS_PROXY"]  # what it is pointed at; the pod may use both
     policies = {p["metadata"]["name"]: p["spec"] for p in by_kind(files, "NetworkPolicy")}
     to = {r["to"][0]["podSelector"]["matchLabels"]["app"] for r in policies["looker-egress"]["egress"]}
     assert to == {"cabal", "egress-proxy-claude", "looker-egress-proxy"}
@@ -175,6 +175,25 @@ def test_a_folder_a_configmap_cant_carry_is_refused(tmp_path, release, home):
     (tmp_path / "looker/scripts__go").rename(tmp_path / "looker/logo.png")
     with pytest.raises(ConfigError, match="isn't text"):
         bundle_files(looker)
+
+
+def test_a_hidden_file_is_left_out_and_said_so(tmp_path, release, home, caplog):
+    p = looker_set(tmp_path, release)
+    (tmp_path / "looker/.rules.toml").write_text("x")
+    (tmp_path / "looker/scripts/.cache/deep").mkdir(parents=True)
+    looker = next(a for a in load(p).agents if a.name == "looker")
+    Render(load(p), "all")
+    (said,) = [r.getMessage() for r in caplog.records if "hidden files" in r.getMessage()]
+    assert said.endswith(": .rules.toml, scripts/.cache") and not any("rules" in i["path"] for i in bundle_files(looker)[1])
+
+
+@pytest.mark.parametrize("name", ["runner", "dirs"])
+def test_an_agent_cant_share_a_name_with_its_pods_other_containers(tmp_path, release, home, name):
+    p = looker_set(tmp_path, release)
+    p.write_text(p.read_text().replace('name = "looker"', f'name = "{name}"'))
+    (tmp_path / "looker/agent.yaml").write_text((tmp_path / "looker/agent.yaml").read_text().replace("name: looker", f"name: {name}"))
+    with pytest.raises(ConfigError, match="pick another"):
+        Render(load(p), "all")
 
 
 def test_an_image_is_only_for_an_agent_that_takes_dispatches(tmp_path, release, home):

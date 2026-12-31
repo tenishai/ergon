@@ -48,7 +48,7 @@ so it can't be used to reach internal services in the cluster or on your network
 | Prudence (Claude Code) | its port | | none | yes: GitHub, and the two Claude hosts | the API server, with `runner = "pod"` |
 | A wright (pi) | its port | | yes, unless metered | yes: GitHub, plus `ssh.github.com` with a push key | |
 | A wright (Claude Code) | its port | | none | yes: GitHub, plus `ssh.github.com` with a push key, and the two Claude hosts | |
-| An agent that takes dispatches | its port | | its model part, on a gateway: yes, unless metered | yes: its model part on Claude Code, only the two Claude hosts; its runner, through a proxy of its own, `[deploy] proxy_allow` and the hosts it names | |
+| An agent that takes dispatches | its port | | its model part, on a gateway: yes, unless metered | yes, two: its model part on Claude Code is pointed at the two Claude hosts, its runner at `[deploy] proxy_allow` and the hosts it names. The rules are per pod, so either part could use what the other is pointed at | |
 | `ergon serve` | its port | | | yes: GitHub, for PR state | the API server, and the sign-in provider when it has one |
 | A Fate's runner pod | nothing | | | nothing | its namespace denies all traffic |
 
@@ -66,15 +66,15 @@ could reach the Claude API around the meter.
 ## The allowlists
 
 Smokescreen picks a rule by the client's TLS certificate, and our clients have none, so one proxy
-gives every client the same list. ergon renders one proxy per list instead, and
-only the ones a set's pods use. Each has its own ConfigMap (`acl.yaml`, one `default` rule in
+gives every client the same list. ergon renders one proxy per list instead,
+and one for each agent that takes dispatches, and only the ones a set's pods use. Each has its own ConfigMap (`acl.yaml`, one `default` rule in
 `enforce` mode), Service, Deployment and NetworkPolicy, all named after it:
 
 | Proxy | Clients | Hosts |
 |---|---|---|
 | `egress-proxy` | cabal (unless it meters a Claude Code seat), the render Job, `ergon serve`, Prudence on a gateway, the pi wrights | GitHub: `[deploy] proxy_allow`, plus `ssh.github.com` when a pi wright has `ssh_key` |
-| `<agent>-egress-proxy` | the runner of an agent that takes dispatches | `[deploy] proxy_allow`, plus the `hosts` its `dispatch.yaml` names. For Nemesis: semgrep's rules, the OSV database and `api.deps.dev`, which is sent the names of packages your lockfiles use |
-| `egress-proxy-claude` | a Fate on Claude Code other than Prudence, and the model part of an agent that takes dispatches, on Claude Code | `api.anthropic.com` (the API) and `platform.claude.com` (Claude sign-in and token refresh) |
+| `<agent>-egress-proxy` | the pod of an agent that takes dispatches; only its runner is pointed at it | `[deploy] proxy_allow`, plus the `hosts` its `dispatch.yaml` names. For Nemesis: semgrep's rules, the OSV database and `api.deps.dev`, which is sent the names of packages your lockfiles use |
+| `egress-proxy-claude` | a Fate on Claude Code other than Prudence, and the pod of an agent that takes dispatches on Claude Code; only its model part is pointed at it | `api.anthropic.com` (the API) and `platform.claude.com` (Claude sign-in and token refresh) |
 | `egress-proxy-github-claude` | Prudence on Claude Code, the Claude Code wrights, and cabal when it meters a Claude Code seat | both, plus `ssh.github.com` when a Claude Code wright has `ssh_key` |
 
 `[deploy] proxy_allow` defaults to `github.com`, `api.github.com` and `codeload.github.com`. A
@@ -94,7 +94,7 @@ letting everything through.
 Smokescreen logs one JSON line per decision:
 
 ```sh
-kubectl -n <namespace> logs deploy/egress-proxy | grep CANONICAL-PROXY-DECISION   # or -claude, -github-claude
+kubectl -n <namespace> logs deploy/egress-proxy | grep CANONICAL-PROXY-DECISION   # or -claude, -github-claude; for a runner, deploy/<agent>-egress-proxy
 ```
 
 Each line has `requested_host`, `allow` (true or false) and `decision_reason`. `"host matched

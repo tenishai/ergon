@@ -35,8 +35,8 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
   cabal and their model gateway (with the meter, cabal reaches the gateway instead); Prudence
   also her proxy; a Fate with a runner pod also the API server; a wright and a Claude Code seat
   also their proxy; cabal the seats and its proxy (and, with the meter, the metered seats' gateways); the render Job
-  its proxy. A proxy (Smokescreen) is the only way to the internet, one per allowlist (ergon
-  issue 46): `egress-proxy` allows only [deploy] proxy_allow, plus ssh.github.com when a pi
+  its proxy. A proxy (Smokescreen) is the only way to the internet, one per allowlist and
+  one per agent that takes dispatches (ergon issue 46): `egress-proxy` allows only [deploy] proxy_allow, plus ssh.github.com when a pi
   wright has a push key, for cabal (unless it meters a Claude Code seat), the render Job,
   serve, Prudence on a gateway and the pi wrights; `egress-proxy-claude` only CLAUDE_HOSTS, for
   a Claude Code Fate other than Prudence and the model part of a Claude Code agent that takes
@@ -44,8 +44,8 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
   ssh.github.com when a Claude Code wright has a push key, for Prudence and the wrights on
   Claude Code, and for cabal when it meters a Claude Code seat (ergon issue 45). An agent that takes
   dispatches has a proxy of its own for its runner, `<agent>-egress-proxy`: proxy_allow and the
-  hosts its dispatch.yaml names. Network rules apply to a whole pod, so its daedalus could use that
-  proxy too, though without the runner's login. Each proxy, each wright, each agent that takes
+  hosts its dispatch.yaml names. Network rules apply to a whole pod, so either container could use
+  the other's proxy (or the model gateway), though without the other's login. Each proxy, each wright, each agent that takes
   dispatches and `ergon serve` carry a hash of what they read at start (from a ConfigMap, and
   for serve the image too), so a change rolls them (Smokescreen reads its ACL only at start). DNS to kube-dns stays open to every pod, and kube-dns forwards upstream,
   so a pod can still leak data in DNS queries;
@@ -102,8 +102,8 @@ HEADER = "# Rendered by `ergon render` from {path} (profile {profile}). Don't ed
 MODEL_KEY_VARS = ("ERGON_MODEL_KEY", "OPENAI_API_KEY")
 PROXY = "egress-proxy"
 #: Smokescreen picks an ACL by the client's TLS certificate, so one proxy can't give pods
-#: different allowlists without a certificate per pod. Instead each allowlist gets its own proxy
-#: (ergon issue 46): GitHub for cabal, the render Job, serve, Prudence on a gateway and the pi
+#: different allowlists without a certificate per pod. Instead each allowlist gets its own proxy, and so does
+#: each runner (ergon issue 46): GitHub for cabal, the render Job, serve, Prudence on a gateway and the pi
 #: wrights; Claude for a Claude Code Fate other than Prudence and the model part of a Claude Code
 #: agent that takes dispatches; both for Prudence and the wrights
 #: on Claude Code, and for cabal when it meters a Claude Code seat (proxy_of).
@@ -147,7 +147,8 @@ def secret_names(s: Set, chosen: list[Agent]) -> dict[str, str]:
     """Secret name -> what it holds, for the seats rendered. `ergon apply` creates them."""
     out = {f"{s.name}-cabal": "master-key: cabal's Fernet master key"}
     if s.github_token_secret or (s.fates and s.fates.post):
-        out[f"{s.name}-github"] = "token: the GitHub token (cabal's review watch, Prudence's posts, the render Job's clone)"
+        out[f"{s.name}-github"] = ("token: the GitHub token (cabal's review watch, Prudence's posts, the render Job's clone, "
+                                  "the runner of an agent whose scripts ask for GH_TOKEN)")
     for a in chosen:
         src = s.models.get(a.model_source or "")
         if src and src.key_file:
@@ -253,7 +254,11 @@ def _check(s: Set, chosen: list[Agent]) -> None:
             if a.engine == "pi":
                 raise ConfigError(f"[[agent]] {a.name}: an agent that takes dispatches can't run on pi in a "
                                   "rendered set yet")
+            if a.name in POD_NAMES:
+                raise ConfigError(f"[[agent]] {a.name}: a container of the agent's own pod has that name; pick another")
             bundle_files(a)
+            if hidden := hidden_files(a):
+                log.warning("[[agent]] %s: its folder is rendered without its hidden files: %s", a.name, ", ".join(hidden))
             store_config(s, a)
         elif not a.fate:
             if a.engine not in WRIGHT_ENGINES:
@@ -394,13 +399,16 @@ def wright_files(a: Agent) -> dict[str, str]:
     return out
 
 
+#: The other containers in the pod of an agent that takes dispatches; its own is named after it.
+POD_NAMES = ("runner", "dirs")
 #: The key of an agent's store config in the ConfigMap that carries its folder.
 STORE_CONFIG = "store-config"
 
 
 def bundle_files(a: Agent) -> tuple[dict[str, str], list[dict]]:
     """The folder of an agent that takes dispatches, as ConfigMap data, and the items that put each
-    file back at its path with its mode. It is mounted as it is, so nothing in it is rewritten."""
+    file back at its path, runnable if it was. Nothing in a file is rewritten. Hidden files and
+    __pycache__ are left out; hidden_files names the first, for a warning."""
     where = f"[[agent]] {a.name}: bundle {a.bundle}"
     data: dict[str, str] = {}
     items: list[dict] = []
@@ -420,6 +428,13 @@ def bundle_files(a: Agent) -> tuple[dict[str, str], list[dict]]:
     if (size := sum(len(v.encode()) for v in data.values())) > BUNDLE_MAX_BYTES:
         raise ConfigError(f"{where} is {size} bytes; a ConfigMap carries at most {BUNDLE_MAX_BYTES}")
     return data, items
+
+
+def hidden_files(a: Agent) -> list[str]:
+    """What bundle_files leaves out of an agent's folder that a script may have wanted: a file or folder
+    whose name starts with '.', without what is under it."""
+    paths = (f.relative_to(a.bundle) for f in sorted(Path(a.bundle).rglob(".*")))
+    return [p.as_posix() for p in paths if not any(x.startswith(".") for x in p.parts[:-1])]
 
 
 def store_config(s: Set, a: Agent) -> str | None:

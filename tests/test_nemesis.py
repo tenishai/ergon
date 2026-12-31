@@ -259,6 +259,12 @@ def test_an_exit_code_is_a_failure_unless_the_scanner_finished(tmp_path, monkeyp
             n.run_tool(n.Config(), "gitleaks", tmp_path, 5)
 
 
+def test_a_scanner_is_not_given_the_github_token(tmp_path, monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "t0ken")
+    monkeypatch.setattr(n, "argv", lambda *a: ["sh", "-c", "echo ${GH_TOKEN-none} $GIT_CONFIG_KEY_0"])
+    assert n.run_tool(n.Config(), "gitleaks", tmp_path, 5) == "none safe.directory\n"
+
+
 def test_the_secret_scanners_get_no_network_and_test_no_key(tmp_path):
     cfg = n.Config(runner="docker")
     for tool in n.SECRET_TOOLS:

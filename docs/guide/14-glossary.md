@@ -64,4 +64,4 @@ components come first, then the Kubernetes and outside pieces they're built on.
 | **pi** | A coding agent that daedalus can run as an engine. Rendered wrights can use it, on a gateway. |
 | **Pod Security Standard** (`restricted`) | A namespace label that makes the API server refuse pods that run as root, escalate privilege, keep capabilities or skip seccomp. The set's namespace enforces it, and so does the runners namespace when there is one. |
 | **PVC**, **subPath** | A PersistentVolumeClaim is the set's one volume. A subPath mounts one directory of it, which is how each seat sees only its own parts. |
-| **Smokescreen** | Stripe's HTTP CONNECT proxy that allows or refuses each connection by hostname. A set's only way to the internet, one proxy per allowlist. [09](09-egress.md) |
+| **Smokescreen** | Stripe's HTTP CONNECT proxy that allows or refuses each connection by hostname. A set's only way to the internet, one proxy per allowlist, plus one per agent that takes dispatches. [09](09-egress.md) |

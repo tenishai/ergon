@@ -22,8 +22,8 @@ workspace as their working directory. ERGON_PYTHON is an interpreter that can im
 
 `store` is a folder in the set's state dir that the agent keeps between dispatches; the scripts and the
 model part can both write it, and the model part is told where it is (ERGON_STORE). `config` is a file
-in it that a person writes. `hosts` are the sites prepare reaches besides GitHub: a rendered set lets the
-runner reach those and `[deploy] proxy_allow`, no others (k8s.py); `ergon up` doesn't restrict it. A
+in it that a person writes. `hosts` are the sites prepare reaches besides GitHub: in a rendered set the
+runner's proxy allows those and `[deploy] proxy_allow` (k8s.py); `ergon up` doesn't restrict it. A
 script given GH_TOKEN can also clone with it: git asks gh, which reads it (GIT_ASKS_GH).
 
 Everything that differs between agents belongs in their folders. No agent is named here, and a
@@ -325,8 +325,8 @@ def from_record(spec: Spec, raw: Any) -> Request:
 
 # -- the two scripts -------------------------------------------------------------------
 
-#: git doesn't read GH_TOKEN; gh does. The empty helper first drops any the machine has, so a private
-#: repository is read with the token the script was given and no other.
+#: git doesn't read GH_TOKEN; gh does. The empty helper first drops any the machine has, so git doesn't ask
+#: one of those before gh.
 GIT_ASKS_GH = {"GIT_CONFIG_COUNT": "2",
                "GIT_CONFIG_KEY_0": "credential.https://github.com.helper", "GIT_CONFIG_VALUE_0": "",
                "GIT_CONFIG_KEY_1": "credential.https://github.com.helper",
