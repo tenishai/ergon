@@ -79,7 +79,7 @@ history again. `look_for` also has her read the code for one kind of flaw that s
 
 When a repository or a scanner failed, or she left findings without a verdict, the outcome is `incomplete` and the
 task ends `failed`, with what is missing under "Not checked". The verdicts she did give still count. Files a scanner couldn't
-read in full are listed there too, but don't make a run incomplete. If a repository can
+read in full are counted there too, for each repository, but don't make a run incomplete. If a repository can
 never be scanned, `exclude` it.
 
 The task's result lists the groups she settled, by id, severity and verdict, and what couldn't be scanned. What

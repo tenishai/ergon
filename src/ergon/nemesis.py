@@ -24,6 +24,7 @@ against the service that issued it.
 
 from __future__ import annotations
 
+import bisect
 import fcntl
 import fnmatch
 import hashlib
@@ -142,8 +143,8 @@ def _check_repo(name: str) -> str:
 
 # -- masking secrets ---------------------------------------------------------
 
-_URL_PASSWORD = re.compile(r"([a-z][a-z0-9+.-]*://[^/\s:@\"']*:)[^@\s\"']+(@)", re.I)
-_PEM = re.compile(r"(-----BEGIN [A-Z ]*PRIVATE KEY-----).*?(-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S)
+_URL_PASSWORD = re.compile(r"([a-z][a-z0-9+.-]*://[^/\s:@\"']*:)([^@\s\"']+)(@)", re.I)
+_PEM = re.compile(r"(-----BEGIN [A-Z ]*PRIVATE KEY-----)(.*?)(-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S)
 _ASSIGNED = re.compile(r"((?:api[_-]?key|passw(?:or)?d|secret|token|credential)\w*[\"']?\s*[:=]\s*[\"'])([^\"'\n]+)([\"'])", re.I)
 _ENV_LINE = re.compile(r"^(\W*(?:\d+:)?\s*(?:export )?[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSW|PWD|CREDENTIAL)[A-Z0-9_]*\s*=\s*)([^\s\"'$]{4,})", re.M)
 _YAML_LINE = re.compile(r"((?:passw(?:or)?d|secret|token|api[_-]?key)\w*:\s+)(?=[^\s\"']*[\d!@#%^&*])([^\s\"'(){}\[\],]{5,})", re.I)
@@ -162,16 +163,38 @@ def _looks_random(token: str) -> bool:
                for p in re.split(r"[_/=+-]+", token))
 
 
-def mask(text: str) -> str:
-    """`text` with anything shaped like a credential replaced. It errs towards hiding: a commit
-    hash goes too."""
-    text = _PEM.sub(r"\1 <masked> \2", text)
-    text = _URL_PASSWORD.sub(r"\1<masked>\2", text)
-    text = _ASSIGNED.sub(lambda m: f"{m[1]}<masked:{len(m[2])}>{m[3]}", text)
-    text = _BEARER.sub(lambda m: f"{m[1]}{m[2]}<masked:{len(m[3])}>", text)
-    text = _ENV_LINE.sub(lambda m: f"{m[1]}<masked:{len(m[2])}>", text)
-    text = _YAML_LINE.sub(lambda m: f"{m[1]}<masked:{len(m[2])}>", text)
-    return _LONG.sub(lambda m: f"<masked:{len(m[0])}>" if _looks_random(m[0]) else m[0], text)
+#: Each shape but `_LONG`, and the group that holds the secret itself.
+_SHAPES = ((_PEM, 2), (_URL_PASSWORD, 2), (_ASSIGNED, 2), (_BEARER, 3), (_ENV_LINE, 2), (_YAML_LINE, 2))
+
+
+def mask(text: str, known: Iterable[tuple[int, int]] = ()) -> str:
+    """`text` with anything shaped like a credential replaced, and the `known` stretches of it. It errs
+    towards hiding: a commit hash goes too. Every line keeps its number.
+
+    What to hide is settled on the text as it was. Hiding a known value first would leave the rest of a
+    longer credential too short to recognise."""
+    shaped = [m.span(group) for shape, group in _SHAPES for m in shape.finditer(text)]
+    starts = [start for start, _ in sorted(shaped)]
+    # A run that holds one of those is mostly the name in front of it, as in API_KEY=...
+    runs = [m.span() for m in _LONG.finditer(text) if _looks_random(m[0])
+            and bisect.bisect_left(starts, m.start()) == bisect.bisect_left(starts, m.end())]
+    out, done = [], 0
+    for start, end in _joined([*shaped, *runs, *known]):
+        out += [text[done:start], f"<masked:{end - start}>", "\n" * text.count("\n", start, end)]
+        done = end
+    out.append(text[done:])
+    return _LONG.sub(lambda m: f"<masked:{len(m[0])}>" if _looks_random(m[0]) else m[0], "".join(out))
+
+
+def _joined(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The spans in order, those that overlap made one."""
+    out: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if out and start < out[-1][1]:
+            out[-1] = (out[-1][0], max(end, out[-1][1]))
+        elif end > start:
+            out.append((start, end))
+    return out
 
 
 def features(value: str) -> dict[str, Any]:
@@ -293,7 +316,7 @@ class Store:
         if known is None:
             known = self.known_values()
         if known:
-            key, n, out, done = self.value_key(), len(text), [], 0
+            key, n, found, done = self.value_key(), len(text), [], 0
             # After a backslash, a letter is an escape such as \n, not the start of the word.
             edge = [i == 0 or i == n or not (text[i - 1].isalnum() and text[i].isalnum()) or i > 1 and text[i - 2] == "\\"
                     for i in range(n + 1)]
@@ -302,10 +325,10 @@ class Store:
                     continue
                 for size, hashes in known.get(_start(text[i:i + MIN_KNOWN]), {}).items():  # longest first
                     if i + size <= n and edge[i + size] and _value_hash(key, text[i:i + size]) in hashes:
-                        out += [text[done:i], f"<masked:{size}>"]
                         done = i + size
+                        found.append((i, done))
                         break
-            text = "".join(out) + text[done:]
+            return mask(text, found)
         return mask(text)
 
     def set_repos(self, repos: Iterable[tuple[str, str, bool]]) -> None:
@@ -581,12 +604,18 @@ def judge(store: Store, grp: str, verdict: str, reason: str, severity: str = "",
     return store.decide(grp, verdict, reason, "nemesis", severity, relies)
 
 
+def _masked_lines(store: Store, clone: Path, at: str) -> list[str]:
+    """A file's lines, numbered as git numbers them. Always masked whole: a secret can span lines."""
+    lines = store.mask(_git(clone, "show", at)).split("\n")
+    return [x.removesuffix("\r") for x in (lines if lines[-1] else lines[:-1])]
+
+
 def read(store: Store, repo: str, path: str, start: int = 1, lines: int = 80, commit: str = "") -> str:
     """Lines of a file as committed, masked. Read through git, so a link can't lead outside."""
     if commit and not re.fullmatch(r"[0-9a-f]{7,40}", commit):
         raise NemesisError("commit must be a hash")
     clone, at = _clone(store, repo), f"{commit or 'HEAD'}:{path}"
-    text = store.mask(_git(clone, "show", at)).splitlines()
+    text = _masked_lines(store, clone, at)
     first, lines = max(1, start), max(1, min(lines, 400))
     out = [f"{n}: {line[:400]}" for n, line in enumerate(text, 1) if first <= n < first + lines]
     if out:
@@ -602,7 +631,7 @@ def find_quote(store: Store, repo: str, path: str, line: int, quote: str) -> int
     want = plain(quote)
     if len(want) < 6:
         raise NemesisError("quote the code that is wrong, at least a few words of it")
-    text = store.mask(_git(_clone(store, repo), "show", f"HEAD:{path}")).splitlines()
+    text = _masked_lines(store, _clone(store, repo), f"HEAD:{path}")
     size = len([x for x in quote.splitlines() if x.strip()])
     for at in sorted(range(max(1, line - QUOTE_NEAR), min(len(text), line + QUOTE_NEAR) + 1), key=lambda n: abs(n - line)):
         # Blank lines may sit between the quoted ones.
@@ -615,19 +644,17 @@ def find_quote(store: Store, repo: str, path: str, line: int, quote: str) -> int
 
 def search(store: Store, repo: str, pattern: str, path: str = "") -> str:
     """Matches of an extended regular expression in the current code, masked; at most 100."""
-    out = _git(_clone(store, repo), "grep", "-nIE", "-e", pattern, "HEAD", *(["--", path] if path else []), ok=(0, 1))
-    hits, files, known = [], [], store.known_values()
-    for line in out.splitlines():
-        where, number, code = line.removeprefix("HEAD:").split(":", 2)
-        if len(hits) < 100:
-            code = store.mask(code, known)
-        hits.append(f"{where}:{number}:{code[:300]}")
-        files.append(where)
-    if hits:
+    clone = _clone(store, repo)
+    out = _git(clone, "grep", "-znIE", "-e", pattern, "HEAD", *(["--", path] if path else []), ok=(0, 1))
+    # A path may hold a colon, which is why it ends with a NUL.
+    found = [(m[1], int(m[2])) for m in re.finditer(r"^HEAD:([^\0]*)\0(\d+)[\0:]", out, re.M)]
+    shown = found[:100]
+    files = {p: _masked_lines(store, clone, f"HEAD:{p}") for p in dict.fromkeys(p for p, _ in shown)}
+    if files:
         tree = head(store, repo)
-        store.saw(repo, {p: tree[p] for p in files[:100] if p in tree})
-    more = f"\n({len(hits) - 100} more; narrow the pattern or give a path)" if len(hits) > 100 else ""
-    return "\n".join(hits[:100]) + more or "no match"
+        store.saw(repo, {p: tree[p] for p in files})
+    more = f"\n({len(found) - 100} more; narrow the pattern or give a path)" if len(found) > 100 else ""
+    return "\n".join(f"{p}:{n}:{files[p][n - 1][:300]}" for p, n in shown) + more or "no match"
 
 
 # -- the scanners -------------------------------------------------------------------

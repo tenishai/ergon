@@ -604,6 +604,49 @@ def test_a_problem_she_reports_is_where_she_says(store, clone, line, quote, at):
     assert at or "quote" in out
 
 
+def test_a_line_keeps_its_number_below_a_secret_that_spans_lines(store, clone):
+    pem = "-----BEGIN RSA PRIVATE KEY-----\n" + "abcd\n" * 5 + "-----END RSA PRIVATE KEY-----\n"
+    plain = "first words\nsecond words\nthird words"
+    (clone / "conf.py").write_text(f'a = """{pem}"""\nb = """{plain}"""\neval(request)\n')
+    git(clone, "add", "-A")
+    git(clone, "commit", "-q", "-m", "y")
+    report = json.dumps([{"RuleID": "r", "File": "old.py", "StartLine": 1, "Commit": "c", "Secret": plain, "Description": "d"}])
+    store.record("acme/pub", "gitleaks", n.parse_gitleaks(report, store.value_key()))
+    t = nemesis_mcp.Tools(store)
+    assert ask(t, "search", repo="acme/priv", pattern="eval")[0] == "conf.py:12:eval(request)"
+    shown = ask(t, "read", repo="acme/priv", path="conf.py")[0]
+    assert "12: eval(request)" in shown and "abcd" not in shown and "words" not in shown
+    assert "words" not in ask(t, "search", repo="acme/priv", pattern="second")[0]  # one line of it is part of it
+    args = {"repo": "acme/priv", "path": "conf.py", "line": 12, "quote": "eval(request)", "title": "t", "severity": "low", "reason": WHY}
+    assert ask(t, "report", **args)[1] is False
+    assert [g["line"] for g in store.groups(repo="acme/priv")] == [12]
+
+
+def test_a_known_value_never_uncovers_the_rest_of_a_longer_one(store):
+    report = json.dumps([{"RuleID": "r", "File": "a", "StartLine": 1, "Commit": "c", "Secret": "sunflower", "Description": "d"}])
+    store.record("acme/pub", "gitleaks", n.parse_gitleaks(report, store.value_key()))
+    tail = "a8f3k2" + "m9x1"
+    for text in (f'f("sunflower-{tail}")', f"Bearer sunflower-{tail}", f"f('{tail}/sunflower')"):
+        assert tail not in store.mask(text) and "sunflower" not in store.mask(text), text
+    assert store.mask("API_KEY=" + tail * 2).startswith("API_KEY=<masked:")
+
+
+def test_the_queue_hides_a_value_found_after_the_title_was_written(store, clone):
+    store.report("acme/priv", "app.py", 3, "logs sunflower to stdout", "low", WHY, "old")
+    store.reopen("acme/priv", n.head(store, "acme/priv"))
+    report = json.dumps([{"RuleID": "r", "File": "a", "StartLine": 1, "Commit": "c", "Secret": "sunflower", "Description": "d"}])
+    store.record("acme/pub", "gitleaks", n.parse_gitleaks(report, store.value_key()))
+    out = ask(nemesis_mcp.Tools(store), "pending", repo="acme/priv")[0]
+    assert "logs <masked:9> to stdout" in out and "sunflower" not in out
+
+
+def test_a_path_with_a_colon_can_be_searched(store, clone):
+    (clone / "a:7:b.py").write_text("x = 1\nneedle()\n")
+    git(clone, "add", "-A")
+    git(clone, "commit", "-q", "-m", "y")
+    assert ask(nemesis_mcp.Tools(store), "search", repo="acme/priv", pattern="needle")[0] == "a:7:b.py:2:needle()"
+
+
 def test_a_quote_may_hold_what_was_masked(store, clone):
     t = nemesis_mcp.Tools(store)
     shown = ask(t, "read", repo="acme/priv", path="app.py", start=2, lines=1)[0].removeprefix("2: ")
@@ -686,7 +729,7 @@ def test_a_run_that_covered_everything_is_complete(scripts, monkeypatch):
     assert (out()["not_checked"], out()["complete"]) == ([], True)
 
 
-def test_files_a_scanner_skipped_are_named_and_do_not_fail_the_run(scripts, monkeypatch, tmp_path):
+def test_files_a_scanner_skipped_are_counted_and_do_not_fail_the_run(scripts, monkeypatch, tmp_path):
     run, _ = scripts
     monkeypatch.undo()  # the real scan, with the scanners stubbed
     monkeypatch.setenv("ERGON_HOME", str(tmp_path / "ergon"))

@@ -1267,7 +1267,8 @@ class Render:
 
     def runner_env(self, a: Agent, spec: dispatch.Spec, judge_port: int) -> list[dict]:
         """The runner's environment, as Suite.runner_env gives it under `ergon up`. Of the variables the
-        agent's scripts name, a rendered set has the GitHub token and what is set here."""
+        agent's scripts name, a rendered set has the GitHub token, what is set here, PATH and HOME, which
+        every container has, and ERGON_PYTHON, which dispatch.py sets."""
         s = self.s
         env = [{"name": n, "value": v} for n, v in {
             "ERGON_SET": s.name, "ERGON_HOME": str(DATA), "ERGON_AGENT": a.name,
@@ -1284,7 +1285,7 @@ class Render:
         elif GITHUB_VAR in asked:
             log.warning("[[agent]] %s asks for %s, and this set has no GitHub token ([cabal] github_token_secret)",
                         a.name, GITHUB_VAR)
-        if rest := sorted(asked - {e["name"] for e in env} - {GITHUB_VAR, "DOCKER_HOST", "PATH", "HOME", *PROXY_VARS}):  # a pod has no Docker
+        if rest := sorted(asked - {e["name"] for e in env} - {GITHUB_VAR, "DOCKER_HOST", "PATH", "HOME", "ERGON_PYTHON", *PROXY_VARS}):  # a pod has no Docker
             log.warning("[[agent]] %s: a rendered set doesn't give its scripts %s", a.name, ", ".join(rest))
         return env + self.proxy_vars(runner_proxy(a.name))
 

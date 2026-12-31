@@ -178,7 +178,7 @@ def test_a_folder_a_configmap_cant_carry_is_refused(tmp_path, release, home):
 
 
 def test_it_warns_only_of_variables_the_scripts_wont_get(tmp_path, release, home, caplog):
-    rendered(tmp_path, release, prepare={**SPEC["prepare"], "env": ["ERGON_SET", "HOME", "HTTPS_PROXY", "NO_PROXY", "TZ", "MY_REGION"]})
+    rendered(tmp_path, release, prepare={**SPEC["prepare"], "env": ["ERGON_SET", "ERGON_PYTHON", "HOME", "PATH", "HTTPS_PROXY", "NO_PROXY", "TZ", "MY_REGION"]})
     assert [r.getMessage().split("its scripts ")[1] for r in caplog.records if "doesn't give" in r.getMessage()] == ["MY_REGION, TZ"]
 
 

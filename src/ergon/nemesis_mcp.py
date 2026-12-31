@@ -33,11 +33,11 @@ TOOLS: list[dict[str, Any]] = [
      "inputSchema": _schema({"repo": _REPO, "limit": {**_I, "description": "default 20, at most 50"}}, [])},
     {"name": "group", "description": "The findings in a group: where each is, what the scanner said, and for a secret its length, entropy and tell-tale words. A reason that starts with `Reopened` says what changed and what you decided before. A secret the scanner found is described, not shown. At most 20 come back; `more` counts the rest.",
      "inputSchema": _schema({"group": _S}, ["group"])},
-    {"name": "read", "description": "Lines of a file in a scanned repository, with anything shaped like a credential, and the values the secret scanners found, masked. A short value, or one run together with other letters, can get through. Give a finding's commit to see the file as it was then.",
+    {"name": "read", "description": "Lines of a file in a scanned repository, with anything shaped like a credential, and the values the secret scanners found, masked. A short value, or one run together with other letters or digits, can get through. Give a finding's commit to see the file as it was then.",
      "inputSchema": _schema({"repo": _REPO, "path": _S, "start": _I, "lines": {**_I, "description": "default 80, at most 400"}, "commit": _S}, ["repo", "path"])},
     {"name": "search", "description": "Search a repository's current code with an extended regular expression, optionally under one path.",
      "inputSchema": _schema({"repo": _REPO, "pattern": _S, "path": _S}, ["repo", "pattern"])},
-    {"name": "decide", "description": "Record your verdict on a group. real: a problem to fix. fixture: made up for a test or an example. false_alarm: the scanner is wrong. unsure: a person should look. fixed: a problem you reported earlier is gone from the code. To dismiss a finding or call it fixed you must have opened its file, or the files in relied_on. The reason is all the next reader has, so name what you saw and where.",
+    {"name": "decide", "description": "Record your verdict on a group. real: a problem to fix. fixture: made up for a test or an example. false_alarm: the scanner is wrong, or the flaw gives nobody anything they couldn't do already. unsure: a person should look. fixed: a problem you reported earlier is gone from the code. To dismiss a finding or call it fixed you must have opened its file, or the files in relied_on. The reason is all the next reader has, so name what you saw and where.",
      "inputSchema": _schema({"group": _S, "verdict": {**_S, "enum": list(nemesis.AGENT_VERDICTS)}, "reason": _S, "severity": {**_S, "enum": list(nemesis.SEVERITIES[:4]), "description": "for a real finding, how bad it is here, when that differs from the scanner's rating"},
                              "relied_on": {**_S, "description": "other files that decided it, one path per line, such as the one holding the check that makes this safe. When one changes, the finding comes back to you"}}, ["group", "verdict", "reason"])},
     {"name": "report", "description": "Record a real problem you found by reading that no scanner named.",
@@ -57,8 +57,9 @@ class Tools:
     def pending(self, repo: str = "", limit: int = 20) -> Any:
         rows = self.store.groups(verdicts=["new"], repo=repo)
         shown = rows[:max(1, min(limit, 50))]
-        keep = ("repo", "visibility", "tool", "rule", "severity", "path", "line", "title", "findings")
-        return {"groups": [{"group": r["grp"], **{k: r[k] for k in keep}} for r in shown], "left": len(rows) - len(shown)}
+        keep = ("repo", "visibility", "tool", "rule", "severity", "path", "line", "findings")
+        known = self.store.known_values()
+        return {"groups": [{"group": r["grp"], "title": self.store.mask(r["title"], known), **{k: r[k] for k in keep}} for r in shown], "left": len(rows) - len(shown)}
 
     def group(self, group: str) -> Any:
         rows = self.store.group(group)
