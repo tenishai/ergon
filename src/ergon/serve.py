@@ -1312,7 +1312,7 @@ TOOLS: list[dict[str, Any]] = [
     {"name": "list_work", "description": "Work in flight, grouped as needs_you, in_progress and done_today "
      "(PRs, reviews and the tasks start_work gave, that ended today), and plans: those that wait for "
      "approval, are being worked through or were done today, each issue with who acts next and why. No "
-     "tool here can approve or change a plan. "
+     "tool here can approve a plan or edit its text. "
      "A PR item's key is owner/repo#N; a task's key is its id.",
      "inputSchema": _schema({"set": _SET}, [])},
     {"name": "get_work", "description": "One work item by key: state, who has it, the PR and its checks, "
