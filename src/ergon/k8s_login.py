@@ -7,7 +7,7 @@ past it, say), it trades cabal's bootstrap code for a new one; cabal writes a fr
 five minutes, at every start.
 
 It also keeps the token each agent's runner holds for its model part (runner.py), one file per agent
-that only that runner's container mounts. ERGON_JUDGES lists them as [{"agent", "audience", "file"}].
+that, of the agent's two containers, only the runner's mounts. ERGON_JUDGES lists them as [{"agent", "audience", "file"}].
 
     python -m ergon.k8s_login
 """

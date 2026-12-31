@@ -120,7 +120,7 @@ Python repo and pushed the branch.
   `kubectl -n <namespace> exec -it deploy/<seat> -- claude auth login`. It prints a URL; open it,
   sign in, and paste the code back. The login lives in the seat's home on the volume, so later
   applies and restarts keep it. `apply --no-wait` returns before this check.
-- **Network.** Constance and Temperance on Claude Code go through their own proxy,
+- **Network.** Constance and Temperance on Claude Code go through
   `egress-proxy-claude`, which allows only `api.anthropic.com` and `platform.claude.com`, so they
   can't reach GitHub. Prudence and the wrights on Claude Code go through `egress-proxy-github-claude`,
   which allows both lists, since they also use GitHub ([09 Egress](09-egress.md)). So
@@ -154,7 +154,7 @@ on 2026-12-22.
 | Control | What it does |
 |---|---|
 | Deny-all egress | Each pod reaches only what its role needs; the internet only through Smokescreen, by hostname ([09 Egress](09-egress.md)) |
-| Seat isolation | A Fate seat mounts only its own parts of the volume (the rendered Fates and review workspaces read-only, and its home, which holds its Claude login on Claude Code), never cabal's home or another seat's; a wright only its home. No two seats share a writable mount |
+| Seat isolation | A Fate seat mounts only its own parts of the volume (the rendered Fates and review workspaces read-only, and its home, which holds its Claude login on Claude Code), never cabal's home or another seat's; a wright only its home. No two seats share a writable mount, unless two agents that take dispatches name the same `store` |
 | Ingress | A seat accepts connections only from cabal |
 | Pod Security | The set's namespace, and the runners namespace when `[fates] runner = "pod"`, enforce the `restricted` Pod Security Standard: non-root, no privilege escalation, all capabilities dropped, a seccomp profile |
 | The Fates' runners | A fresh pod per Fate and review in `<namespace>-runners`, named `runner-<seat>`, so no pull request's code runs in a pod that holds a model key or the GitHub token. A set pinned to agents v0.1.4 or older is the exception: only Prudence uses her pod, and Constance's and Temperance's checks run in their own pods, though they get the same rights. The namespace allows no network at all. The pod runs under gVisor (`runtimeClassName: gvisor`), and the client checks it reports a gVisor kernel before the checkout goes in. An admission policy holds every pod there to the rendered template: its image, one container, no token, no env, read-only root, emptyDir only, and at most 2 hours |
@@ -164,7 +164,7 @@ on a cluster without it the runner pod is refused at creation, and the Fates can
 
 ## Wright seats
 
-A wright seat (an `[[agent]]` with a `bundle` and no `fate`) renders with:
+A wright seat (an `[[agent]]` with a `bundle`, no `fate` and no `dispatch.yaml`) renders with:
 
 - `engine = "pi"` on a gateway key, or `engine = "claude-code"` on the operator's Claude login. The bundle needs the matching `engine.pi` or `engine.claude_code` table. Under
   Claude Code the render moves its working dir into the seat's home and keeps the bundle's model,
@@ -202,6 +202,9 @@ flowchart LR
 - **The two containers are kept apart.** Only the runner has the GitHub token, and only it has the token daedalus
   accepts. Only daedalus has the Claude login or gateway key. Neither can see the other's environment, processes or files,
   except the agent's store, which both write, and the workspaces, which daedalus can only read.
+- **What daedalus can write, the runner may read with the token at hand.** Nemesis's tools can't write files. If you give
+  an agent of yours a shell or a tool that writes files, don't let its scripts run anything from the store, or run git in a
+  clone kept there: git obeys the clone's own `.git/config`.
 - **They share the pod's network rules.** Kubernetes sets those per pod, so daedalus could use the runner's proxy too, without a login. An agent whose
   tools can't reach the network, like Nemesis, has no way to.
 - **The agent's folder travels as it is**, in a ConfigMap: text files under 900 KiB, subfolders and all. So does the

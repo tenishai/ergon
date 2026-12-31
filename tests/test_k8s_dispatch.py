@@ -67,6 +67,7 @@ def test_only_the_runner_holds_the_github_token_and_the_way_to_daedalus(tmp_path
     assert (model["name"], runner["name"]) == ("looker", "runner")
     assert env(runner)["GH_TOKEN"]["secretKeyRef"] == {"name": "fates-github", "key": "token"}
     assert "fates-github" not in json.dumps(model) and "GH_TOKEN" not in env(model)
+    assert dispatch.GIT_ASKS_GH.items() <= env(runner).items() and not dispatch.GIT_ASKS_GH.keys() & env(model).keys()
     assert env(runner)["ERGON_JUDGE_TOKEN_FILE"] == "/data/fates/judge/looker/token"
     assert "/data/fates/judge/looker" in mounts(runner) and not any("judge" in m for m in mounts(model))
     # Nor does the runner's container have the Claude login, or anything of a model's.
@@ -142,6 +143,8 @@ def test_a_changed_config_or_script_mode_restarts_the_pod(tmp_path, release, hom
     first = stamp()
     assert first["kubectl.kubernetes.io/default-container"] == "looker"  # who `claude auth login` is for
     assert stamp() == first != stamp(config=CONFIG + "# more\n")
+    (tmp_path / "looker/persona.md").chmod(0o755)  # folder() rewrites its text, not its mode
+    assert stamp() != first
 
 
 def test_a_model_gateway_works_too_and_the_runner_never_gets_its_key(tmp_path, release, home):

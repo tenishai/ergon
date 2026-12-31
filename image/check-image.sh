@@ -2,19 +2,24 @@
 # Smoke-check a Fates image (image.yml, and by hand after a local build). No model is called
 # and nothing is started.
 #
-#   image/check-image.sh IMAGE [ARCH]      (DOCKER names another docker command)
+#   image/check-image.sh IMAGE [ARCH [VARIANT]]      (DOCKER names another docker command)
 #
 # Passes when the image runs on ARCH (uname -m, if given) as the non-root `agent` user, which
 # owns /data; has ergon, claude, gh, git, kubectl and the fates command; embeds with the baked model
 # and downloads off; refuses `up` with no
 # FATES_REPOS (exit 2); and writes a set file that ergon itself accepts. Exits non-zero, with an ::error:: line, on the
-# first check that fails. A scan image (built with SCANNERS) must run its four scanners, and no other image may have them.
+# first check that fails. An image with any of the four scanners must run them all.
+# With VARIANT (fates, wright or scan; image.yml gives it), the image must also be that one: only a scan image
+# (built with SCANNERS) has scanners, and only a wright image has toolchain packs.
 # A wright image (built with WRIGHT_TOOLCHAINS) must also run pi and
 # node, have no npm, have daedalus's pi engine, and pass a check for each pack it lists; a Fates image must have no pi or node.
 set -euo pipefail
 
-image="${1:?usage: check-image.sh IMAGE [ARCH]}"
+image="${1:?usage: check-image.sh IMAGE [ARCH [VARIANT]]}"
 arch="${2:-}"
+variant="${3:-}"
+case "$variant" in ""|fates|wright|scan) ;; *) echo "check-image.sh: no variant $variant" >&2; exit 2 ;; esac
+found=fates
 docker_cmd=${DOCKER:-docker}
 fail() { echo "::error::$image: $*"; exit 1; }
 sh_in() { $docker_cmd run --rm --entrypoint sh "$image" -c "$1"; }
@@ -49,16 +54,20 @@ if packs="$(sh_in 'cat /opt/ergon-image/toolchains/installed 2>/dev/null')" && [
       *) fail "no check for toolchain pack $p (add one to check-image.sh)" ;;
     esac
   done
+  found=wright
   echo "wright image: pi, node and $(echo $packs | tr ' ' ',')"
 else
   sh_in '! command -v pi >/dev/null && ! command -v node >/dev/null' || fail "the Fates image has pi or node"
 fi
 
-if [ "$(sh_in 'command -v gitleaks trufflehog osv-scanner semgrep | wc -l')" -gt 0 ]; then
+if [ -n "$(sh_in 'for t in gitleaks trufflehog osv-scanner semgrep; do command -v $t || :; done')" ]; then
   sh_in 'gitleaks version && trufflehog --version && osv-scanner --version && semgrep --version' >/dev/null 2>&1 \
     || fail "a scanner is missing or doesn't run"
+  [ "$found" = fates ] || fail "a $found image has scanners"
+  found=scan
   echo "scan image: gitleaks, trufflehog, osv-scanner, semgrep"
 fi
+[ -z "$variant" ] || [ "$found" = "$variant" ] || fail "this is a $found image, not a $variant one"
 
 sh_in 'python -c "from techne.core.embeddings import _get_embedding_model; list(_get_embedding_model(allow_download=False).embed([\"check\"]))"' >/dev/null 2>&1 \
   || fail "the embedding model doesn't load without a download"

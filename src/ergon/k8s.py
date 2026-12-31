@@ -39,13 +39,14 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
   issue 46): `egress-proxy` allows only [deploy] proxy_allow, plus ssh.github.com when a pi
   wright has a push key, for cabal (unless it meters a Claude Code seat), the render Job,
   serve, Prudence on a gateway and the pi wrights; `egress-proxy-claude` only CLAUDE_HOSTS, for
-  a Claude Code Fate other than Prudence; `egress-proxy-github-claude` both, plus
+  a Claude Code Fate other than Prudence and the model part of a Claude Code agent that takes
+  dispatches; `egress-proxy-github-claude` both, plus
   ssh.github.com when a Claude Code wright has a push key, for Prudence and the wrights on
   Claude Code, and for cabal when it meters a Claude Code seat (ergon issue 45). An agent that takes
   dispatches has a proxy of its own for its runner, `<agent>-egress-proxy`: proxy_allow and the
-  hosts its dispatch.yaml names. A pod has one network policy, so its daedalus could use that proxy
-  too, though without the runner's login. Each proxy,
-  each wright and `ergon serve` carry a hash of what they read at start (from a ConfigMap, and
+  hosts its dispatch.yaml names. Network rules apply to a whole pod, so its daedalus could use that
+  proxy too, though without the runner's login. Each proxy, each wright, each agent that takes
+  dispatches and `ergon serve` carry a hash of what they read at start (from a ConfigMap, and
   for serve the image too), so a change rolls them (Smokescreen reads its ACL only at start). DNS to kube-dns stays open to every pod, and kube-dns forwards upstream,
   so a pod can still leak data in DNS queries;
 - with `[cabal] meter = true`: each Claude Code seat and each seat with a model reaches its model
@@ -103,7 +104,8 @@ PROXY = "egress-proxy"
 #: Smokescreen picks an ACL by the client's TLS certificate, so one proxy can't give pods
 #: different allowlists without a certificate per pod. Instead each allowlist gets its own proxy
 #: (ergon issue 46): GitHub for cabal, the render Job, serve, Prudence on a gateway and the pi
-#: wrights; Claude for a Claude Code Fate other than Prudence; both for Prudence and the wrights
+#: wrights; Claude for a Claude Code Fate other than Prudence and the model part of a Claude Code
+#: agent that takes dispatches; both for Prudence and the wrights
 #: on Claude Code, and for cabal when it meters a Claude Code seat (proxy_of).
 #: Only a proxy with clients is rendered.
 PROXY_CLAUDE = f"{PROXY}-claude"
@@ -295,7 +297,8 @@ def _check(s: Set, chosen: list[Agent]) -> None:
             raise ConfigError("[serve] oidc_internal_url names the set's own namespace; the provider must run "
                               "in another one")
     if s.schedules:
-        log.warning("[[schedule]]: `ergon render` doesn't book schedules; book them with `ergon cbl`")
+        log.warning("[[schedule]]: `ergon render` doesn't book schedules; start that work yourself "
+                    "(`ergon dispatch --rendered <set file>` for an agent that takes dispatches)")
 
 
 #: A ConfigMap holds at most 1 MiB; leave room for its keys and metadata.
@@ -461,8 +464,8 @@ def fates_only(text: str, serve: bool = False, archetypes: dict[str, str] | None
     With `serve`, as `ergon serve` reads it: every agent kept,
     since its work_targets, list_workers and task checks name the wrights, and a wright given
     by a host `bundle` path written as `archetype = "wright"`, or as the one `archetypes` gives
-    for its name (its bundle is ergon's primus or nemesis archetype), its bundle not being in the
-    pod. serve reads an agent's name, group, engine and model, and whether it is a wright
+    for its name (`primus` for the primus or an agent that takes dispatches, `nemesis` for
+    Nemesis), its bundle not being in the pod. serve reads an agent's name, group, engine and model, and whether it is a wright
     (`is_wright`), so that answer stays what it is on the host. Push-key file names (`ssh_key`),
     `tiers`, `image` and model key paths (`key_file`) are left out: serve reads none of them.
 
@@ -696,9 +699,7 @@ class Render:
         if self.github:
             # The agents repo is private: git asks gh for credentials, gh reads GH_TOKEN.
             env += [_secret_env("GH_TOKEN", self.github, "token"),
-                    {"name": "GIT_CONFIG_COUNT", "value": "1"},
-                    {"name": "GIT_CONFIG_KEY_0", "value": "credential.https://github.com.helper"},
-                    {"name": "GIT_CONFIG_VALUE_0", "value": "!gh auth git-credential"}]
+                    *({"name": k, "value": v} for k, v in dispatch.GIT_ASKS_GH.items())]
         cmd = (f"mkdir -p {self.state.root / 'workspaces'} && "
                "exec ergon fates /config/set.toml --bind-all")
         return {
@@ -1260,7 +1261,9 @@ class Render:
             "ERGON_JUDGE_TOKEN_FILE": str(self.state.judge(a.name) / "token")}.items()]
         asked = set(spec.prepare.env) | set(spec.collect.env)
         if GITHUB_VAR in asked and self.github:
-            env.append(_secret_env(GITHUB_VAR, self.github, "token"))
+            # dispatch.py gives a script the same; here it is for a command run by hand in the pod.
+            env += [_secret_env(GITHUB_VAR, self.github, "token"),
+                    *({"name": k, "value": v} for k, v in dispatch.GIT_ASKS_GH.items())]
         elif GITHUB_VAR in asked:
             log.warning("[[agent]] %s asks for %s, and this set has no GitHub token ([cabal] github_token_secret)",
                         a.name, GITHUB_VAR)

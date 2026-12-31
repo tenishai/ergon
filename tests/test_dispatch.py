@@ -189,6 +189,27 @@ def test_prepare_gets_the_request_and_only_the_variables_it_asked_for(agent, wor
     assert capfd.readouterr().out == ""
 
 
+ASKS_GIT = """import pathlib, subprocess
+p = subprocess.run(["git", "credential", "fill"], input="protocol=https\\nhost=github.com\\n\\n", capture_output=True, text=True)
+pathlib.Path("brief.md").write_text("mine" if "password=from-gh-t0ken" in p.stdout.split() else "none")
+"""
+
+
+@pytest.mark.parametrize("asked, got", [(["GH_TOKEN"], "mine"), ([], "none")])
+def test_a_script_given_the_github_token_can_clone_with_it(agent, work, tmp_path, monkeypatch, asked, got):
+    """git doesn't read GH_TOKEN, so a private repository couldn't be cloned in a pod. And it is that token
+    that is used, not one the machine keeps."""
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "gh").write_text('#!/bin/sh\n[ "$1 $2 $3" = "auth git-credential get" ] && echo username=x && echo "password=from-gh-$GH_TOKEN"\n')
+    (bin_ / "gh").chmod(0o755)
+    (tmp_path / ".gitconfig").write_text('[credential]\n\thelper = "!f() { echo username=x; echo password=the-machines; }; f"\n')
+    for k, v in {"PATH": f"{bin_}:{os.environ['PATH']}", "HOME": str(tmp_path), "GH_TOKEN": "t0ken"}.items():
+        monkeypatch.setenv(k, v)
+    spec = d.load(agent(prepares=ASKS_GIT, prepare={**SPEC["prepare"], "env": asked}))
+    assert d.prepare(spec, ask(spec), work) == got
+
+
 @pytest.mark.parametrize("code, says", [("raise SystemExit(1)", r"failed \(1\)"), ("", "no readable brief.md"), ("open('brief.md', 'w')", "empty"),
                                         ("import os; os.symlink('/etc/hosts', 'brief.md')", "or a link")])
 def test_prepare_that_leaves_no_brief_failed(agent, work, code, says):

@@ -99,7 +99,7 @@ jobs:
           pull: true
           tags: candidate:arm64
       - name: The arm64 image runs natively and checks out
-        run: image/check-image.sh candidate:arm64 aarch64
+        run: image/check-image.sh candidate:arm64 aarch64 ${{ matrix.variant.name }}
       # The arm64 image that is pushed is a QEMU rebuild in the release job, resolved at the
       # same commit within minutes; this scans the native build of the same Dockerfile.
       - name: No high or critical vulnerability that has a fix (arm64)
@@ -156,7 +156,7 @@ jobs:
           pull: true
           tags: candidate:release
       - name: The image runs and checks out
-        run: image/check-image.sh candidate:release x86_64
+        run: image/check-image.sh candidate:release x86_64 ${{ matrix.variant.name }}
       - name: No high or critical vulnerability that has a fix
         uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439  # v7.4.2
         with:
