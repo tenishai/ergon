@@ -150,10 +150,11 @@ Everything is under `~/.ergon/<set>/nemesis/`, mode 700: `nemesis.toml`, the clo
 
 ```
 ergon dispatch my-agent --set my-set --target repo:owner/name --option full=true
+ergon dispatch my-agent --rendered my-set.toml --target repo:owner/name
 ergon dispatch ./my-agent --target repo:owner/name --prepare-only
 ```
 
-Every agent is to be started the same way, with an agent, a target and options (issue 150). So far Nemesis is; the Fates still start from cabal's review runs. The first form sends an agent of a running set its work through cabal, and prints the task's id; `ergon cbl --set my-set task <id> --wait` shows how it ended, and `--cancel` in place of `--wait` stops it. A `[[schedule]]` does the same with `target` and `options` in place of a message. The second form only prepares the work and leaves it for you to look at: it needs no running set, and the agent is a folder (written with a slash) or the name of one ergon ships.
+Every agent is to be started the same way, with an agent, a target and options (issue 150). So far Nemesis is; the Fates still start from cabal's review runs. The first form sends an agent of a running set its work through cabal, and prints the task's id; `ergon cbl --set my-set task <id> --wait` shows how it ended, and `--cancel` in place of `--wait` stops it. A `[[schedule]]` does the same with `target` and `options` in place of a message. The second form does the same for a set `ergon apply` put in a cluster: it goes through cabal's pod with `ERGON_KUBECTL`, from a machine that has the set file. The third form only prepares the work and leaves it for you to look at: it needs no running set, and the agent is a folder (written with a slash) or the name of one ergon ships.
 
 | Target | Means |
 |---|---|
@@ -171,10 +172,13 @@ options:                        # none is allowed that isn't here
   full: {type: boolean, default: false, help: Scan everything again}
   cpu: {type: integer, default: 1, min: 1, max: 4}
   depth: {type: choice, default: quick, choices: [quick, deep]}
-prepare: {run: scripts/prepare, timeout: 5400, env: [GH_TOKEN]}   # seconds; the variables it may see
+prepare: {run: scripts/prepare, timeout: 5400, env: [GH_TOKEN], hosts: [semgrep.dev]}   # seconds; the variables it may see
 judge: {timeout: 3600}          # the agent itself
 collect: {run: scripts/collect, timeout: 60}
+store: {name: scans, config: scans.toml}   # optional: what it keeps between dispatches
 ```
+
+`store` is a folder in `~/.ergon/<set>/` that outlives a dispatch. The model part finds it as `ERGON_STORE`, for a tool server of its own, and `ERGON_PYTHON` beside it. The name can't be one of ergon's own folders, such as `cabal` or `secrets`. `config` is a file in it that you write. `hosts` are the sites prepare needs besides GitHub. A rendered set lets the runner reach only those; `ergon up` doesn't restrict it.
 
 There is no free-text option, because its text would reach the agent as instructions. A script can't ask for a model's key. Besides the variables in `env`, a script gets only what every child of ergon gets (`PATH`, `HOME`, the proxy settings and the like); `HOME` means it can use logins kept there, such as `gh`'s.
 
@@ -190,7 +194,7 @@ Both scripts run with one argument, a JSON file, in a workspace that only you ca
 - `outcome` is `done`, `nothing_to_judge` (no model ran), `refused`, `prepare_failed`, `judge_failed` or `collect_failed`. The first two end the task `completed`, the others `failed`. The runner's log, `~/.ergon/<set>/logs/<agent>-runner.log`, has what the scripts printed.
 - Canceling the task stops the step that is running and what it started, and the task ends `canceled`. A script gets five seconds to finish before it is killed. If prepare started a container, the container may run on until it ends by itself.
 - `ergon check` refuses a set in which the three timeouts together come within a minute of `[cabal] dispatch_timeout_s`, or go over it.
-- `ergon render` refuses a set that has such an agent.
+- `ergon render` runs the two as containers of one pod, with the variables in `env` limited to `GH_TOKEN` (the set's GitHub token), `ERGON_SET` and `ERGON_HOME`; it warns about any other. See [the guide](guide/08-ergon-on-kubernetes.md#agents-that-take-dispatches).
 
 With `--prepare-only`, exits 0 and 3 print one JSON line on stdout; the others print only the reason, on stderr, where the script's own output goes too.
 

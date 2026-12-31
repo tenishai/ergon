@@ -106,6 +106,7 @@ A model source, which `[[agent]] model = "<source>/<id>"` points at.
 |---|---|
 | `name` | Unique in the set; not `cabal`. Give one of `archetype`, `bundle` or `fate` too |
 | `archetype` | One of ergon's own agents: `wright`, `primus`, `nemesis`, or a Fate (`constance`, `temperance`, `prudence`) |
+| `image` | For an agent that takes dispatches, in a rendered set only: the image its runner uses, when its scripts need tools `[deploy] image` doesn't have. Nemesis's is `ghcr.io/tenishai/ergon:<version>-scan` |
 | `bundle` | The bundle directory |
 | `fate` | `constance`, `temperance` or `prudence`: one of ergon's built-in Fates (or from `[fates] agents`); `archetype = "<Fate>"` says the same |
 | `port` | Its A2A port |

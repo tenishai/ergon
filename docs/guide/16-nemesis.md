@@ -107,6 +107,35 @@ that you know is gone. While a scanner still reports a finding, it can't be call
   That happens when a scanner skips a file, or changes its rules. If you know it is gone, decide `fixed`.
 - A `fixed` finding that a scanner reports again is undecided again, whoever settled it.
 
+## On Kubernetes
+
+`ergon render` and `ergon apply` run her beside the Fates ([08](08-ergon-on-kubernetes.md#agents-that-take-dispatches)).
+Four things differ from `ergon up`:
+
+- Give her table the image that has the scanners, and leave `runner` in `nemesis.toml` at `native`, since a pod has no Docker:
+
+  ```toml
+  [[agent]]
+  name = "nemesis"
+  archetype = "nemesis"
+  port = 9210
+  engine = "claude-code"
+  image = "ghcr.io/tenishai/ergon:<version>-scan"
+  ```
+
+- `nemesis.toml` stays at `~/.ergon/<set>/nemesis/nemesis.toml` on the machine you render from. The rendered files hold
+  a copy, so put no secret in it. After a change, render and apply again.
+- She clones with the set's GitHub token (`[cabal] github_token_secret`), so that token must be able to read the repositories.
+  The clones are on the set's volume: raise `[deploy] storage` if you have many.
+- Render with `--profile all`. Nothing books her `[[schedule]]` in a rendered set yet, so start her yourself:
+
+  ```sh
+  ergon dispatch nemesis --rendered <set file> --target set:<set>
+  kubectl -n <namespace> exec deploy/nemesis -c runner -- ergon nemesis --set <set> list
+  ```
+
+  `decide` and `summary` work the same way as `list`.
+
 ## What it protects, and what it doesn't
 
 - A secret a scanner finds is stored only as a keyed hash and a few features such as length. Text
@@ -118,5 +147,3 @@ that you know is gone. While a scanner still reports a finding, it can't be call
 - `route` in `list --json` is `private` for any leaked key, and for any flaw in a repository that isn't
   known to be private or internal. Otherwise it is `issue`. Nothing sends findings anywhere yet.
 - semgrep doesn't trace a value through a whole program, so ask the agent about flaws like that.
-- `ergon render` doesn't run Nemesis yet: it refuses a set with her in it, except that `--profile fates`
-  leaves her out.

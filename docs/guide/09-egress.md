@@ -72,7 +72,8 @@ only the ones a set's pods use. Each has its own ConfigMap (`acl.yaml`, one `def
 | Proxy | Clients | Hosts |
 |---|---|---|
 | `egress-proxy` | cabal (unless it meters a Claude Code seat), the render Job, `ergon serve`, Prudence on a gateway, the pi wrights | GitHub: `[deploy] proxy_allow`, plus `ssh.github.com` when a pi wright has `ssh_key` |
-| `egress-proxy-claude` | a Fate on Claude Code other than Prudence | `api.anthropic.com` (the API) and `platform.claude.com` (Claude sign-in and token refresh) |
+| `<agent>-egress-proxy` | the runner of an agent that takes dispatches | `[deploy] proxy_allow`, plus the `hosts` its `dispatch.yaml` names. For Nemesis: semgrep's rules, the OSV database and `api.deps.dev`, which is sent the names of packages your lockfiles use |
+| `egress-proxy-claude` | a Fate on Claude Code other than Prudence, and the model part of an agent that takes dispatches | `api.anthropic.com` (the API) and `platform.claude.com` (Claude sign-in and token refresh) |
 | `egress-proxy-github-claude` | Prudence on Claude Code, the Claude Code wrights, and cabal when it meters a Claude Code seat | both, plus `ssh.github.com` when a Claude Code wright has `ssh_key` |
 
 `[deploy] proxy_allow` defaults to `github.com`, `api.github.com` and `codeload.github.com`. A

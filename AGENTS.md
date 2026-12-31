@@ -21,7 +21,7 @@ in the same pull request.
 | `src/ergon/serve.py`, `workpage.py`, `signin.py`, `cabal_client.py` | `ergon serve`: the MCP server, the Work page and its sign-in |
 | `src/ergon/setup.py`, `setup_serve.py` | `ergon setup serve`, bento's setup helper |
 | `src/ergon/init.py` | `ergon init` |
-| `src/ergon/dispatch.py`, `runner.py` | One way to start any agent: `dispatch.yaml`, the request, the two scripts, the result, and the process that takes a dispatch |
+| `src/ergon/dispatch.py`, `runner.py` | One way to start any agent: `dispatch.yaml`, the request, the two scripts, the result, and the process that takes a dispatch (`k8s.py` renders it as a container beside daedalus) |
 | `src/ergon/nemesis.py`, `nemesis_mcp.py`, `nemesis_dispatch.py` | `ergon nemesis`: security scans, the findings store, Nemesis's tools and her two dispatch scripts |
 | `src/ergon/archetypes/` | ergon's own agents: primus, wright, nemesis and the three Fates |
 | `src/ergon/sets/` | The packaged set files |

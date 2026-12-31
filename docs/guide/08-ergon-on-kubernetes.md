@@ -14,7 +14,7 @@ ergon render <set file> --cluster-scoped [--profile ...]   # only what needs clu
 ```
 
 `--profile` (or `ERGON_PROFILE`) picks the seats: `fates` (every `[[agent]]` with `fate =`),
-`wrights` (every other agent) or `all`. A set needs at least one Fate to render.
+`wrights` (every other agent, Nemesis included) or `all`. A set needs at least one Fate to render.
 
 The set file needs a `[deploy]` table:
 
@@ -46,7 +46,7 @@ What render writes:
 | `05-egress.yaml` | NetworkPolicies, the Smokescreen proxies (one per allowlist) | Deny-all egress, then each role's paths ([09 Egress](09-egress.md)) |
 | `10-cabal.yaml` | ConfigMap, Deployment, Service | The set's broker and review engine; the ConfigMap holds cabal's `identity.toml`, the set file the render Job reads, and with a `[serve]` table `serve.toml`, the set file `ergon serve` reads |
 | `15-render-job.yaml` | Job | Runs `ergon fates --bind-all`, writing the Fates' bundles onto the volume |
-| `20-seat-<name>.yaml` | Deployment, Service, NetworkPolicy (and ConfigMap for a wright) | One pod per seat, reachable only from cabal |
+| `20-seat-<name>.yaml` | Deployment, Service, NetworkPolicy (and ConfigMap for a wright or an agent that takes dispatches) | One pod per seat, reachable only from cabal |
 | `25-register-job.yaml` | Job | Registers each seat in cabal (`cbl persona graduate`), skipping one already registered at its address |
 | `30-runner.yaml` | Namespace, NetworkPolicy, ServiceAccount, Role, RoleBinding, ConfigMap, ValidatingAdmissionPolicy and its binding | The Fates' runner pods, with `[fates] runner = "pod"`; each Fate has its own ServiceAccount, Role, binding and ConfigMap (its runner client) |
 | `40-serve.yaml` | ServiceAccount, Role, RoleBinding, Service, Deployment | `ergon serve` on port 8090 (the Work page or its JSON at `/work`, only the JSON at `/work/api`, and MCP at `/mcp` and `/work/mcp`), when the set file has a `[serve]` table. Its token is the Secret `<set>-serve`, from `[serve] token_secret`, and with a sign-in (`[serve] oidc_issuer`) its client secret and session key are `<set>-serve-oidc` and `<set>-serve-session`; its Role may only get and list pods in the namespace; it reaches cabal, the API server, DNS (open to every pod), GitHub through `egress-proxy`, and with a sign-in, the provider's namespace on its port |
@@ -180,10 +180,43 @@ A wright seat (an `[[agent]]` with a `bundle` and no `fate`) renders with:
 Tested in a bento's k3s, with a pi wright and with a Claude Code wright: each cloned a small repo
 over SSH, made a change with a test and pushed a branch.
 
+## Agents that take dispatches
+
+An agent with a `dispatch.yaml` in its folder, such as [Nemesis](16-nemesis.md), is started with a target and options
+([reference](../reference.md#starting-an-agent-ergon-dispatch)). It renders as one pod with two containers:
+
+```mermaid
+flowchart LR
+  C[cabal] -->|task| R
+  subgraph pod
+    R[runner: no model, GitHub token] -->|brief, on loopback| M[daedalus: the model part]
+    M -->|reply| R
+  end
+  R --> P1[its own egress proxy] --> G[GitHub and the hosts in dispatch.yaml]
+  M --> P2[egress-proxy-claude] --> A[Claude]
+  R <--> S[(store)]
+  M <--> S
+  L[cabal's login container] -->|renews the runner's token| R
+```
+
+- **The two containers are kept apart.** Only the runner has the GitHub token, and only it has the token daedalus
+  accepts. Only daedalus has the Claude login or gateway key. Neither can see the other's environment, processes or files,
+  except the agent's store, which both write, and the workspaces, which daedalus can only read.
+- **They share the pod's network rules.** Kubernetes sets those per pod, so daedalus could use the runner's proxy too, without a login. An agent whose
+  tools can't reach the network, like Nemesis, has no way to.
+- **The agent's folder travels as it is**, in a ConfigMap: text files under 900 KiB, subfolders and all. So does the
+  config file its store names, read from `~/.ergon/<set>/` where you render; neither container can change it.
+- **`image` on its `[[agent]]` table** gives the runner's container tools of its own. The model part always runs `[deploy] image`.
+- **What it keeps is on the set's volume**, so it survives a restart.
+- `ergon dispatch <agent> --rendered <set file> --target ...` starts it, through cabal's pod with `ERGON_KUBECTL`.
+
+It runs on Claude Code or a gateway, not on pi. Tested on a throwaway k3s with real scans and a stand-in model: a
+dispatch, a cancel, a refused second dispatch and a restart.
+
 ## The image
 
 `ghcr.io/tenishai/ergon:<version>` carries ergon, cabal, daedalus, the built-in Fates, Claude Code,
 kubectl (for the Fates' runner clients) and `runner-exec` at `/opt/ergon-fates/runner-exec`.
-`<version>-dev` adds toolchain packs and pi for wright seats. The `image.yml` workflow publishes
+`<version>-dev` adds toolchain packs and pi for wright seats, and `<version>-scan` the four scanners Nemesis runs. The `image.yml` workflow publishes
 `:vX.Y.Z` when a `v*` tag is pushed, and `:main` plus the short sha when run by hand on main; a run on
 any other branch builds and scans but doesn't publish.
