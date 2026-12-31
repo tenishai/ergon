@@ -15,6 +15,10 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   in its folder, with a script that prepares its work and one that reads the result. `ergon dispatch`, or a `[[schedule]]` with a
   `target`, starts it. Nemesis works this way; the Fates still start from cabal's review runs.
 
+### Fixed
+
+- The `-dev` image's pi uses minimatch 11.0.25, which fixes three ways a file pattern could use up CPU or memory.
+
 ## 0.6.0 (2026-12-29)
 
 ### Added
