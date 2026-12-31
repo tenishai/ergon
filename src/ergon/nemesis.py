@@ -579,9 +579,11 @@ _FINISHED = {"gitleaks": (0, 1), "trufflehog": (0,), "semgrep": (0,), "osv-scann
 
 def run_tool(cfg: Config, tool: str, source: Path, timeout: int, inside: str = "/src") -> str:
     log.debug("running %s over %s", tool, source)
+    # A scanner reads other people's files and needs no token of ours.
+    env = {k: v for k, v in os.environ.items() if k != "GH_TOKEN"}
     try:
         p = subprocess.run(argv(cfg, tool, source, inside), capture_output=True, timeout=timeout,
-                           env={**os.environ, **_SAFE_DIR})
+                           env={**env, **_SAFE_DIR})
     except FileNotFoundError as exc:
         raise NemesisError(f"{tool}: {exc.filename} is not installed") from None
     except subprocess.TimeoutExpired:

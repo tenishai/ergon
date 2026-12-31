@@ -28,7 +28,7 @@ from urllib.parse import urlsplit
 from . import EX_CONFIG, config, dispatch
 from . import githooks
 from .childenv import child_env
-from .config import DEFAULT_DISPATCH_TIMEOUT_S, LOOPBACK, Agent, ConfigError, Set, is_archetype
+from .config import DEFAULT_DISPATCH_TIMEOUT_S, LOOPBACK, Agent, ConfigError, Set
 from .fates import EFFORT_VAR, Fates
 from .state import StateDir
 from .supervisor import ChildFailed, ChildSpec, Supervisor, http_probe, tcp_probe
@@ -463,9 +463,11 @@ class Suite:
         if not agent.fate:
             # The repo's own commit checks on its commits, as on ours (ergon issue 61).
             extra.update(githooks.env(githooks.install(self.state.root / "git-hooks")))
-        if is_archetype(agent, "nemesis"):
-            # Her tool server needs an interpreter that can import ergon, and the set's findings.
-            extra.update({"NEMESIS_PYTHON": sys.executable, "NEMESIS_HOME": str(self.state.nemesis)})
+        if dispatch.takes_dispatch(agent.bundle):
+            # For a tool server of its own: an interpreter that can import ergon, and what it keeps.
+            extra["ERGON_PYTHON"] = sys.executable
+            if store := dispatch.load(agent.bundle, agent.name).store:
+                extra["ERGON_STORE"] = str(self.state.store(store.name))
         extra.update(self.seat_env(agent))
         return child_env((), extra)
 

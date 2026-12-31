@@ -6,9 +6,10 @@ never reads it, and agent.yaml says nothing about dispatch.
     targets: [repo, set]
     options:
       full: {type: boolean, default: false, help: Scan everything again}
-    prepare: {run: scripts/prepare, timeout: 5400, env: [GH_TOKEN]}
+    prepare: {run: scripts/prepare, timeout: 5400, env: [GH_TOKEN], hosts: [semgrep.dev]}
     judge: {timeout: 3600}
     collect: {run: scripts/collect, timeout: 60}
+    store: {name: scans, config: scans.toml}
 
 `prepare` builds what the job needs and writes the brief; `collect` reads what the agent did and
 writes the result. Neither uses a model. Both run with one argument, a JSON file, and with the
@@ -18,6 +19,12 @@ workspace as their working directory. ERGON_PYTHON is an interpreter that can im
   Exit 0 means there is something to judge, 3 that there isn't, anything else that it failed.
 - collect gets the same plus `outcome`, `reply` (a file, or "" when no model ran) and `out`, the file
   to write its part of the result to: `{commit, verdict, findings, evidence, not_checked}`.
+
+`store` is a folder in the set's state dir that the agent keeps between dispatches; the scripts and the
+model part can both write it, and the model part is told where it is (ERGON_STORE). `config` is a file
+in it that a person writes. `hosts` are the sites prepare reaches besides GitHub: in a rendered set the
+runner's proxy allows those and `[deploy] proxy_allow` (k8s.py); `ergon up` doesn't restrict it. A
+script given GH_TOKEN can also clone with it: git asks gh, which reads it (GIT_ASKS_GH).
 
 Everything that differs between agents belongs in their folders. No agent is named here, and a
 test keeps it so.
@@ -41,6 +48,7 @@ from pathlib import Path
 from typing import Any
 
 from .childenv import NEVER, child_env
+from .state import OWN
 
 log = logging.getLogger(__name__)
 
@@ -69,6 +77,8 @@ TARGETS = {
 OUTCOMES = ("done", "nothing_to_judge", "refused", "prepare_failed", "judge_failed", "collect_failed")
 SEVERITIES = ("critical", "high", "medium", "low", "unknown")
 _NAME = re.compile(r"[a-z][a-z0-9_-]*")
+_HOST = re.compile(r"(?=.{1,253}\Z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
+_FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ID = re.compile(r"[A-Za-z0-9_.:/#-]{1,200}")
 _WORD = re.compile(r"[A-Za-z0-9_-]{1,40}")
@@ -125,6 +135,14 @@ class Script:
     path: Path
     timeout: int
     env: tuple[str, ...] = ()
+    hosts: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Store:
+    """The folder an agent keeps between dispatches, in the set's state dir."""
+    name: str
+    config: str = ""
 
 
 @dataclass(frozen=True)
@@ -136,6 +154,7 @@ class Spec:
     prepare: Script
     judge_timeout: int
     collect: Script
+    store: Store | None = None
 
 
 def _is_int(value: Any) -> bool:
@@ -186,8 +205,8 @@ def _option(name: Any, raw: Any, where: str) -> Option:
     return opt
 
 
-def _script(folder: Path, raw: Any, where: str) -> Script:
-    t = _table(raw, where, ("run", "timeout", "env"), ("run", "timeout"))
+def _script(folder: Path, raw: Any, where: str, *more: str) -> Script:
+    t = _table(raw, where, ("run", "timeout", "env", *more), ("run", "timeout"))
     if not isinstance(t["run"], str) or not t["run"]:
         raise Refused(f"{where}: run must name a script in the agent's folder")
     path = (folder / t["run"]).resolve()
@@ -200,7 +219,21 @@ def _script(folder: Path, raw: Any, where: str) -> Script:
         raise Refused(f"{where}: env must be a list of variable names")
     if model_keys := [e for e in env if e in NEVER]:
         raise Refused(f"{where}: {model_keys[0]} is a model's key, and this script uses no model")
-    return Script(path, _timeout(t["timeout"], where), tuple(env))
+    hosts = t.get("hosts", [])
+    if not isinstance(hosts, list) or not all(isinstance(h, str) and _HOST.fullmatch(h) for h in hosts):
+        raise Refused(f"{where}: hosts must be a list of host names, such as semgrep.dev")
+    return Script(path, _timeout(t["timeout"], where), tuple(env), tuple(hosts))
+
+
+def _store(raw: Any, where: str) -> Store:
+    t = _table(raw, where, ("name", "config"), ("name",))
+    name, config = t["name"], t.get("config", "")
+    if not isinstance(name, str) or not _NAME.fullmatch(name) or name in OWN:
+        raise Refused(f"{where}: name must be lower-case letters, digits, - and _, and not one of ergon's own "
+                      f"folders ({', '.join(OWN)}), got {name!r}")
+    if not isinstance(config, str) or (config and not _FILE_NAME.fullmatch(config)):
+        raise Refused(f"{where}: config must be a file name, got {config!r}")
+    return Store(name, config)
 
 
 def takes_dispatch(folder: Path) -> bool:
@@ -218,7 +251,7 @@ def load(folder: Path, agent: str = "") -> Spec:
         raise Refused(f"{agent} takes no dispatches: there is no {file}") from None
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
         raise Refused(f"{file} can't be read: {e}") from None
-    keys = ("targets", "options", "prepare", "judge", "collect")
+    keys = ("targets", "options", "prepare", "judge", "collect", "store")
     t = _table(raw, str(file), keys, ("targets", "prepare", "judge", "collect"))
     targets = t["targets"]
     if not isinstance(targets, list) or not targets or not all(isinstance(k, str) and k in TARGETS for k in targets):
@@ -226,8 +259,9 @@ def load(folder: Path, agent: str = "") -> Spec:
     options = _table(t.get("options", {}), f"{file}: options", t.get("options") or ())
     judge = _table(t["judge"], f"{file}: judge", ("timeout",), ("timeout",))
     return Spec(agent, tuple(targets), {k: _option(k, v, str(file)) for k, v in options.items()},
-                _script(folder, t["prepare"], f"{file}: prepare"), _timeout(judge["timeout"], f"{file}: judge"),
-                _script(folder, t["collect"], f"{file}: collect"))
+                _script(folder, t["prepare"], f"{file}: prepare", "hosts"), _timeout(judge["timeout"], f"{file}: judge"),
+                _script(folder, t["collect"], f"{file}: collect"),
+                _store(t["store"], f"{file}: store") if "store" in t else None)
 
 
 # -- the request -----------------------------------------------------------------------
@@ -291,11 +325,21 @@ def from_record(spec: Spec, raw: Any) -> Request:
 
 # -- the two scripts -------------------------------------------------------------------
 
+#: git doesn't read GH_TOKEN; gh does. The empty helper first drops any the machine has, so git doesn't ask
+#: one of those before gh.
+GIT_ASKS_GH = {"GIT_CONFIG_COUNT": "2",
+               "GIT_CONFIG_KEY_0": "credential.https://github.com.helper", "GIT_CONFIG_VALUE_0": "",
+               "GIT_CONFIG_KEY_1": "credential.https://github.com.helper",
+               "GIT_CONFIG_VALUE_1": "!gh auth git-credential"}
+
+
 def _run(script: Script, arg: dict[str, Any], workspace: Path, stop: threading.Event | None = None) -> int:
     """Run one script to its end and return its exit code. Its output goes to our stderr. Nothing it
     started outlives it, whether it finished, ran out of time, or `stop` was set (Canceled)."""
     from .supervisor import stop_group  # here, because the supervisor reads the set file and that reads us
-    env = child_env((), {**{k: os.environ[k] for k in script.env if k in os.environ}, "ERGON_PYTHON": sys.executable})
+    given_env = {k: os.environ[k] for k in script.env if k in os.environ}
+    env = child_env((), {**(GIT_ASKS_GH if given_env.get("GH_TOKEN") else {}), **given_env,
+                         "ERGON_PYTHON": sys.executable})
     stop = stop or threading.Event()
     with tempfile.TemporaryDirectory(prefix="ergon-dispatch-") as tmp:
         given = Path(tmp) / "request.json"

@@ -259,6 +259,12 @@ def test_an_exit_code_is_a_failure_unless_the_scanner_finished(tmp_path, monkeyp
             n.run_tool(n.Config(), "gitleaks", tmp_path, 5)
 
 
+def test_a_scanner_is_not_given_the_github_token(tmp_path, monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "t0ken")
+    monkeypatch.setattr(n, "argv", lambda *a: ["sh", "-c", "echo ${GH_TOKEN-none} $GIT_CONFIG_KEY_0"])
+    assert n.run_tool(n.Config(), "gitleaks", tmp_path, 5) == "none safe.directory\n"
+
+
 def test_the_secret_scanners_get_no_network_and_test_no_key(tmp_path):
     cfg = n.Config(runner="docker")
     for tool in n.SECRET_TOOLS:
@@ -503,16 +509,7 @@ def test_a_set_gives_her_the_findings_and_never_coding_work(tmp_path, monkeypatc
     s = load(nemesis_set(tmp_path, monkeypatch))
     assert not is_wright(s.agents[0])
     env = Suite(s, StateDir("s"), None).agent_env(s.agents[0])
-    assert env["NEMESIS_HOME"] == str(tmp_path / "home/s/nemesis") and env["NEMESIS_PYTHON"]
-
-
-def test_render_refuses_her(tmp_path, monkeypatch):
-    from ergon.config import ConfigError, load
-    from ergon.k8s import seats
-    s = load(nemesis_set(tmp_path, monkeypatch))
-    with pytest.raises(ConfigError, match="takes dispatches yet .nemesis."):
-        seats(s, "all")
-    assert seats(s, "fates") == []
+    assert env["ERGON_STORE"] == str(tmp_path / "home/s/nemesis") and env["ERGON_PYTHON"]
 
 
 def test_the_command_lists_and_settles(tmp_path, monkeypatch, capsys):
@@ -667,3 +664,11 @@ def test_another_sets_findings_are_refused(scripts, capsys):
     run, _ = scripts
     assert run("prepare", "set:other") == 1
     assert "set s, not other" in capsys.readouterr().err
+
+
+def test_the_scan_image_has_the_versions_the_docker_runner_pins():
+    scanners = Path(__file__).parents[1] / "image/scanners"
+    script, locked = (scanners / "install.sh").read_text(), (scanners / "requirements.txt").read_text()
+    pins = {name: image.rsplit(":", 1)[1].removeprefix("v") for name, image in n.IMAGES.items()}
+    assert f"\nGITLEAKS={pins['gitleaks']}\n" in script and f"\nTRUFFLEHOG={pins['trufflehog']}\n" in script
+    assert f"\nOSV_SCANNER={pins['osv-scanner']}\n" in script and f"\nsemgrep=={pins['semgrep']} " in locked

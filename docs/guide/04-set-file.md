@@ -82,7 +82,7 @@ would fail. Leave it out for an older checkout. It takes effect from cabal 0.9.0
 | `port` | 7400 | cabal's port on loopback |
 | `dispatch_timeout_s` | 43200 when unset | How long cabal waits on an agent's answer. cabal's own default (30 s) fails long tasks, so ergon sends 12 hours. A hung task holds its seat that long |
 | `operator_token_ttl_s` | 30 days | Life of the operator login ergon makes. At least 8 days if the set has `[[schedule]]` |
-| `github_token_secret` | none | A file in `secrets/` holding a GitHub token. Under `ergon up` only cabal's daemon gets it. On Kubernetes the same Secret also goes to the render Job (to clone) and to Prudence's seat (to post) |
+| `github_token_secret` | none | A file in `secrets/` holding a GitHub token. Under `ergon up` only cabal's daemon gets it. On Kubernetes the same Secret also goes to the render Job (to clone), to Prudence's seat (to post), and to the runner of an agent that takes dispatches and whose scripts ask for `GH_TOKEN`, such as Nemesis (to list and clone) |
 | `meter` | false | Route model calls through cabal's token meter |
 | `meter_task_budget` | none | Tokens (input + output) per task; needs `meter` |
 | `meter_root_budget` | none | Tokens per task tree; needs `meter_task_budget` |
@@ -106,6 +106,7 @@ A model source, which `[[agent]] model = "<source>/<id>"` points at.
 |---|---|
 | `name` | Unique in the set; not `cabal`. Give one of `archetype`, `bundle` or `fate` too |
 | `archetype` | One of ergon's own agents: `wright`, `primus`, `nemesis`, or a Fate (`constance`, `temperance`, `prudence`) |
+| `image` | For an agent that takes dispatches, in a rendered set only: the image its runner uses, when its scripts need tools `[deploy] image` doesn't have. Nemesis's is `ghcr.io/tenishai/ergon:<version>-scan` |
 | `bundle` | The bundle directory |
 | `fate` | `constance`, `temperance` or `prudence`: one of ergon's built-in Fates (or from `[fates] agents`); `archetype = "<Fate>"` says the same |
 | `port` | Its A2A port |
@@ -179,7 +180,7 @@ The limits on `ergon serve`'s write tools (`request_review`, `cancel`, `start_wo
 | `namespace` | the set name | The Kubernetes namespace |
 | `storage` | `"5Gi"` | The set's one volume |
 | `proxy_image` | ergon's pinned Smokescreen | The image every egress proxy runs |
-| `proxy_allow` | the three GitHub hosts | Hostnames the GitHub proxies let through (`egress-proxy`, and `egress-proxy-github-claude` for Prudence and the wrights on Claude Code, and for cabal when it meters a Claude Code seat); the Claude hosts are fixed ([09](09-egress.md)) |
+| `proxy_allow` | the three GitHub hosts | Hostnames the GitHub proxies let through (`egress-proxy`; `egress-proxy-github-claude`, for Prudence and the wrights on Claude Code and for cabal when it meters a Claude Code seat; and the `<agent>-egress-proxy` of every agent that takes dispatches); the Claude hosts are fixed ([09](09-egress.md)) |
 | `wright_image` | | The `-dev` image a rendered wright seat runs; required when one renders |
 | `api_server` | read from the cluster | The API server as pods reach it, `<ipv4>:<port>`, for `[fates] runner = "pod"` and for `[serve]`. Left out, `ergon render` and `ergon apply` read it from the cluster's `kubernetes` EndpointSlice through `ERGON_KUBECTL` |
 

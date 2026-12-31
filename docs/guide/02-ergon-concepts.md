@@ -40,7 +40,7 @@ dispatch to "the first idle agent in the group") and an **engine**:
 | Runs as | child processes of ergon on `127.0.0.1` | Kubernetes objects in a k3s cluster |
 | Good for | developing ergon itself, quick local trials | the deployed Fates on a shared server, and the wrights next |
 | Isolation | none between agents; they run as you | a pod per seat, deny-all egress, own volume parts |
-| Seats supported | all | Fates (gateway or Claude Code) and wrights (pi or Claude Code) |
+| Seats supported | all | Fates (gateway or Claude Code), wrights (pi or Claude Code) and agents that take dispatches (gateway or Claude Code) |
 | Lifecycle | `up`, `status`, `down`, `restart` | `render`, then `apply`; re-`apply` to change |
 
 Both read the same set file, but render takes less of it. It needs a `[deploy]` table, and a

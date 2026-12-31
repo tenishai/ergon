@@ -9,6 +9,10 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
+#: What ergon itself keeps in a set's state dir, so no agent's store can be one of these.
+OWN = ("cabal", "claude", "fates", "git-hooks", "homes", "judge", "logs", "plans", "rescue", "run", "runs", "secrets",
+       "serve", "work", "workspaces")
+
 
 @dataclass(frozen=True)
 class Holder:
@@ -38,8 +42,16 @@ class StateDir:
     # The set's Claude Code config dir. Its login is keyed to this path, so it never moves.
     claude_config = property(lambda self: self.root / "claude")
 
-    # Nemesis's config, repository copies and findings (nemesis.py).
+    # Nemesis's config, repository copies and findings (nemesis.py): the `store` in her dispatch.yaml.
     nemesis = property(lambda self: self.root / "nemesis")
+
+    def store(self, name: str) -> Path:
+        """What an agent that takes dispatches keeps between them (dispatch.Store)."""
+        return self.root / name
+
+    def judge(self, agent: str) -> Path:
+        """In a rendered set, where the runner's token for its model part is kept (k8s_login.py)."""
+        return self.root / "judge" / agent
 
     def work(self, agent: str) -> Path:
         """Where an agent's runner makes the workspaces of its dispatches (runner.py)."""

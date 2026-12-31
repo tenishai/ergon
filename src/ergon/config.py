@@ -73,6 +73,9 @@ class Agent:
     # A wright's git push key: a file in the set's secrets dir holding an SSH private key (a
     # deploy key until wrights have a bot account). Rendered seats only.
     ssh_key: str | None = None
+    # The image the runner of an agent that takes dispatches uses in a rendered set, for one whose
+    # scripts need tools [deploy] image doesn't have. Its model part always runs [deploy] image.
+    image: str | None = None
 
     @property
     def model_source(self) -> str | None:
@@ -127,6 +130,12 @@ _IPV4 = re.compile(r"^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3
 _K8S_NAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 _QUANTITY = re.compile(r"^[1-9][0-9]*(Mi|Gi|Ti)$")
 
+
+def _check_image(image: str, where: str) -> None:
+    if any(c.isspace() for c in image) or ":" not in image.rsplit("/", 1)[-1] and "@" not in image:
+        raise ConfigError(f"{where} image must name a tag or digest, got {image!r}")
+
+
 def _deploy(raw: dict, set_name: str) -> Deploy | None:
     table = raw.get("deploy")
     if table is None:
@@ -142,8 +151,7 @@ def _deploy(raw: dict, set_name: str) -> Deploy | None:
     # ghcr.io/tenishai/ergon under a vX.Y.Z tag, or under :main and the short sha when
     # run by hand on main; :main moves, so a set names a version or a sha.
     image = _req(table, "image", where)
-    if any(c.isspace() for c in image) or ":" not in image.rsplit("/", 1)[-1] and "@" not in image:
-        raise ConfigError(f"{where} image must name a tag or digest, got {image!r}")
+    _check_image(image, where)
     namespace = _opt(table, "namespace", where) or set_name
     if not _K8S_NAME.match(namespace):
         raise ConfigError(f"{where} namespace must be a Kubernetes name (lowercase letters, digits, '-'), got {namespace!r}")
@@ -780,8 +788,13 @@ def load(path: str | Path, bind_all: bool = False) -> Set:
             if not _SECRET_NAME.match(ssh_key):
                 raise ConfigError(f"{where}: ssh_key must name a file in the set's secrets dir "
                                   f"(letters, digits, '.', '_', '-', not starting with '.'), got {ssh_key!r}")
+        image = _opt(table, "image", where)
+        if image is not None:
+            if not dispatch.takes_dispatch(Path(bundle)):
+                raise ConfigError(f"{where}: image is for an agent that takes dispatches (one with a dispatch.yaml)")
+            _check_image(image, f"{where}:")
         agents.append(Agent(aname, bundle, _port(table.get("port"), where), _opt(table, "group", where), model,
-                            engine, tiers_path, fate, ssh_key))
+                            engine, tiers_path, fate, ssh_key, image))
 
     if not agents:
         raise ConfigError(f"{path}: a set needs at least one [[agent]]")

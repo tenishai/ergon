@@ -11,10 +11,11 @@
 #   4. the multi-arch image, pushed under the tag (or `main`) and the short sha, with an
 #      SBOM and provenance
 #
-# Steps 2 to 4 run for two variants of the same Dockerfile: the Fates image, and the wright
-# image (`-dev` on every tag), built with WRIGHT_TOOLCHAINS (node, python, go, git-ssh) and pi.
+# Steps 2 to 4 run for three variants of the same Dockerfile: the Fates image; the wright
+# image (`-dev` on every tag), built with WRIGHT_TOOLCHAINS (node, python, go, git-ssh) and pi;
+# and the scan image (`-scan`), with the scanners Nemesis runs.
 #
-#   gh workflow run image.yml --ref main        # publish :main and :<sha>, and :main-dev and :<sha>-dev
+#   gh workflow run image.yml --ref main        # publish :main and :<sha>, and the same with -dev and -scan
 #   gh workflow run image.yml --ref <branch>    # dry run: build, check, scan; push nothing
 #
 # The package is public: anyone can pull it without logging in. Runs on GitHub-hosted
@@ -74,8 +75,9 @@ jobs:
       fail-fast: false
       matrix:
         variant:
-          - {name: fates, toolchains: "", suffix: ""}
-          - {name: wright, toolchains: "node,python,go,git-ssh", suffix: "-dev"}
+          - {name: fates, toolchains: "", scanners: "", suffix: ""}
+          - {name: wright, toolchains: "node,python,go,git-ssh", scanners: "", suffix: "-dev"}
+          - {name: scan, toolchains: "", scanners: "1", suffix: "-scan"}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     permissions:
@@ -89,13 +91,15 @@ jobs:
           context: .
           file: image/Dockerfile
           platforms: linux/arm64
-          build-args: WRIGHT_TOOLCHAINS=${{ matrix.variant.toolchains }}
+          build-args: |
+            WRIGHT_TOOLCHAINS=${{ matrix.variant.toolchains }}
+            SCANNERS=${{ matrix.variant.scanners }}
           load: true
           push: false
           pull: true
           tags: candidate:arm64
       - name: The arm64 image runs natively and checks out
-        run: image/check-image.sh candidate:arm64 aarch64
+        run: image/check-image.sh candidate:arm64 aarch64 ${{ matrix.variant.name }}
       # The arm64 image that is pushed is a QEMU rebuild in the release job, resolved at the
       # same commit within minutes; this scans the native build of the same Dockerfile.
       - name: No high or critical vulnerability that has a fix (arm64)
@@ -115,8 +119,9 @@ jobs:
       fail-fast: false
       matrix:
         variant:
-          - {name: fates, toolchains: "", suffix: ""}
-          - {name: wright, toolchains: "node,python,go,git-ssh", suffix: "-dev"}
+          - {name: fates, toolchains: "", scanners: "", suffix: ""}
+          - {name: wright, toolchains: "node,python,go,git-ssh", scanners: "", suffix: "-dev"}
+          - {name: scan, toolchains: "", scanners: "1", suffix: "-scan"}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -144,12 +149,14 @@ jobs:
         with:
           context: .
           file: image/Dockerfile
-          build-args: WRIGHT_TOOLCHAINS=${{ matrix.variant.toolchains }}
+          build-args: |
+            WRIGHT_TOOLCHAINS=${{ matrix.variant.toolchains }}
+            SCANNERS=${{ matrix.variant.scanners }}
           load: true
           pull: true
           tags: candidate:release
       - name: The image runs and checks out
-        run: image/check-image.sh candidate:release x86_64
+        run: image/check-image.sh candidate:release x86_64 ${{ matrix.variant.name }}
       - name: No high or critical vulnerability that has a fix
         uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439  # v7.4.2
         with:
@@ -167,7 +174,9 @@ jobs:
           context: .
           file: image/Dockerfile
           platforms: linux/amd64,linux/arm64
-          build-args: WRIGHT_TOOLCHAINS=${{ matrix.variant.toolchains }}
+          build-args: |
+            WRIGHT_TOOLCHAINS=${{ matrix.variant.toolchains }}
+            SCANNERS=${{ matrix.variant.scanners }}
           push: true
           sbom: true
           provenance: mode=max

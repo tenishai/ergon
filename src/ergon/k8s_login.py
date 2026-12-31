@@ -6,6 +6,9 @@ about weekly for the default 30 days. With no login, or one that has ended (a ma
 past it, say), it trades cabal's bootstrap code for a new one; cabal writes a fresh code, good for
 five minutes, at every start.
 
+It also keeps the token each agent's runner holds for its model part (runner.py), one file per agent
+that, of the agent's two containers, only the runner's mounts. ERGON_JUDGES lists them as [{"agent", "audience", "file"}].
+
     python -m ergon.k8s_login
 """
 from __future__ import annotations
@@ -40,8 +43,9 @@ def lifetime(token: str, now: float) -> tuple[float, float]:
 
 
 class Keeper:
-    def __init__(self, home: Path, url: str) -> None:
-        self.home, self.url = home, url
+    def __init__(self, home: Path, url: str, judges: list[dict[str, str]] | None = None) -> None:
+        self.home, self.url, self.judges = home, url, judges or []
+        self.minted: set[str] = set()  # the agents given a token since this started
         self.tried = ""  # the last bootstrap code used: each works once
         self.told = False  # that there is no login, so it's logged once and not every minute
 
@@ -64,7 +68,39 @@ class Keeper:
                     f"{(r.stderr or r.stdout).strip()[-300:]}")
                 return min(RETRY_S, life / 8)
             log("renewed the operator login")
+        if not self._mint_judges(now):
+            return min(RETRY_S, life / 8)
         return min(CHECK_S, life / 8)
+
+    def _mint_judges(self, now: float) -> bool:
+        """Give each runner a token with most of its life left. One is made at every start too, in
+        case cabal's signing key changed while this was down."""
+        ok = True
+        for j in self.judges:
+            agent, file = j["agent"], Path(j["file"])
+            try:
+                left, life = lifetime(file.read_text().strip(), now)
+            except OSError:
+                left, life = 0.0, 0.0
+            if agent in self.minted and left > 0 and left >= life * 0.75:
+                continue
+            r = cbl("token", "mint-service", "--sub", f"runner:{agent}", "--scope", "dispatch",
+                    "--aud", j["audience"], "--ttl-days", "30")
+            token = (r.stdout.strip().splitlines() or [""])[-1]
+            if r.returncode != 0 or token.count(".") != 2:
+                # Only stderr: stdout may hold a token.
+                log(f"couldn't make {agent}'s runner a token: {r.stderr.strip()[-300:]}")
+                ok = False
+                continue
+            file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            tmp = file.with_suffix(".tmp")
+            tmp.unlink(missing_ok=True)
+            with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+                f.write(token)
+            os.replace(tmp, file)
+            self.minted.add(agent)
+            log(f"made {agent}'s runner a token")
+        return ok
 
     def _log_in(self) -> float:
         code = self._read("bootstrap_code")
@@ -74,7 +110,7 @@ class Keeper:
             if r.returncode == 0:
                 log("logged in with cabal's bootstrap code")
                 self.told = False
-                return RETRY_S
+                return 0.0 if self.judges else RETRY_S  # the runners wait for their tokens
             log(f"cabal refused its bootstrap code: {(r.stderr or r.stdout).strip()[-300:]}")
         elif not self.told:
             log("no working operator login yet; restarting cabal makes a new bootstrap code")
@@ -86,7 +122,8 @@ def main() -> int:
     # The container's first process gets no default action for SIGTERM, so without this every
     # restart of cabal's pod would sit out the 30 s grace period.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    keeper = Keeper(Path(os.environ["CABAL_HOME"]), os.environ["CABAL_URL"])
+    keeper = Keeper(Path(os.environ["CABAL_HOME"]), os.environ["CABAL_URL"],
+                    json.loads(os.environ.get("ERGON_JUDGES", "[]")))
     while True:
         try:
             wait = keeper.step(time.time())

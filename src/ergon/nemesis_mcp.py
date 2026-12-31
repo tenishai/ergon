@@ -1,6 +1,6 @@
 """Nemesis's tools: a stdio MCP server over her findings (nemesis.py).
 
-Started as `python -m ergon.nemesis_mcp` by the bundle in archetypes/nemesis/. NEMESIS_HOME, the
+Started as `python -m ergon.nemesis_mcp` by the bundle in archetypes/nemesis/. ERGON_STORE, the
 folder `ergon nemesis scan` fills, comes from the environment, never from a tool argument.
 
 She reads repositories other people write to, so what she can do is small on purpose: look, and
@@ -126,9 +126,9 @@ def handle(tools: Tools, msg: Any) -> dict[str, Any] | None:
 
 
 def main() -> int:
-    home = os.environ.get("NEMESIS_HOME", "")
+    home = os.environ.get("ERGON_STORE", "")
     if not home or not (Path(home) / "findings.db").is_file():
-        print("ergon.nemesis_mcp: NEMESIS_HOME names no folder with findings; run `ergon nemesis scan` first",
+        print("ergon.nemesis_mcp: ERGON_STORE names no folder with findings; run `ergon nemesis scan` first",
               file=sys.stderr)
         return 2
     tools = Tools(nemesis.Store(Path(home)))

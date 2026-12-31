@@ -42,3 +42,57 @@ ignore:
       name: golang.org/x/net
       version: v0.62.0
       location: /usr/local/bin/kubectl
+  # The scan image. trufflehog 3.101.0 and osv-scanner 2.8.1, each the newest release on 2026-12-30,
+  # are built with Go 1.27.3, so they carry GO-2026-7037, GO-2026-7038, GO-2026-7051 and GO-2026-7052
+  # (high, fixed in Go 1.27.5). All four are excessive CPU or memory. Three are in net/http: request
+  # forms, ReverseProxy and host names, and neither tool serves, proxies or takes a host name from what it scans.
+  # GO-2026-7038 is JSON decoding, which a lockfile in a scanned repository does reach: at worst
+  # that scan fails, and Nemesis reports a scan that failed. Remove them when releases built on Go 1.27.5 ship.
+  - vulnerability: GO-2026-7037
+    package:
+      name: stdlib
+      version: go1.27.3
+      location: /usr/local/bin/trufflehog
+  - vulnerability: GO-2026-7038
+    package:
+      name: stdlib
+      version: go1.27.3
+      location: /usr/local/bin/trufflehog
+  - vulnerability: GO-2026-7051
+    package:
+      name: stdlib
+      version: go1.27.3
+      location: /usr/local/bin/trufflehog
+  - vulnerability: GO-2026-7052
+    package:
+      name: stdlib
+      version: go1.27.3
+      location: /usr/local/bin/trufflehog
+  - vulnerability: GO-2026-7037
+    package:
+      name: stdlib
+      version: go1.27.3
+      location: /usr/local/bin/osv-scanner
+  - vulnerability: GO-2026-7038
+    package:
+      name: stdlib
+      version: go1.27.3
+      location: /usr/local/bin/osv-scanner
+  - vulnerability: GO-2026-7051
+    package:
+      name: stdlib
+      version: go1.27.3
+      location: /usr/local/bin/osv-scanner
+  - vulnerability: GO-2026-7052
+    package:
+      name: stdlib
+      version: go1.27.3
+      location: /usr/local/bin/osv-scanner
+  # semgrep 1.189.0 (the version nemesis.py pins) requires mcp 1.29.0 exactly. GHSA-qx49-fqc8-xw99 (high, fixed in
+  # 1.30.0) is in the SDK's OAuth client: a hostile MCP server could have the client's credentials sent to it.
+  # Nemesis runs only `semgrep scan`, which is no MCP client. Remove it when semgrep takes mcp 1.30.0.
+  - vulnerability: GHSA-qx49-fqc8-xw99
+    package:
+      name: mcp
+      version: 1.29.0
+      location: /opt/semgrep/**

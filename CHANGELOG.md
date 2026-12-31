@@ -14,6 +14,9 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 - **One way to start an agent** (issue 150): an agent, a target and options. An agent says what it accepts in a `dispatch.yaml`
   in its folder, with a script that prepares its work and one that reads the result. `ergon dispatch`, or a `[[schedule]]` with a
   `target`, starts it. Nemesis works this way; the Fates still start from cabal's review runs.
+- **`ergon render` runs agents that take dispatches**, Nemesis included, each as one pod in which only the part without a
+  model holds the GitHub token. `[[agent]] image` gives that part its tools, the new `-scan` image has Nemesis's scanners, and
+  `ergon dispatch --rendered <set file>` starts one. `--profile wrights` and `all` now include them.
 
 ### Fixed
 

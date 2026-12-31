@@ -408,3 +408,21 @@ def test_the_command_sends_through_cabal(agent, tmp_path, monkeypatch, capsys): 
     assert name == "s" and args[:2] == ["dispatch", "--detach"] and args[-2] == "tester"
     assert json.loads(args[3])["ergon_dispatch"]["options"]["cpu"] == 2
     assert cli.main([*ask[:-1], "cpu=9"]) == 78 and cli.main([*ask[:5], "path:/tmp"]) == 78 and len(sent) == 1
+
+
+def test_a_token_file_is_read_again_for_each_dispatch(start, behind, tmp_path):
+    """In a rendered set cabal's pod renews it while the runner runs."""
+    send, file = start(), tmp_path / "token"
+    send.runner.model = r.Model(behind.url, file)
+    for t in ("first", "second"):
+        file.write_text(t + "\n")
+        send("/a2a/tasks", task(t))
+    assert [auth for auth, _ in behind.asked] == ["Bearer first", "Bearer second"]
+
+
+def test_a_runner_isnt_ready_before_its_token_is_there(start, behind, tmp_path):
+    send, file = start(), tmp_path / "token"
+    send.runner.model = r.Model(behind.url, file)
+    assert send(r.CARD_PATH)[0] == 502
+    file.write_text("t")
+    assert send(r.CARD_PATH) == (200, {"name": "tester"})

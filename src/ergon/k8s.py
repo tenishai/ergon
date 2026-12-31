@@ -1,5 +1,5 @@
 """`ergon render`: a set as Kubernetes manifests, for standalone ergon (its own k3s on bento's
-recipe), Fate seats and wright seats.
+recipe), Fate seats, wright seats and agents that take dispatches.
 
 The output names the Secrets it needs but never holds a secret value, so it's safe to print,
 commit, or drop into k3s's auto-apply manifests folder. In bento, kobo supplies the seats, so
@@ -20,6 +20,12 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
 - per wright seat, a ConfigMap with its bundle as the pod runs it (Render.wright_bundle), which
   the seat copies into its home on each start, and its push key's Secret when it has one
   (mounted by subPath, since the seat copies it at start, so `ergon apply` restarts it for a new key);
+- per agent that takes dispatches (one with a dispatch.yaml), a ConfigMap with its folder and its
+  store's config file, and one pod with two containers, as `ergon up` runs it as two processes: the
+  runner (runner.py), on the agent's port, and daedalus, on the pod's loopback. Only the runner's
+  container has the GitHub token and the token daedalus accepts, which cabal's pod renews
+  (k8s_login.py). Both mount the agent's store; daedalus reads the workspaces and can't write them.
+  The runner uses the agent's own `image` when it names one;
 - a render Job that runs `ergon fates --bind-all` onto the PVC;
 - a register Job that registers each seat in cabal, skipping one already active at its address
   (k8s_register.py), with egress to cabal alone;
@@ -29,14 +35,18 @@ running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
   cabal and their model gateway (with the meter, cabal reaches the gateway instead); Prudence
   also her proxy; a Fate with a runner pod also the API server; a wright and a Claude Code seat
   also their proxy; cabal the seats and its proxy (and, with the meter, the metered seats' gateways); the render Job
-  its proxy. A proxy (Smokescreen) is the only way to the internet, one per allowlist (ergon
-  issue 46): `egress-proxy` allows only [deploy] proxy_allow, plus ssh.github.com when a pi
+  its proxy. A proxy (Smokescreen) is the only way to the internet, one per allowlist and
+  one per agent that takes dispatches (ergon issue 46): `egress-proxy` allows only [deploy] proxy_allow, plus ssh.github.com when a pi
   wright has a push key, for cabal (unless it meters a Claude Code seat), the render Job,
   serve, Prudence on a gateway and the pi wrights; `egress-proxy-claude` only CLAUDE_HOSTS, for
-  a Claude Code Fate other than Prudence; `egress-proxy-github-claude` both, plus
+  a Claude Code Fate other than Prudence and the model part of a Claude Code agent that takes
+  dispatches; `egress-proxy-github-claude` both, plus
   ssh.github.com when a Claude Code wright has a push key, for Prudence and the wrights on
-  Claude Code, and for cabal when it meters a Claude Code seat (ergon issue 45). Each proxy,
-  each wright and `ergon serve` carry a hash of what they read at start (from a ConfigMap, and
+  Claude Code, and for cabal when it meters a Claude Code seat (ergon issue 45). An agent that takes
+  dispatches has a proxy of its own for its runner, `<agent>-egress-proxy`: proxy_allow and the
+  hosts its dispatch.yaml names. Network rules apply to a whole pod, so either container could use
+  the other's proxy (or the model gateway), though without the other's login. Each proxy, each wright, each agent that takes
+  dispatches and `ergon serve` carry a hash of what they read at start (from a ConfigMap, and
   for serve the image too), so a change rolls them (Smokescreen reads its ACL only at start). DNS to kube-dns stays open to every pod, and kube-dns forwards upstream,
   so a pod can still leak data in DNS queries;
 - with `[cabal] meter = true`: each Claude Code seat and each seat with a model reaches its model
@@ -66,11 +76,11 @@ import tomllib
 from urllib.parse import urlsplit
 from pathlib import Path
 
-from . import githooks
-from .config import BIND_ALL, DEFAULT_DISPATCH_TIMEOUT_S, Agent, ConfigError, Set, bundle_spec, is_archetype, is_wright, takes_dispatch
+from . import dispatch, githooks
+from .config import BIND_ALL, DEFAULT_DISPATCH_TIMEOUT_S, LOOPBACK, Agent, ConfigError, Set, bundle_spec, is_archetype, is_wright, takes_dispatch
 from .fates import DEFAULT_MODELS, EFFORT_VAR, RUNNER_POD_CLIENT, SEATS, Fates, bundle_dir
 from .state import StateDir
-from .suite import ANTHROPIC_API, ISSUER, _toml_value, agent_audience, identity_toml, toml_key, toml_tables
+from .suite import ANTHROPIC_API, ISSUER, _toml_value, agent_audience, identity_toml, judge_audience, toml_key, toml_tables
 
 log = logging.getLogger(__name__)
 
@@ -92,9 +102,10 @@ HEADER = "# Rendered by `ergon render` from {path} (profile {profile}). Don't ed
 MODEL_KEY_VARS = ("ERGON_MODEL_KEY", "OPENAI_API_KEY")
 PROXY = "egress-proxy"
 #: Smokescreen picks an ACL by the client's TLS certificate, so one proxy can't give pods
-#: different allowlists without a certificate per pod. Instead each allowlist gets its own proxy
-#: (ergon issue 46): GitHub for cabal, the render Job, serve, Prudence on a gateway and the pi
-#: wrights; Claude for a Claude Code Fate other than Prudence; both for Prudence and the wrights
+#: different allowlists without a certificate per pod. Instead each allowlist gets its own proxy, and so does
+#: each runner (ergon issue 46): GitHub for cabal, the render Job, serve, Prudence on a gateway and the pi
+#: wrights; Claude for a Claude Code Fate other than Prudence and the model part of a Claude Code
+#: agent that takes dispatches; both for Prudence and the wrights
 #: on Claude Code, and for cabal when it meters a Claude Code seat (proxy_of).
 #: Only a proxy with clients is rendered.
 PROXY_CLAUDE = f"{PROXY}-claude"
@@ -126,12 +137,9 @@ def runner_seats(s: Set, agents: list[Agent]) -> list[str]:
 
 def seats(s: Set, profile: str) -> list[Agent]:
     """The agents a profile runs: a Fate is an agent with `fate =` (or `archetype =` naming a
-    Fate), every other agent a wright."""
+    Fate); `wrights` is every other agent, those that take dispatches included."""
     if profile not in PROFILES:
         raise ConfigError(f"profile must be one of {', '.join(PROFILES)}, got {profile!r}")
-    if profile != "fates" and (names := [a.name for a in s.agents if takes_dispatch(a)]):
-        # Its runner needs a container of its own in the pod; nothing renders one yet.
-        raise ConfigError(f"ergon render can't run an agent that takes dispatches yet ({', '.join(names)}); run it with ergon up")
     return [a for a in s.agents if profile == "all" or (profile == "fates") == bool(a.fate)]
 
 
@@ -139,7 +147,8 @@ def secret_names(s: Set, chosen: list[Agent]) -> dict[str, str]:
     """Secret name -> what it holds, for the seats rendered. `ergon apply` creates them."""
     out = {f"{s.name}-cabal": "master-key: cabal's Fernet master key"}
     if s.github_token_secret or (s.fates and s.fates.post):
-        out[f"{s.name}-github"] = "token: the GitHub token (cabal's review watch, Prudence's posts, the render Job's clone)"
+        out[f"{s.name}-github"] = ("token: the GitHub token (cabal's review watch, Prudence's posts, the render Job's clone, "
+                                  "the runner of an agent whose scripts ask for GH_TOKEN)")
     for a in chosen:
         src = s.models.get(a.model_source or "")
         if src and src.key_file:
@@ -241,7 +250,17 @@ def _check(s: Set, chosen: list[Agent]) -> None:
                               "config files yet")
         if a.tiers:
             raise ConfigError(f"[[agent]] {a.name}: tiers files are host paths; `ergon render` doesn't carry them")
-        if not a.fate:
+        if takes_dispatch(a):
+            if a.engine == "pi":
+                raise ConfigError(f"[[agent]] {a.name}: an agent that takes dispatches can't run on pi in a "
+                                  "rendered set yet")
+            if a.name in POD_NAMES:
+                raise ConfigError(f"[[agent]] {a.name}: a container of the agent's own pod has that name; pick another")
+            bundle_files(a)
+            if hidden := hidden_files(a):
+                log.warning("[[agent]] %s: its folder is rendered without its hidden files: %s", a.name, ", ".join(hidden))
+            store_config(s, a)
+        elif not a.fate:
             if a.engine not in WRIGHT_ENGINES:
                 raise ConfigError(f"[[agent]] {a.name}: a rendered wright seat runs on engine = \"pi\" or "
                                   "\"claude-code\"")
@@ -283,7 +302,8 @@ def _check(s: Set, chosen: list[Agent]) -> None:
             raise ConfigError("[serve] oidc_internal_url names the set's own namespace; the provider must run "
                               "in another one")
     if s.schedules:
-        log.warning("[[schedule]]: `ergon render` doesn't book schedules; book them with `ergon cbl`")
+        log.warning("[[schedule]]: `ergon render` doesn't book schedules; start that work yourself "
+                    "(`ergon dispatch --rendered <set file>` for an agent that takes dispatches)")
 
 
 #: A ConfigMap holds at most 1 MiB; leave room for its keys and metadata.
@@ -379,6 +399,71 @@ def wright_files(a: Agent) -> dict[str, str]:
     return out
 
 
+#: The other containers in the pod of an agent that takes dispatches; its own is named after it.
+POD_NAMES = ("runner", "dirs")
+#: The key of an agent's store config in the ConfigMap that carries its folder.
+STORE_CONFIG = "store-config"
+
+
+def bundle_files(a: Agent) -> tuple[dict[str, str], list[dict]]:
+    """The folder of an agent that takes dispatches, as ConfigMap data, and the items that put each
+    file back at its path, runnable if it was. Nothing in a file is rewritten. Hidden files and
+    __pycache__ are left out; hidden_files names the first, for a warning."""
+    where = f"[[agent]] {a.name}: bundle {a.bundle}"
+    data: dict[str, str] = {}
+    items: list[dict] = []
+    for f in sorted(Path(a.bundle).rglob("*")):
+        path = f.relative_to(a.bundle)
+        if f.is_dir() or any(p.startswith(".") or p == "__pycache__" for p in path.parts):
+            continue
+        key = "__".join(path.parts)
+        if not re.fullmatch(r"[-._a-zA-Z0-9]+", key) or key in data or key == STORE_CONFIG:
+            raise ConfigError(f"{where}: {path}: a rendered agent's file names are letters, digits, '-', '_' and '.', "
+                              "and no two may read the same with '/' as '__'")
+        try:
+            data[key] = f.read_text()
+        except UnicodeDecodeError:
+            raise ConfigError(f"{where}: {path} isn't text; a rendered agent's folder is text files") from None
+        items.append({"key": key, "path": path.as_posix(), "mode": 0o555 if f.stat().st_mode & 0o100 else 0o444})
+    if (size := sum(len(v.encode()) for v in data.values())) > BUNDLE_MAX_BYTES:
+        raise ConfigError(f"{where} is {size} bytes; a ConfigMap carries at most {BUNDLE_MAX_BYTES}")
+    return data, items
+
+
+def hidden_files(a: Agent) -> list[str]:
+    """What bundle_files leaves out of an agent's folder that a script may have wanted: a file or folder
+    whose name starts with '.', without what is under it."""
+    paths = (f.relative_to(a.bundle) for f in sorted(Path(a.bundle).rglob(".*")))
+    return [p.as_posix() for p in paths if not any(x.startswith(".") for x in p.parts[:-1])]
+
+
+def store_config(s: Set, a: Agent) -> str | None:
+    """The config file in an agent's store, read where `ergon up` on this host would read it."""
+    store = dispatch.load(Path(a.bundle), a.name).store
+    if store is None or not store.config:
+        return None
+    path = StateDir(s.name).store(store.name) / store.config
+    try:
+        text = path.read_text()
+    except (OSError, UnicodeDecodeError) as e:
+        raise ConfigError(f"[[agent]] {a.name}: its config {path} can't be read ({type(e).__name__}); "
+                          "write it there, and `ergon render` carries it into the set") from None
+    if len(text.encode()) > BUNDLE_MAX_BYTES:
+        raise ConfigError(f"[[agent]] {a.name}: {path} is too big for a ConfigMap ({BUNDLE_MAX_BYTES} bytes)")
+    return text
+
+
+#: Where daedalus listens in the pod of an agent that takes dispatches; only the runner calls it.
+JUDGE_PORTS = (9099, 9098)  # the second for an agent whose own port is the first
+#: What the runner can be given of the variables an agent's scripts name, besides ERGON_SET and ERGON_HOME.
+GITHUB_VAR = "GH_TOKEN"
+IMAGE_PYTHON = "/opt/ergon/bin/python"
+
+
+def runner_proxy(agent: str) -> str:
+    return f"{agent}-{PROXY}"
+
+
 #: A pod template annotation holding a hash of the ConfigMap the pod reads at start, so a
 #: changed ConfigMap rolls the pod (a running Smokescreen never rereads its ACL).
 CONFIG_HASH = "ergon.tenishai/config-hash"
@@ -394,10 +479,10 @@ def fates_only(text: str, serve: bool = False, archetypes: dict[str, str] | None
     With `serve`, as `ergon serve` reads it: every agent kept,
     since its work_targets, list_workers and task checks name the wrights, and a wright given
     by a host `bundle` path written as `archetype = "wright"`, or as the one `archetypes` gives
-    for its name (its bundle is ergon's primus or nemesis archetype), its bundle not being in the
-    pod. serve reads an agent's name, group, engine and model, and whether it is a wright
+    for its name (`primus` for the primus or an agent that takes dispatches, `nemesis` for
+    Nemesis), its bundle not being in the pod. serve reads an agent's name, group, engine and model, and whether it is a wright
     (`is_wright`), so that answer stays what it is on the host. Push-key file names (`ssh_key`),
-    `tiers` and model key paths (`key_file`) are left out: serve reads none of them.
+    `tiers`, `image` and model key paths (`key_file`) are left out: serve reads none of them.
 
     The Job runs `ergon fates`, which loads the whole set, and a wright's bundle is a path on
     the host that renders, not in the pod. A schedule may name a wright (and its message_file
@@ -407,7 +492,7 @@ def fates_only(text: str, serve: bool = False, archetypes: dict[str, str] | None
     raw = tomllib.loads(text)
     raw.pop("schedule", None)
     if "agent" in raw and serve:
-        raw["agent"] = [{**{k: v for k, v in a.items() if k not in ("bundle", "ssh_key", "tiers")},
+        raw["agent"] = [{**{k: v for k, v in a.items() if k not in ("bundle", "ssh_key", "tiers", "image")},
                          **({"archetype": (archetypes or {}).get(a.get("name"), "wright")}
                             if "bundle" in a else {})} for a in raw["agent"]]
         for src in (raw.get("models") or {}).values():
@@ -468,6 +553,7 @@ class Render:
         self.config = f"{s.name}-config"
         self.cabal_url = f"http://cabal.{self.ns}.svc.cluster.local:{s.cabal_port}"
         self.runner_seats = runner_seats(s, self.chosen)
+        self.dispatched = [a for a in self.chosen if takes_dispatch(a)]
         self.github = f"{s.name}-github" if s.github_token_secret or (s.fates and s.fates.post) else None
         self.job = f"{s.name}-render"
         self.register = f"{s.name}-register"
@@ -490,7 +576,8 @@ class Render:
                "10-cabal.yaml": self.cabal(),
                "15-render-job.yaml": [self.render_job()]}
         for a in self.chosen:
-            out[f"20-seat-{a.name}.yaml"] = self.seat(a) if a.fate else self.wright_seat(a)
+            out[f"20-seat-{a.name}.yaml"] = (self.seat(a) if a.fate else self.dispatched_seat(a) if takes_dispatch(a)
+                                             else self.wright_seat(a))
         out["25-register-job.yaml"] = [self.register_job()]
         if self.runner_seats:
             out["30-runner.yaml"] = self.runner()
@@ -595,10 +682,13 @@ class Render:
     def login_container(self) -> dict:
         """Keeps the operator login alive (k8s_login.py, ergon issue 112). It runs in cabal's pod:
         that pod already holds the login, and nothing new has to reach cabal. It gets none of
-        cabal's Secrets."""
+        cabal's Secrets. It also makes the token each runner holds for its daedalus."""
+        judges = [{"agent": a.name, "audience": judge_audience(self.s.name, a.name),
+                   "file": str(self.state.judge(a.name) / "token")} for a in self.dispatched]
         return {"name": "login", "image": self.image, "command": ["python", "-m", "ergon.k8s_login"],
                 "env": [{"name": "CABAL_HOME", "value": str(self.state.cabal_home)},
-                        {"name": "CABAL_URL", "value": f"http://127.0.0.1:{self.s.cabal_port}"}],
+                        {"name": "CABAL_URL", "value": f"http://127.0.0.1:{self.s.cabal_port}"},
+                        *([{"name": "ERGON_JUDGES", "value": json.dumps(judges)}] if judges else [])],
                 "volumeMounts": [{"name": "data", "mountPath": str(DATA)}]}
 
     def config_data(self) -> dict[str, str]:
@@ -606,7 +696,10 @@ class Render:
         a [serve] table, serve.toml, the set file `ergon serve` reads."""
         data = {"identity.toml": self.identity(), "set.toml": fates_only(self.s.path.read_text())}
         if self.s.serve.declared:
-            archetypes = {a.name: n for a in self.s.agents for n in ("primus", "nemesis") if is_archetype(a, n)}
+            # serve only asks whether an agent is a wright. One that takes dispatches isn't, and its
+            # folder isn't in serve's pod, so the copy calls it a primus, which isn't one either.
+            archetypes = {a.name: "primus" for a in self.s.agents if takes_dispatch(a)}
+            archetypes |= {a.name: n for a in self.s.agents for n in ("primus", "nemesis") if is_archetype(a, n)}
             data["serve.toml"] = fates_only(self.s.path.read_text(), serve=True, archetypes=archetypes)
         return data
 
@@ -621,9 +714,7 @@ class Render:
         if self.github:
             # The agents repo is private: git asks gh for credentials, gh reads GH_TOKEN.
             env += [_secret_env("GH_TOKEN", self.github, "token"),
-                    {"name": "GIT_CONFIG_COUNT", "value": "1"},
-                    {"name": "GIT_CONFIG_KEY_0", "value": "credential.https://github.com.helper"},
-                    {"name": "GIT_CONFIG_VALUE_0", "value": "!gh auth git-credential"}]
+                    *({"name": k, "value": v} for k, v in dispatch.GIT_ASKS_GH.items())]
         cmd = (f"mkdir -p {self.state.root / 'workspaces'} && "
                "exec ergon fates /config/set.toml --bind-all")
         return {
@@ -765,15 +856,18 @@ class Render:
         `ergon serve` (GitHub, for PR state and heads), Prudence
         (GitHub, to post and read), every wright (GitHub, to clone and push), and every Claude
         Code seat (CLAUDE_HOSTS; Prudence and the wrights GitHub as well), each listed once.
-        proxy_of says which proxy each uses."""
+        For an agent that takes dispatches this is its daedalus; its runner has a proxy of its own
+        (runner_proxy). proxy_of says which proxy each uses."""
         return ["cabal", self.job, *([SERVE] if self.serve else []), *(a.name for a in self.chosen if a.fate == "prudence"),
-                *(a.name for a in self.chosen if not a.fate),
-                *(a.name for a in self.chosen if a.fate and a.fate != "prudence" and a.engine == "claude-code")]
+                *(a.name for a in self.chosen if not a.fate and a not in self.dispatched),
+                *(a.name for a in self.chosen if (a.fate and a.fate != "prudence" or a in self.dispatched)
+                  and a.engine == "claude-code")]
 
     def proxy_of(self, client: str) -> str:
         """The proxy whose allowlist is exactly what this client needs (PROXY_CLAUDE)."""
         a = next((a for a in self.chosen if a.name == client), None)
-        github = a is None or a.fate == "prudence" or not a.fate  # cabal, the render Job, serve
+        # cabal, the render Job, serve; Prudence; the wrights
+        github = a is None or a.fate == "prudence" or not a.fate and a not in self.dispatched
         claude = a is not None and a.engine == "claude-code"
         if client == "cabal":
             # The meter forwards a Claude Code seat's calls to the Claude API.
@@ -785,10 +879,13 @@ class Render:
         out: dict[str, list[str]] = {p: [] for p in (PROXY, PROXY_CLAUDE, PROXY_BOTH)}
         for c in self.proxy_clients():
             out[self.proxy_of(c)].append(c)
-        return {p: cs for p, cs in out.items() if cs}
+        return {p: cs for p, cs in out.items() if cs} | {runner_proxy(a.name): [a.name] for a in self.dispatched}
 
     def proxy_env(self, client: str) -> list[dict]:
-        url = f"http://{self.proxy_of(client)}.{self.ns}.svc.cluster.local:{PROXY_PORT}"
+        return self.proxy_vars(self.proxy_of(client))
+
+    def proxy_vars(self, proxy: str) -> list[dict]:
+        url = f"http://{proxy}.{self.ns}.svc.cluster.local:{PROXY_PORT}"
         no_proxy = ",".join([".svc", ".cluster.local", "localhost", "127.0.0.1",
                              *sorted({peer.split("/")[0] for g in self.gateways.values()
                                       for kind, peer, _ in g if kind == "ip"}),
@@ -834,6 +931,8 @@ class Render:
                 rules.append({"to": [_peer(kind, peer)], "ports": [{"port": port}]})
             if a.name in self.proxy_clients():
                 rules.append(to_proxy(a.name))
+            if a in self.dispatched:
+                rules.append({"to": [app(runner_proxy(a.name))], "ports": [{"port": PROXY_PORT}]})
             if a.fate in self.runner_seats and self.deploy.api_server:
                 host, _, port = self.deploy.api_server.rpartition(":")
                 rules.append({"to": [{"ipBlock": {"cidr": f"{host}/32"}}], "ports": [{"port": int(port)}]})
@@ -861,7 +960,11 @@ class Render:
     def allowed_domains(self, proxy: str = PROXY) -> list[str]:
         """What this proxy allows: for GitHub, [deploy] proxy_allow, and GitHub's SSH host when a
         wright that uses it pushes over SSH; for Claude, CLAUDE_HOSTS; PROXY_BOTH proxy_allow and
-        CLAUDE_HOSTS."""
+        CLAUDE_HOSTS; for a runner's own proxy, proxy_allow and the hosts its dispatch.yaml names."""
+        for a in self.dispatched:
+            if proxy == runner_proxy(a.name):
+                hosts = dispatch.load(Path(a.bundle), a.name).prepare.hosts
+                return list(dict.fromkeys([*self.deploy.proxy_allow, *hosts]))
         out: list[str] = []
         if proxy != PROXY_CLAUDE:
             out += self.deploy.proxy_allow
@@ -1088,6 +1191,100 @@ class Render:
              "spec": {"selector": {"app": a.name}, "ports": [{"name": "a2a", "port": a.port}]}},
             dep,
         ]
+
+    # --- an agent that takes dispatches ---------------------------------------------------------
+    def dispatched_seat(self, a: Agent) -> list[dict]:
+        """The runner and daedalus as two containers of one pod. They share the pod's loopback, where
+        daedalus listens, and nothing else but the mounts below: neither sees the other's
+        environment, processes or files. The runner comes second, so `kubectl exec` and the sign-in
+        in k8s_apply.py reach daedalus, as on every other seat."""
+        s, state = self.s, self.state
+        spec = dispatch.load(Path(a.bundle), a.name)
+        home, work, judge = state.home(a.name), state.work(a.name), state.judge(a.name)
+        store = state.store(spec.store.name) if spec.store else None
+        port = next(p for p in JUDGE_PORTS if p != a.port)
+        data, items = bundle_files(a)
+        config = store_config(s, a)
+        if config is not None:
+            data[STORE_CONFIG] = config
+        cm = f"{s.name}-bundle-{a.name}"
+
+        def mount(d: Path, ro: bool = False) -> dict:
+            return {"name": "data", "mountPath": str(d), "subPath": str(d.relative_to(DATA)), **({"readOnly": True} if ro else {})}
+        shared: list[dict] = [{"name": "bundle", "mountPath": BUNDLE_MOUNT, "readOnly": True}]
+        if store and spec.store:
+            shared.append(mount(store))
+            if config is not None:
+                # From the ConfigMap, read-only: neither container can change what a person wrote.
+                shared.append({"name": "store-config", "mountPath": str(store / spec.store.config),
+                               "subPath": STORE_CONFIG, "readOnly": True})
+        env = {e["name"]: e for e in self.seat_env(a)}
+        for name, value in {"ERGON_A2A_PORT": str(port), "ERGON_AUDIENCE": judge_audience(s.name, a.name),
+                            "ERGON_PYTHON": IMAGE_PYTHON, **({"ERGON_STORE": str(store)} if store else {})}.items():
+            env[name] = {"name": name, "value": value}
+        model = {"name": a.name, "image": self.image,
+                 "command": ["/bin/sh", "-c", f"cd {home} && exec daedalus run {BUNDLE_MOUNT}"], "env": list(env.values()),
+                 # On loopback, which a kubelet probe can't reach from outside the pod.
+                 "readinessProbe": {"exec": {"command": [IMAGE_PYTHON, "-c", "import socket; socket.create_connection("
+                                                         f"('{LOOPBACK}', {port}), 3)"]},
+                                    "periodSeconds": 10, "timeoutSeconds": 5},
+                 # The runner writes the workspaces and its scripts read them back with the GitHub
+                 # token at hand, so daedalus only reads them. Its answer is its reply and its store.
+                 "volumeMounts": [mount(home), mount(work, ro=True), *shared]}
+        # tini: the runner starts scripts, and what they leave behind needs a first process that reaps.
+        runner = {"name": "runner", "image": a.image or self.image,
+                  "command": ["/usr/bin/tini", "--", IMAGE_PYTHON, "-m", "ergon.runner", BUNDLE_MOUNT],
+                  "env": self.runner_env(a, spec, port), "ports": [{"containerPort": a.port}],
+                  # Through the runner to daedalus: it answers with the agent's card once both are up.
+                  "readinessProbe": {"httpGet": {"path": "/.well-known/agent-card.json", "port": a.port},
+                                     "periodSeconds": 5, "timeoutSeconds": 5},  # a scan keeps the CPU busy
+                  "volumeMounts": [mount(work), mount(judge, ro=True), *shared]}
+        dirs = [str(d) for d in (home, work, judge, store) if d]
+        scrub = ["sh", "-c", _SCRUB_START, "scrub", str(claude_dir(state, a.name)), *dirs]
+        init = {"name": "dirs", "image": self.image, "securityContext": _container_security(),
+                "command": scrub if a.engine == "claude-code" else ["mkdir", "-p", *dirs],
+                "volumeMounts": [{"name": "data", "mountPath": str(DATA)}]}
+        volumes: list[dict] = [{"name": "bundle", "configMap": {"name": cm, "items": items}}]
+        if config is not None:
+            volumes.append({"name": "store-config", "configMap": {"name": cm, "items": [{"key": STORE_CONFIG, "path": STORE_CONFIG}]}})
+        labels = {"app": a.name, SET_LABEL: s.name, SEAT_LABEL: a.name}
+        modes = json.dumps(items, sort_keys=True)
+        return [
+            {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+             "metadata": _meta(f"{a.name}-from-cabal", self.ns),
+             "spec": {"podSelector": {"matchLabels": {"app": a.name}}, "policyTypes": ["Ingress"],
+                      "ingress": [{"from": [{"podSelector": {"matchLabels": {"app": "cabal"}}}],
+                                   "ports": [{"port": a.port}]}]}},
+            {"apiVersion": "v1", "kind": "ConfigMap", "metadata": _meta(cm, self.ns), "data": data},
+            {"apiVersion": "v1", "kind": "Service", "metadata": _meta(a.name, self.ns),
+             "spec": {"selector": {"app": a.name}, "ports": [{"name": "a2a", "port": a.port}]}},
+            self.deployment(a.name, labels, model, volumes, init=[init], beside=[runner],
+                            annotations={CONFIG_HASH: config_hash({**data, "modes": modes}),
+                                         "kubectl.kubernetes.io/default-container": a.name}),
+        ]
+
+    def runner_env(self, a: Agent, spec: dispatch.Spec, judge_port: int) -> list[dict]:
+        """The runner's environment, as Suite.runner_env gives it under `ergon up`. Of the variables the
+        agent's scripts name, a rendered set has the GitHub token and what is set here."""
+        s = self.s
+        env = [{"name": n, "value": v} for n, v in {
+            "ERGON_SET": s.name, "ERGON_HOME": str(DATA), "ERGON_AGENT": a.name,
+            "ERGON_RUNNER_HOST": BIND_ALL, "ERGON_RUNNER_PORT": str(a.port),
+            "ERGON_JWKS_URL": f"{self.cabal_url}/.well-known/jwks.json", "ERGON_ISSUER": ISSUER,
+            "ERGON_AUDIENCE": agent_audience(s.name, a.name), "ERGON_WORK_DIR": str(self.state.work(a.name)),
+            "ERGON_JUDGE_URL": f"http://{LOOPBACK}:{judge_port}",
+            "ERGON_JUDGE_TOKEN_FILE": str(self.state.judge(a.name) / "token")}.items()]
+        asked = set(spec.prepare.env) | set(spec.collect.env)
+        if GITHUB_VAR in asked and self.github:
+            # dispatch.py gives a script the same; here it is for a command run by hand in the pod.
+            env += [_secret_env(GITHUB_VAR, self.github, "token"),
+                    *({"name": k, "value": v} for k, v in dispatch.GIT_ASKS_GH.items())]
+        elif GITHUB_VAR in asked:
+            log.warning("[[agent]] %s asks for %s, and this set has no GitHub token ([cabal] github_token_secret)",
+                        a.name, GITHUB_VAR)
+        if rest := sorted(asked - {e["name"] for e in env} - {GITHUB_VAR, "DOCKER_HOST"}):  # a pod has no Docker
+            log.warning("[[agent]] %s: a rendered set doesn't give its scripts %s", a.name, ", ".join(rest))
+        return env + self.proxy_vars(runner_proxy(a.name))
 
     def deployment(self, name: str, labels: dict, container: dict, volumes: list[dict],
                    service_account: str | None = None, init: list[dict] | None = None,
