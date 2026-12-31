@@ -237,6 +237,8 @@ def test_open_plans_are_listed_with_who_acts_next(world):
         {"position": 1, "title": "Parse", "state": "blocked", "who": "operator", "why": "which grammar?", "pr": "o/r#7",
          "failed_tries": 1}]}]
     assert "/work/plans/p0" not in [path for path, _ in cabal.calls]  # done before today
+    text, err = serve.call_tool(housed, github, "list_work", {})
+    assert not err and json.loads(text)["sets"][0]["plans"] == block["plans"]  # the tool shows what the page does
 
 
 def test_a_cabal_without_plans_is_no_error_but_a_failure_is_and_costs_nothing_else(world):

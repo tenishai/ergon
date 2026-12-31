@@ -18,6 +18,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 ### Fixed
 
 - The `-dev` image's pi uses minimatch 11.0.25, which fixes three ways a file pattern could use up CPU or memory.
+- Chat couldn't show plans: `list_work` left them out, though the Work page had them. It now returns each plan with who acts
+  next on every issue (issue 156).
 
 ## 0.6.0 (2026-12-29)
 

@@ -121,8 +121,8 @@ A plan is a goal split into issues. The primus writes it, the person approves it
 works through it over as many runs as it takes. Use one when the goal needs several pull requests, or when
 the person wants to read the breakdown before any code is written. For one change, `ergon run --brief` is enough.
 
-These commands run on the person's own machine, against their set file. Chat's ergon tools can't make, approve,
-run or list plans yet; the Work page (`ergon serve`) shows them. The setup helper's `propose_plan` in section 2 is
+These commands run on the person's own machine, against their set file. Chat's ergon tools can't make, approve
+or run plans; `list_work` and the Work page (`ergon serve`) show them. The setup helper's `propose_plan` in section 2 is
 something else: it proposes a change to the ergon install.
 
 1. **Write the goal file with the person.** It's a brief ([the format](07-ergon-run.md#the-brief)): the budget,
