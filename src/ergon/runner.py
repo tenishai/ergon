@@ -134,6 +134,10 @@ class Model:
         return got
 
     def card(self) -> bytes:
+        """The agent's card, once a dispatch could reach the model: a rendered set's pod isn't ready before
+        its token is there, so no scan is run for a model that can't be asked."""
+        if isinstance(self._token, Path):
+            self._token.read_text()
         with _open(self.url + CARD_PATH, timeout=5) as r:
             return r.read()
 

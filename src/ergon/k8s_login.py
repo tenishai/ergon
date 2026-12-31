@@ -110,7 +110,7 @@ class Keeper:
             if r.returncode == 0:
                 log("logged in with cabal's bootstrap code")
                 self.told = False
-                return RETRY_S
+                return 0.0 if self.judges else RETRY_S  # the runners wait for their tokens
             log(f"cabal refused its bootstrap code: {(r.stderr or r.stdout).strip()[-300:]}")
         elif not self.told:
             log("no working operator login yet; restarting cabal makes a new bootstrap code")

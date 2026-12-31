@@ -163,3 +163,12 @@ def test_a_failure_is_tried_again_soon_and_no_token_is_logged(judged, tmp_path, 
     judged.out = token(30 * DAY)
     assert judged.step(NOW) == kl.CHECK_S
     assert judged.out not in capsys.readouterr().err
+
+
+def test_a_first_login_is_followed_by_the_tokens_at_once(judged, tmp_path):
+    """The first dispatch after an install failed on a live cluster, a minute before its token was made."""
+    (judged.home / "token").unlink()
+    (judged.home / "bootstrap_code").write_text("GOOD")
+    assert judged.step(NOW) == 0
+    judged.step(NOW)
+    assert (tmp_path / "judge/looker/token").exists()

@@ -418,3 +418,11 @@ def test_a_token_file_is_read_again_for_each_dispatch(start, behind, tmp_path):
         file.write_text(t + "\n")
         send("/a2a/tasks", task(t))
     assert [auth for auth, _ in behind.asked] == ["Bearer first", "Bearer second"]
+
+
+def test_a_runner_isnt_ready_before_its_token_is_there(start, behind, tmp_path):
+    send, file = start(), tmp_path / "token"
+    send.runner.model = r.Model(behind.url, file)
+    assert send(r.CARD_PATH)[0] == 502
+    file.write_text("t")
+    assert send(r.CARD_PATH) == (200, {"name": "tester"})
