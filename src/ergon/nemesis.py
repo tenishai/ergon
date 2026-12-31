@@ -23,6 +23,7 @@ against the service that issued it.
 
 from __future__ import annotations
 
+import fcntl
 import fnmatch
 import hashlib
 import hmac
@@ -58,6 +59,9 @@ CAME_BACK = "Came back after being called fixed: "
 #: The path given to a secret in a commit message.
 NO_FILE = "(commit message)"
 SEVERITIES = ("critical", "high", "medium", "low", "unknown")
+#: SQL for the place in SEVERITIES of the worst one among findings `f`: the judge's where one was given, else the scanner's.
+_WORST = ("MIN(CASE COALESCE(NULLIF(f.judged, ''), f.severity) "
+          + " ".join(f"WHEN '{s}' THEN {i}" for i, s in enumerate(SEVERITIES)) + " END)")
 #: Pinned, so a scan changes when we change it. `[images]` in the config file overrides one.
 IMAGES = {
     "gitleaks": "zricethezav/gitleaks:v8.30.1",
@@ -370,7 +374,8 @@ class Store:
         return row["visibility"]
 
     def groups(self, *, verdicts: Iterable[str] = (), repo: str = "", limit: int = 0) -> list[dict[str, Any]]:
-        """Findings still present, one row per repo, tool, rule and file; worst first."""
+        """Findings still present, one row per repo, tool, rule and file, with the worst severity in
+        it; worst first. A group whose findings were decided differently has a row for each verdict."""
         where, args = ["f.present = 1"], []
         if verdicts := tuple(verdicts):
             where.append(f"f.verdict IN ({','.join('?' * len(verdicts))})")
@@ -378,17 +383,14 @@ class Store:
         if repo:
             where.append("f.repo = ?")
             args.append(repo)
-        # The judge's severity where one was given, else the scanner's.
-        rated = "COALESCE(NULLIF(f.judged, ''), f.severity)"
-        rank = " ".join(f"WHEN '{s}' THEN {i}" for i, s in enumerate(SEVERITIES))
         rows = self.db.execute(
-            f"SELECT f.grp, f.repo, f.tool, f.rule, {rated} AS severity, f.path, f.verdict, f.reason, f.decided_by, "
+            f"SELECT f.grp, f.repo, f.tool, f.rule, {_WORST} AS worst, f.path, f.verdict, f.reason, f.decided_by, "
             "MIN(f.line) AS line, MIN(f.title) AS title, MIN(f.first_seen) AS first_seen, COUNT(*) AS findings, "
             "SUM(f.unchecked) AS unchecked, "
             f"r.visibility FROM findings f LEFT JOIN repos r ON r.name = f.repo WHERE {' AND '.join(where)} "
-            "GROUP BY f.grp, f.verdict, f.reason, f.decided_by, " f"{rated} "
-            f"ORDER BY CASE {rated} {rank} END, f.repo, f.path, f.rule", args).fetchall()
-        out = [{**dict(r), "route": route(r["tool"], r["visibility"])} for r in rows]
+            "GROUP BY f.grp, f.verdict, f.reason, f.decided_by ORDER BY worst, f.repo, f.path, f.rule", args).fetchall()
+        out = [{**{k: r[k] for k in r.keys() if k != "worst"}, "severity": SEVERITIES[r["worst"]],
+                "route": route(r["tool"], r["visibility"])} for r in rows]
         return out[:limit] if limit else out
 
     def group(self, grp: str) -> list[dict[str, Any]]:
@@ -424,6 +426,13 @@ class Store:
         if not n:
             raise NemesisError(f"nothing in group {grp} is yours to decide: a person settled it, or it is gone")
         return n
+
+    def settled(self, since: str, repo: str = "") -> list[dict[str, str]]:
+        """The groups the agent has given a verdict since then: group, severity and verdict."""
+        rows = self.db.execute(f"SELECT grp, {_WORST} AS worst, verdict "
+                               "FROM findings f WHERE decided_by = 'nemesis' AND decided_at >= ? AND ? IN ('', repo) "
+                               "GROUP BY grp, verdict ORDER BY grp", (since, repo)).fetchall()
+        return [{"grp": r["grp"], "severity": SEVERITIES[r["worst"]], "verdict": r["verdict"]} for r in rows]
 
     def summary(self) -> dict[str, Any]:
         rows = self.db.execute("SELECT verdict, COUNT(*) AS n, COUNT(DISTINCT grp) AS g FROM findings "
@@ -477,6 +486,11 @@ def head(store: Store, repo: str) -> dict[str, str]:
             meta, path = row.split("\t", 1)
             out[path] = meta.split()[2]
     return out
+
+
+def commit(store: Store, repo: str) -> str:
+    """The commit of the current code, or "" for an empty repository."""
+    return _git(_clone(store, repo), "rev-parse", "-q", "--verify", "HEAD", ok=(0, 1)).strip()
 
 
 def judge(store: Store, grp: str, verdict: str, reason: str, severity: str = "", relied_on: Iterable[str] = ()) -> int:
@@ -539,10 +553,10 @@ def search(store: Store, repo: str, pattern: str, path: str = "") -> str:
 _SAFE_DIR = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*"}
 
 
-def argv(cfg: Config, tool: str, source: Path) -> list[str]:
-    """How to run a scanner over `source`, which it sees as /src in docker and at its real path
+def argv(cfg: Config, tool: str, source: Path, inside: str = "/src") -> list[str]:
+    """How to run a scanner over `source`, which it sees as `inside` in docker and at its real path
     when native. The secret scanners get no network in docker: nothing they find can leave."""
-    src = "/src" if cfg.runner == "docker" else str(source)
+    src = inside if cfg.runner == "docker" else str(source)
     args = {
         "gitleaks": ["git", src, "--log-opts=--all", "--no-banner", "--report-format", "json", "--report-path", "-"],
         "trufflehog": ["git", f"file://{src}", "--no-verification", "--no-update", "--json"],
@@ -555,7 +569,7 @@ def argv(cfg: Config, tool: str, source: Path) -> list[str]:
         return args if tool == "semgrep" else [tool, *args]
     net = ["--network", "none"] if tool in SECRET_TOOLS else []
     env = [x for k, v in _SAFE_DIR.items() for x in ("-e", f"{k}={v}")]
-    return ["docker", "run", "--rm", *net, *env, "-v", f"{source}:/src:ro", cfg.images[tool], *args]
+    return ["docker", "run", "--rm", *net, *env, "-v", f"{source}:{inside}:ro", cfg.images[tool], *args]
 
 
 #: Exit codes that mean the scan finished. gitleaks and osv-scanner use 1 for "found some";
@@ -563,10 +577,10 @@ def argv(cfg: Config, tool: str, source: Path) -> list[str]:
 _FINISHED = {"gitleaks": (0, 1), "trufflehog": (0,), "semgrep": (0,), "osv-scanner": (0, 1, 128)}
 
 
-def run_tool(cfg: Config, tool: str, source: Path, timeout: int) -> str:
+def run_tool(cfg: Config, tool: str, source: Path, timeout: int, inside: str = "/src") -> str:
     log.debug("running %s over %s", tool, source)
     try:
-        p = subprocess.run(argv(cfg, tool, source), capture_output=True, timeout=timeout,
+        p = subprocess.run(argv(cfg, tool, source, inside), capture_output=True, timeout=timeout,
                            env={**os.environ, **_SAFE_DIR})
     except FileNotFoundError as exc:
         raise NemesisError(f"{tool}: {exc.filename} is not installed") from None
@@ -674,8 +688,23 @@ def parse_osv(text: str, root: str) -> dict[str, list[Finding]]:
 
 # -- a scan -------------------------------------------------------------------------
 
-def discover(cfg: Config) -> list[tuple[str, str, bool]]:
-    """(owner/name, visibility, archived) of each repository to scan, from `gh`."""
+def covers(cfg: Config, repo: str) -> bool:
+    """Whether the config file asks for this repository. GitHub ignores the case of a name."""
+    low = repo.casefold()
+    asked = low.split("/")[0] == cfg.owner.casefold() if cfg.owner else low in {r.casefold() for r in cfg.repos}
+    return asked and not _excluded(cfg, repo)
+
+
+def _excluded(cfg: Config, repo: str) -> bool:
+    return any(fnmatch.fnmatchcase(repo.casefold(), x.casefold()) for x in cfg.exclude)
+
+
+def discover(cfg: Config, only: str = "") -> list[tuple[str, str, bool]]:
+    """(owner/name, visibility, archived) of each repository to scan, from `gh`; or of `only` one."""
+    if only:
+        if not covers(cfg, _check_repo(only)):
+            raise NemesisError(f"nemesis.toml doesn't cover {only}")
+        cfg = Config(repos=(only,))
     fields = "nameWithOwner,visibility,isArchived"
     cmds = ([["gh", "repo", "list", cfg.owner, "-L", "1000", "--json", fields]] if cfg.owner
             else [["gh", "repo", "view", r, "--json", fields] for r in cfg.repos])
@@ -703,12 +732,24 @@ def fetch(store: Store, repo: str, url: str = "") -> None:
         _git(clone, "checkout", "-q", "-f", "--detach", "refs/remotes/origin/HEAD", timeout=300)
 
 
-def scan(store: Store, cfg: Config, *, refresh: bool = True, full: bool = False, jobs: int = 4) -> tuple[int, list[str]]:
-    """Scan everything. (findings new since last time, what went wrong). One repository or
-    scanner failing doesn't stop the rest, and never marks its findings absent."""
+def scan(store: Store, cfg: Config, *, refresh: bool = True, full: bool = False, jobs: int = 4,
+         only: str = "") -> tuple[int, list[str]]:
+    """Scan everything, or `only` one repository. (findings new since last time, what went wrong).
+    One repository or scanner failing doesn't stop the rest, and never marks its findings absent.
+    One scan at a time: two would fetch into the same copies."""
+    with open(store.home / "scan.lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise NemesisError("another scan of this set is running") from None
+        return _scan(store, cfg, refresh, full, jobs, only)
+
+
+def _scan(store: Store, cfg: Config, refresh: bool, full: bool, jobs: int, only: str) -> tuple[int, list[str]]:
     if refresh:
-        store.set_repos(discover(cfg))
-    names = [r["name"] for r in store.repos() if not any(fnmatch.fnmatchcase(r["name"], x) for x in cfg.exclude)]
+        store.set_repos(discover(cfg, only))
+    names = [r["name"] for r in store.repos() if not _excluded(cfg, r["name"])
+             and (not only or r["name"].casefold() == only.casefold())]
     if not names:
         raise NemesisError("no repositories to scan")
     problems: list[str] = []
@@ -746,11 +787,15 @@ def scan(store: Store, cfg: Config, *, refresh: bool = True, full: bool = False,
             commits = set(_git(store.clones / name, "rev-list", "--all", timeout=300).split())
             new += store.record(name, tool, got, digest=digest, known=cfg.known, commits=commits)
     root = "/src" if cfg.runner == "docker" else str(store.clones)
+    # A finding's path starts with owner/name either way, which is how _split tells whose it is.
+    source, inside = (store.clones / names[0], f"/src/{names[0]}") if only else (store.clones, "/src")
     # Nobody runs or fixes an archived repository's code, but a key in its history still works.
     archived = {r["name"] for r in store.repos() if r["archived"]}
     for tool in CODE_TOOLS:
         # One run over every clone: these two load their rules or database each time they start.
-        got = attempt(run_tool, cfg, tool, store.clones, 3600)
+        if only and not ready:
+            break
+        got = attempt(run_tool, cfg, tool, source, 3600, inside)
         skipped: dict[str, set[str]] = {}
         if not isinstance(got, NemesisError):
             if tool == "semgrep":
