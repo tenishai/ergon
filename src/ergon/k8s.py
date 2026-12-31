@@ -1220,7 +1220,8 @@ class Render:
                   "command": ["/usr/bin/tini", "--", IMAGE_PYTHON, "-m", "ergon.runner", BUNDLE_MOUNT],
                   "env": self.runner_env(a, spec, port), "ports": [{"containerPort": a.port}],
                   # Through the runner to daedalus: it answers with the agent's card once both are up.
-                  "readinessProbe": {"httpGet": {"path": "/.well-known/agent-card.json", "port": a.port}, "periodSeconds": 5},
+                  "readinessProbe": {"httpGet": {"path": "/.well-known/agent-card.json", "port": a.port},
+                                     "periodSeconds": 5, "timeoutSeconds": 5},  # a scan keeps the CPU busy
                   "volumeMounts": [mount(work), mount(judge, ro=True), *shared]}
         dirs = [str(d) for d in (home, work, judge, store) if d]
         scrub = ["sh", "-c", _SCRUB_START, "scrub", str(claude_dir(state, a.name)), *dirs]

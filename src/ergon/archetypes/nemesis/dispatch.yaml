@@ -12,8 +12,8 @@ prepare:
   run: scripts/prepare
   timeout: 5400
   env: [GH_TOKEN, ERGON_SET, ERGON_HOME, DOCKER_HOST]
-  # semgrep's rules, and osv-scanner's copy of the vulnerability database.
-  hosts: [semgrep.dev, osv-vulnerabilities.storage.googleapis.com]
+  # semgrep's rules; osv-scanner's copy of the vulnerability database, and what a package itself installs.
+  hosts: [semgrep.dev, osv-vulnerabilities.storage.googleapis.com, api.deps.dev]
 judge: {timeout: 3600}
 collect: {run: scripts/collect, timeout: 60, env: [ERGON_SET, ERGON_HOME]}
 # Her config, repository copies and findings (StateDir.nemesis).
