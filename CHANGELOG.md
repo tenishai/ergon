@@ -15,6 +15,11 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
   a `dispatch.yaml` in its folder. `ergon dispatch <folder> --target ... --prepare-only` prepares its work for you to look at.
   It doesn't start the agent yet, and no agent ergon ships has the file yet.
 
+### Fixed
+
+- Chat couldn't show plans: `list_work` left them out, though the Work page had them. It now returns each plan with who acts
+  next on every issue (issue 156).
+
 ## 0.6.0 (2026-12-29)
 
 ### Added
