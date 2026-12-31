@@ -15,6 +15,8 @@ survives a cabal restart, shows in `cbl tasks --scheduled` and can be cancelled.
 start passes, the following one is handed over. Before dispatching, ergon reads cabal's
 scheduled list and skips a start that is already there, so `ergon restart` doesn't book
 the same start twice.
+
+An agent with a `dispatch.yaml` (issue 150) gets `target` and `options` in place of a message.
 """
 from __future__ import annotations
 
@@ -24,6 +26,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
+
+from .dispatch import METADATA_KEY
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +44,7 @@ class Schedule:
     message: str
     metadata: tuple[tuple[str, Any], ...] = ()
     notify: str | None = None  # an agent cabal tells when a booked task settles (issue 57)
+    records: tuple[tuple[str, dict[str, Any]], ...] = ()  # agent -> its dispatch record, for one with a target (issue 150)
 
 
 def _at(day: date, s: Schedule) -> datetime:
@@ -90,8 +95,11 @@ class Scheduler:
                 self.handed.add((s.name, agent, when))
                 continue
             args = ["dispatch", "--detach", "--not-before", when.isoformat()]
-            if s.metadata:
-                args += ["--metadata", json.dumps(dict(s.metadata))]
+            metadata = dict(s.metadata)
+            if record := dict(s.records).get(agent):
+                metadata[METADATA_KEY] = record
+            if metadata:
+                args += ["--metadata", json.dumps(metadata)]
             if s.notify:
                 args += ["--notify", s.notify]
             try:

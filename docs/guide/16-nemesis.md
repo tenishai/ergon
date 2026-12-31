@@ -10,10 +10,16 @@ The work is in two parts:
 2. **The `nemesis` agent** reads only findings with no verdict yet, and records one with a reason. It
    can also be asked to read a repository for one kind of flaw.
 
+She is started with a target and options, like every agent that takes dispatches
+([reference](../reference.md#starting-an-agent-ergon-dispatch)). That runs both parts: the scan first,
+and the agent only if there is something for her to judge.
+
 ```mermaid
 flowchart LR
-  R[your repositories] --> S[ergon nemesis scan]
+  G[schedule or ergon dispatch] --> S
+  R[your repositories] --> S[scan]
   S --> D[(findings.db)]
+  S -->|something to judge| N
   D <--> N[nemesis agent]
   P[a person] -->|ergon nemesis decide| D
   D --> L[ergon nemesis list]
@@ -51,11 +57,29 @@ engine = "claude-code"
 name = "nemesis"
 at = "05:00"
 agents = ["nemesis"]
-message = "Go through the new findings."
+target = "set:<set>"
 ```
 
-Run `ergon nemesis --set <set> scan` before the agent's first task, and from cron before each
-scheduled one: the schedule wakes the agent, it doesn't scan.
+To start her yourself, while the set is up:
+
+```sh
+ergon dispatch nemesis --set <set> --target set:<set>
+ergon dispatch nemesis --set <set> --target repo:acme/app --option look_for=missing-checks
+```
+
+`set:<set>` is every repository in `nemesis.toml`, and `repo:` is one of them. `full=true` reads unchanged
+history again. `look_for` also has her read the code for one kind of flaw that scanners miss:
+
+| `look_for` | What she looks for |
+|---|---|
+| `leaked-secrets` | a key, token or password that can reach a log, an error, a stored result or a process's arguments |
+| `missing-checks` | a route, tool or command that doesn't check who is asking |
+| `outside-input` | outside input that reaches a shell, a query, a file path, a template or another host unchecked |
+| `cross-site-requests` | a web page that can make a visitor's browser change something |
+
+The task's result lists the groups she settled, by id, severity and verdict, and what couldn't be scanned. What
+she wrote stays on this machine: the reasons in `list`, and her last reply in `~/.ergon/<set>/nemesis/last-reply.md`.
+Scanning gets 90 minutes and judging an hour.
 
 An archived repository is still checked for leaked keys, but not for risky code or packages, since
 nobody runs or fixes it.
@@ -64,7 +88,7 @@ nobody runs or fixes it.
 
 | Command | What it does |
 |---|---|
-| `scan` | Refresh and scan. `--no-fetch` uses the copies already there; `--full` reads unchanged history again. Exit 3 if any part couldn't be scanned; findings alone are exit 0 |
+| `scan` | Refresh and scan, without starting the agent. One scan of a set runs at a time. `--no-fetch` uses the copies already there; `--full` reads unchanged history again. Exit 3 if any part couldn't be scanned; findings alone are exit 0 |
 | `list` | Real and unsure findings, problems the agent reported that are due another look, and `fixed` ones a scanner found again. `--verdict`, `--repo` and `--json` narrow or change it |
 | `decide <group> <verdict> "<why>"` | Settle one yourself. The agent can't change it afterwards |
 | `summary` | Counts by verdict, and for each scanner the oldest of its repositories' last runs |

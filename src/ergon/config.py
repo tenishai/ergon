@@ -17,6 +17,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import dispatch
 from .fates import (BUILTIN, BUNDLE_ARCHETYPES, DEFAULT_REPO, EFFORTS, RUNNER_POD_CLIENT, SEATS, Fates, archetype_dir,
                     bundle_dir, valid_tag)
 from .schedule import DAYS, Schedule
@@ -338,9 +339,38 @@ def _serve_table(raw: dict) -> ServeConfig:
 
 def is_wright(agent: Agent) -> bool:
     """An agent that takes work: not a Fate seat (its tasks come from cabal's review runs), not
-    ergon's primus archetype (its work comes from `ergon run`) and not its nemesis archetype,
-    which changes no code. The one test for "a wright"."""
-    return not agent.fate and not any(is_archetype(agent, n) for n in ("primus", "nemesis"))
+    ergon's primus archetype (its work comes from `ergon run`), and not one that takes
+    dispatches or its nemesis archetype, which changes no code. The one test for "a wright"."""
+    return not (agent.fate or takes_dispatch(agent) or any(is_archetype(agent, n) for n in ("primus", "nemesis")))
+
+
+def takes_dispatch(agent: Agent) -> bool:
+    """Whether the agent is started with a target and options, through a runner (issue 150)."""
+    return dispatch.takes_dispatch(Path(agent.bundle))
+
+
+def runner_name(agent: str) -> str:
+    """The name of an agent's runner among the set's children."""
+    return f"{agent}-runner"
+
+
+def check_dispatched(agents: tuple[Agent, ...], cabal_waits: float) -> None:
+    """Each dispatch.yaml reads, and its steps fit in the time cabal waits for an answer."""
+    names = {a.name for a in agents}
+    for a in agents:
+        if not takes_dispatch(a):
+            continue
+        where = f"[[agent]] {a.name}"
+        if runner_name(a.name) in names:
+            raise ConfigError(f"{where}: its runner is called {runner_name(a.name)}, so no agent can be")
+        try:
+            spec = dispatch.load(Path(a.bundle), a.name)
+        except dispatch.Refused as e:
+            raise ConfigError(f"{where}: {e}") from None
+        longest = spec.prepare.timeout + spec.judge_timeout + spec.collect.timeout
+        if longest + 60 > cabal_waits:
+            raise ConfigError(f"{where}: its steps can take {longest}s, but cabal waits {cabal_waits:.0f}s; "
+                              f"set [cabal] dispatch_timeout_s to {longest + 60} or more")
 
 
 def is_archetype(agent: Agent, name: str) -> bool:
@@ -427,7 +457,23 @@ class Set:
 _HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
-def _schedules(raw: dict, base: Path, agents: set[str]) -> tuple[Schedule, ...]:
+def _records(table: dict, names: list[str], agents: dict[str, Agent], where: str) -> dict[str, dict]:
+    """The dispatch record for each agent of a [[schedule]] with a target (issue 150)."""
+    options = table.get("options", {})
+    if not isinstance(options, dict):
+        raise ConfigError(f"{where}: options must be a table")
+    out = {}
+    for name in names:
+        try:
+            spec = dispatch.load(Path(agents[name].bundle), name)
+            req = dispatch.request(spec, table["target"], options)
+            out[name] = dispatch.from_record(spec, req.record()).record()  # as its runner will read it
+        except dispatch.Refused as e:
+            raise ConfigError(f"{where}: {e}") from None
+    return out
+
+
+def _schedules(raw: dict, base: Path, agents: dict[str, Agent]) -> tuple[Schedule, ...]:
     from datetime import time
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -439,7 +485,8 @@ def _schedules(raw: dict, base: Path, agents: set[str]) -> tuple[Schedule, ...]:
         where = f"[[schedule]] #{i + 1}"
         if not isinstance(table, dict):
             raise ConfigError(f"{where} must be a table")
-        unknown = set(table) - {"name", "at", "days", "tz", "agents", "message", "message_file", "metadata", "notify"}
+        unknown = set(table) - {"name", "at", "days", "tz", "agents", "message", "message_file", "metadata", "notify",
+                                "target", "options"}
         if unknown:
             raise ConfigError(f"{where}: unknown key {min(unknown)!r}")
         name = _req(table, "name", where)
@@ -460,7 +507,7 @@ def _schedules(raw: dict, base: Path, agents: set[str]) -> tuple[Schedule, ...]:
         names = table.get("agents")
         if not isinstance(names, list) or not names or not all(isinstance(a, str) for a in names):
             raise ConfigError(f"{where}: agents must be a non-empty list of agent names")
-        missing = sorted(set(names) - agents)
+        missing = sorted(set(names) - set(agents))
         if missing:
             raise ConfigError(f"{where}: no [[agent]] named {missing[0]!r}")
         notify = _opt(table, "notify", where)
@@ -470,6 +517,16 @@ def _schedules(raw: dict, base: Path, agents: set[str]) -> tuple[Schedule, ...]:
         if notify is not None and notify not in agents:
             raise ConfigError(f"{where}: notify: no [[agent]] named {notify!r}")
         message, message_file = _opt(table, "message", where), _opt(table, "message_file", where)
+        records: dict[str, dict] = {}
+        if "target" in table:
+            if message is not None or message_file is not None:
+                raise ConfigError(f"{where}: give a target or a message, not both")
+            records = _records(table, names, agents, where)
+            message = f"dispatch: {table['target']}"  # for people; the runner reads the record
+        elif dispatched := [a for a in names if takes_dispatch(agents[a])]:
+            raise ConfigError(f"{where}: {dispatched[0]} takes a target, such as target = \"repo:owner/name\", not a message")
+        elif "options" in table:
+            raise ConfigError(f"{where}: options go with a target")
         if (message is None) == (message_file is None):
             raise ConfigError(f"{where}: give exactly one of message and message_file")
         if message_file is not None:
@@ -483,6 +540,8 @@ def _schedules(raw: dict, base: Path, agents: set[str]) -> tuple[Schedule, ...]:
         metadata = table.get("metadata", {})
         if not isinstance(metadata, dict):
             raise ConfigError(f"{where}: metadata must be a table")
+        if dispatch.METADATA_KEY in metadata:
+            raise ConfigError(f"{where}: metadata can't hold {dispatch.METADATA_KEY}; use target and options")
         try:
             json.dumps(metadata)
         except TypeError:
@@ -490,7 +549,8 @@ def _schedules(raw: dict, base: Path, agents: set[str]) -> tuple[Schedule, ...]:
                               "arrays, tables), not TOML dates or times") from None
         out.append(Schedule(name=name, at=time(int(m[1]), int(m[2])),
                             days=frozenset(DAYS.index(d.lower()) for d in days), tz=tz,
-                            agents=tuple(names), message=str(message), metadata=tuple(sorted(metadata.items())), notify=notify))
+                            agents=tuple(names), message=str(message), metadata=tuple(sorted(metadata.items())), notify=notify,
+                            records=tuple(records.items())))
     return tuple(out)
 
 
@@ -799,7 +859,7 @@ def load(path: str | Path, bind_all: bool = False) -> Set:
         limits=_limits(raw, name),
         fates=fates,
         deploy=_deploy(raw, name),
-        schedules=_schedules(raw, base, {a.name for a in agents}),
+        schedules=_schedules(raw, base, {a.name: a for a in agents}),
         run=_run_table(raw),
         serve=_serve_table(raw),
     )
@@ -809,6 +869,7 @@ def load(path: str | Path, bind_all: bool = False) -> Set:
         raise ConfigError(f"[[schedule]] needs [cabal] operator_token_ttl_s of at least {SCHEDULE_MIN_TTL_S} "
                           f"(8 days): a start can be a week away, and cabal refuses one after the login "
                           f"expires; got {s.operator_token_ttl_s}")
+    check_dispatched(s.agents, DEFAULT_DISPATCH_TIMEOUT_S if s.dispatch_timeout_s is None else s.dispatch_timeout_s)
     check_work_targets(s.serve.work_targets, s.agents)
     if cc_path and not s.has_claude_code:
         raise ConfigError(f"{path}: [claude_code] config is set but no agent has engine = \"claude-code\"")

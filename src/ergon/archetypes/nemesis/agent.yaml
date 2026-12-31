@@ -1,5 +1,5 @@
 # Nemesis, the security Fury: judges what the scanners found in whole repositories, after merge.
-# `ergon nemesis scan` does the scanning with no model (src/ergon/nemesis.py); she reads the
+# Her prepare script (dispatch.yaml) does the scanning with no model (src/ergon/nemesis.py); she reads the
 # findings with no verdict and records one. Her only tools are ergon.nemesis_mcp's: they look and
 # they record. She runs no command, reaches no network, posts nothing and changes no repository.
 #

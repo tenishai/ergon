@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import EX_CONFIG, fates, githooks, plans, work, worktrees
 from .childenv import child_env
-from .config import LOOPBACK, ConfigError, Set, bundle_spec, load, load_brief
+from .config import LOOPBACK, ConfigError, Set, bundle_spec, load, load_brief, runner_name
 from .schedule import Scheduler
 from .state import Holder, StateDir
 from .suite import DISPATCH_TIMEOUT_FILE, Suite, copy_claude_config, tool, uses_ledger
@@ -846,10 +846,15 @@ def cmd_logs(args) -> int:
 
 
 def cmd_cbl(args) -> int:
-    state = StateDir(args.set)
+    return exec_cbl(args.set, args.cbl_args)
+
+
+def exec_cbl(set_name: str, cbl_args: list[str]) -> int:
+    """Become cabal's CLI, talking to this set's cabal."""
+    state = StateDir(set_name)
     s_file = state.cabal_home / "identity.toml"
     if not s_file.exists():
-        print(f"ergon: {args.set} has never been up; no cabal to talk to", file=sys.stderr)
+        print(f"ergon: {set_name} has never been up; no cabal to talk to", file=sys.stderr)
         return EX_CONFIG
     port = next((line.split("=")[1].strip() for line in s_file.read_text().splitlines()
                  if line.startswith("port")), "7400")
@@ -858,7 +863,7 @@ def cmd_cbl(args) -> int:
     timeout = state.cabal_home / DISPATCH_TIMEOUT_FILE
     if timeout.exists() and "CABAL_DISPATCH_TIMEOUT_S" not in os.environ:
         env["CABAL_DISPATCH_TIMEOUT_S"] = timeout.read_text().strip()
-    os.execvpe(tool("cbl"), ["cbl", *args.cbl_args], env)
+    os.execvpe(tool("cbl"), ["cbl", *cbl_args], env)
     return 0
 
 
@@ -959,10 +964,34 @@ def cmd_nemesis(args: argparse.Namespace) -> int:
         return 1
 
 
-def cmd_dispatch(args: argparse.Namespace) -> int:
-    """`ergon dispatch --prepare-only` (dispatch.py). Prints one JSON line. Exit 0: prepared, and the
-    workspace is the caller's to remove; 3: nothing to judge; 1: prepare failed; 78: refused."""
+def send_dispatch(args: argparse.Namespace) -> int:
     from . import dispatch
+    set_name = args.set or os.environ.get("ERGON_SET", DEFAULT_SET)
+    # The runner's own command line names the agent's folder, whatever the set file calls the agent.
+    runner = next((h for h in StateDir(set_name).holders() if h.child == runner_name(args.agent)), None)
+    try:
+        if runner is None:
+            raise dispatch.Refused(f"no agent {args.agent!r} that takes dispatches is running in {set_name}; "
+                                   "start the set with `ergon up`, or give --prepare-only")
+        spec = dispatch.load(Path(runner.argv[-1]), args.agent)
+        record = dispatch.from_record(spec, dispatch.from_words(spec, args.target, args.option).record()).record()
+    except dispatch.Refused as e:
+        print(f"ergon: {e}", file=sys.stderr)
+        return EX_CONFIG
+    return exec_cbl(set_name, ["dispatch", "--detach", "--metadata", json.dumps({dispatch.METADATA_KEY: record}),
+                               "--", args.agent, f"dispatch: {record['target']}"])
+
+
+def cmd_dispatch(args: argparse.Namespace) -> int:
+    """`ergon dispatch` (dispatch.py): send an agent of a running set a target and options, through
+    cabal, which prints the task's id. With `--prepare-only`, only run the agent's prepare script here:
+    one JSON line and exit 0 when prepared (the workspace is the caller's to remove) or 3 when there is
+    nothing to judge; 1 when prepare failed. 78: refused, either way."""
+    from . import dispatch
+    if not args.prepare_only:
+        return send_dispatch(args)
+    if args.set:
+        os.environ["ERGON_SET"] = args.set  # for a script that asks which set it works for
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so the script is stopped and the workspace removed
     try:
         # A name is an agent ergon ships; anything with a slash is a folder.
@@ -1150,13 +1179,14 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("--set", default=os.environ.get("ERGON_SET", DEFAULT_SET))
     rp.add_argument("--apply", action="store_true", help="remove them; without it, only say what would happen")
     rp.set_defaults(func=cmd_reap)
-    di = sub.add_parser("dispatch", help="start any agent the same way: an agent, a target and options. For now it only "
-                                         "prepares the work and leaves it for you to look at")
-    di.add_argument("agent", help="an agent ergon ships, or a folder (with a slash in it) that has a dispatch.yaml")
+    di = sub.add_parser("dispatch", help="start any agent the same way: an agent, a target and options")
+    di.add_argument("agent", help="an agent of the running set; with --prepare-only, one ergon ships or a folder "
+                                  "(with a slash in it) that has a dispatch.yaml")
+    di.add_argument("--set", help="the set (default: $ERGON_SET, else the packaged set)")
     di.add_argument("--target", required=True, metavar="KIND:WHAT",
                     help="pr:owner/repo#1, commit:owner/repo@sha, repo:owner/repo, set:name or path:/dir")
     di.add_argument("--option", action="append", default=[], metavar="NAME=VALUE", help="repeat for more")
-    di.add_argument("--prepare-only", action="store_true", required=True,
+    di.add_argument("--prepare-only", action="store_true",
                     help="run the prepare script, start no agent, and print where the workspace and brief are")
     di.set_defaults(func=cmd_dispatch)
     ne = sub.add_parser("nemesis", help="scan whole repositories for security problems, and keep the verdicts")

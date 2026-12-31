@@ -12,7 +12,7 @@ never reads it, and agent.yaml says nothing about dispatch.
 
 `prepare` builds what the job needs and writes the brief; `collect` reads what the agent did and
 writes the result. Neither uses a model. Both run with one argument, a JSON file, and with the
-workspace as their working directory:
+workspace as their working directory. ERGON_PYTHON is an interpreter that can import ergon.
 
 - prepare gets `{v, agent, target, options, workspace}` and leaves `brief.md` in the workspace.
   Exit 0 means there is something to judge, 3 that there isn't, anything else that it failed.
@@ -30,15 +30,17 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import threading
 import time
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from .childenv import NEVER, child_env
-from .supervisor import stop_group
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +48,12 @@ VERSION = 1
 FILE = "dispatch.yaml"
 #: The task metadata key a dispatch travels under. cabal passes on keys that aren't `cabal_*`.
 METADATA_KEY = "ergon_dispatch"
+#: The key the result comes back under.
+RESULT_KEY = "ergon_result"
+WORKSPACE_PREFIX = "ergon-work-"
+#: Shorter than the supervisor's own grace, so a runner told to stop can stop its script first.
+SCRIPT_GRACE_S = 5.0
+_POLL_S = 0.2
 NOTHING_TO_JUDGE = 3
 MAX_TIMEOUT_S = 24 * 3600
 
@@ -72,6 +80,10 @@ class Refused(Exception):
 
 class StepFailed(Exception):
     """A script failed, ran out of time or left something unusable."""
+
+
+class Canceled(Exception):
+    """Whoever asked for the dispatch, or a shutdown, stopped it."""
 
 
 # -- dispatch.yaml ---------------------------------------------------------------------
@@ -191,6 +203,10 @@ def _script(folder: Path, raw: Any, where: str) -> Script:
     return Script(path, _timeout(t["timeout"], where), tuple(env))
 
 
+def takes_dispatch(folder: Path) -> bool:
+    return (folder / FILE).is_file()
+
+
 def load(folder: Path, agent: str = "") -> Spec:
     """The dispatch.yaml in an agent's folder. `agent` is its name, by default the folder's."""
     import yaml
@@ -275,10 +291,12 @@ def from_record(spec: Spec, raw: Any) -> Request:
 
 # -- the two scripts -------------------------------------------------------------------
 
-def _run(script: Script, arg: dict[str, Any], workspace: Path) -> int:
+def _run(script: Script, arg: dict[str, Any], workspace: Path, stop: threading.Event | None = None) -> int:
     """Run one script to its end and return its exit code. Its output goes to our stderr. Nothing it
-    started outlives it, whether it finished, ran out of time or we were interrupted."""
-    env = child_env((), {k: os.environ[k] for k in script.env if k in os.environ})
+    started outlives it, whether it finished, ran out of time, or `stop` was set (Canceled)."""
+    from .supervisor import stop_group  # here, because the supervisor reads the set file and that reads us
+    env = child_env((), {**{k: os.environ[k] for k in script.env if k in os.environ}, "ERGON_PYTHON": sys.executable})
+    stop = stop or threading.Event()
     with tempfile.TemporaryDirectory(prefix="ergon-dispatch-") as tmp:
         given = Path(tmp) / "request.json"
         given.write_text(json.dumps(arg), encoding="utf-8")
@@ -287,12 +305,16 @@ def _run(script: Script, arg: dict[str, Any], workspace: Path) -> int:
                                     stdout=2, start_new_session=True)
         except OSError as e:
             raise StepFailed(f"{script.path.name} couldn't start: {e}") from None
+        deadline = time.monotonic() + script.timeout
         try:
-            return proc.wait(timeout=script.timeout)
-        except subprocess.TimeoutExpired:
-            raise StepFailed(f"{script.path.name} ran out of time ({script.timeout}s)") from None
+            while (code := proc.poll()) is None:
+                if stop.wait(_POLL_S):
+                    raise Canceled(script.path.name)
+                if time.monotonic() >= deadline:
+                    raise StepFailed(f"{script.path.name} ran out of time ({script.timeout}s)")
+            return code
         finally:
-            if not stop_group(proc.pid, proc.pid):
+            if not stop_group(proc.pid, proc.pid, SCRIPT_GRACE_S):
                 log.error("%s: something it started is still running (group %d)", script.path.name, proc.pid)
 
 
@@ -302,7 +324,7 @@ def _given(req: Request, workspace: Path) -> dict[str, Any]:
 
 def make_workspace(parent: Path | None = None) -> Path:
     """A new empty folder only this user can read. The caller removes it (`remove_workspace`)."""
-    return Path(tempfile.mkdtemp(prefix="ergon-work-", dir=parent)).resolve()
+    return Path(tempfile.mkdtemp(prefix=WORKSPACE_PREFIX, dir=parent)).resolve()
 
 
 def remove_workspace(workspace: Path) -> None:
@@ -319,9 +341,9 @@ def remove_workspace(workspace: Path) -> None:
         log.error("couldn't remove the workspace %s: %s", workspace, e)
 
 
-def prepare(spec: Spec, req: Request, workspace: Path) -> str | None:
+def prepare(spec: Spec, req: Request, workspace: Path, stop: threading.Event | None = None) -> str | None:
     """Run the agent's prepare script. Returns the brief, or None when there is nothing to judge."""
-    code = _run(spec.prepare, _given(req, workspace), workspace)
+    code = _run(spec.prepare, _given(req, workspace), workspace, stop)
     if code == NOTHING_TO_JUDGE:
         return None
     if code != 0:
@@ -362,6 +384,16 @@ class Result:
                 "verdict": self.verdict, "findings": [dict(f) for f in self.findings], "evidence": list(self.evidence),
                 "not_checked": list(self.not_checked), "seconds": dict(self.seconds)}
 
+    def summary(self) -> str:
+        """The result for a person, in a few lines."""
+        counts = Counter(f"{f['severity']} {f['status']}" for f in self.findings)
+        head = f"{self.agent}, {self.target or 'no target'}: {self.outcome.replace('_', ' ')}"
+        if self.verdict:
+            head += f", {self.verdict}"
+        if counts:
+            head += f". {len(self.findings)} findings: " + ", ".join(f"{n} {what}" for what, n in counts.most_common())
+        return "\n".join([head, *(f"Not checked: {x}" for x in self.not_checked), *(f"See: {x}" for x in self.evidence)])
+
 
 def _lines(value: Any, where: str) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
@@ -390,7 +422,8 @@ def read_result(req: Request, outcome: str, raw: Any, seconds: Mapping[str, int]
                   tuple(findings), _lines(t.get("evidence", []), "result: evidence"), dict(seconds or {}))
 
 
-def collect(spec: Spec, req: Request, workspace: Path, reply: str | None, seconds: Mapping[str, int] | None = None) -> Result:
+def collect(spec: Spec, req: Request, workspace: Path, reply: str | None, seconds: Mapping[str, int] | None = None,
+            stop: threading.Event | None = None) -> Result:
     """Run the agent's collect script and read what it wrote. `reply` is what the agent said, or None
     when there was nothing to judge; the script still runs then, to say what prepare couldn't check."""
     outcome, started = "nothing_to_judge" if reply is None else "done", time.monotonic()
@@ -400,7 +433,7 @@ def collect(spec: Spec, req: Request, workspace: Path, reply: str | None, second
         if reply is not None:
             said.write_text(reply, encoding="utf-8")
         code = _run(spec.collect, {**_given(req, workspace), "outcome": outcome, "reply": str(said) if reply is not None else "",
-                                   "out": str(out)}, workspace)
+                                   "out": str(out)}, workspace, stop)
         if code != 0:
             raise StepFailed(f"{spec.collect.path.name} failed ({code})")
         try:

@@ -2,12 +2,13 @@
 import dataclasses
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 import yaml
 
 from ergon import nemesis as n
-from ergon import nemesis_mcp
+from ergon import nemesis_dispatch, nemesis_mcp
 from ergon.cli import main
 from ergon.fates import archetype_dir
 from ergon.state import StateDir
@@ -215,7 +216,7 @@ def test_a_scanner_that_fails_marks_nothing_absent(store, clone, monkeypatch):
     store.record("acme/priv", "semgrep", [finding()])
     store.record("acme/priv", "gitleaks", [finding()], digest="old")
 
-    def broken(cfg, tool, source, timeout):
+    def broken(cfg, tool, *_):
         if tool in ("semgrep", "gitleaks"):
             raise n.NemesisError("exited 2")
         return ""
@@ -228,7 +229,7 @@ def test_a_scanner_that_fails_marks_nothing_absent(store, clone, monkeypatch):
 def test_history_that_has_not_changed_is_not_read_again(store, clone, monkeypatch):
     git(clone, "update-ref", "refs/remotes/origin/main", "HEAD")
     ran = []
-    monkeypatch.setattr(n, "run_tool", lambda cfg, tool, source, timeout: ran.append(tool) or
+    monkeypatch.setattr(n, "run_tool", lambda cfg, tool, source, timeout, inside="/src": ran.append(tool) or
                         ('{"results": []}' if tool == "semgrep" else ""))
     cfg = config(store, 'repos = ["acme/priv"]\nexclude = ["acme/pub"]\n')
     assert n.scan(store, cfg, refresh=False) == (0, [])
@@ -241,7 +242,7 @@ def test_history_that_has_not_changed_is_not_read_again(store, clone, monkeypatc
 def test_an_archived_repository_is_checked_only_for_secrets(store, clone, monkeypatch):
     git(clone, "update-ref", "refs/remotes/origin/main", "HEAD")
     store.set_repos([("acme/priv", "PRIVATE", True)])
-    monkeypatch.setattr(n, "run_tool", lambda cfg, tool, source, timeout: "")
+    monkeypatch.setattr(n, "run_tool", lambda cfg, tool, source, timeout, inside="/src": "")
     monkeypatch.setattr(n, "parse_gitleaks", lambda text, key: [finding(rule="key")])
     monkeypatch.setattr(n, "parse_semgrep", lambda *a: ({"acme/priv": [finding(rule="code")]}, 0))
     n.scan(store, config(store, 'repos = ["acme/priv"]\nexclude = ["acme/pub"]\n'), refresh=False)
@@ -426,7 +427,7 @@ def test_a_scan_reopens_and_notes_what_semgrep_skipped(store, clone, monkeypatch
     commit(clone, app="import os\neval(os.environ['X'])\n")
     root = str(store.clones)
     report = json.dumps({"results": [], "errors": [{"path": f"{root}/acme/priv/app.py"}, {"message": "no path"}]})
-    monkeypatch.setattr(n, "run_tool", lambda cfg, tool, source, timeout: report if tool == "semgrep" else "")
+    monkeypatch.setattr(n, "run_tool", lambda cfg, tool, source, timeout, inside="/src": report if tool == "semgrep" else "")
     n.scan(store, config(store), refresh=False)
     (g,) = store.groups()
     assert (g["verdict"], g["unchecked"]) == ("new", 1)
@@ -509,7 +510,7 @@ def test_render_refuses_her(tmp_path, monkeypatch):
     from ergon.config import ConfigError, load
     from ergon.k8s import seats
     s = load(nemesis_set(tmp_path, monkeypatch))
-    with pytest.raises(ConfigError, match="can't run the nemesis archetype"):
+    with pytest.raises(ConfigError, match="takes dispatches yet .nemesis."):
         seats(s, "all")
     assert seats(s, "fates") == []
 
@@ -552,3 +553,117 @@ def test_the_list_still_shows_a_problem_she_is_due_to_look_at_again(tmp_path, mo
     assert main(["nemesis", "--set", "s", "list"]) == 0
     out = capsys.readouterr().out
     assert "app.py" in out and "Reopened" in out and "new.py" not in out
+
+
+# -- one repository, and her two dispatch scripts
+
+def test_one_repositorys_scan_looks_only_there(store, clone, monkeypatch):
+    cfg, seen = config(store, 'owner = "acme"\nexclude = ["acme/old"]\nrunner = "docker"\n'), []
+    monkeypatch.setattr(n, "run_tool", lambda cfg, tool, source, timeout, inside="/src": seen.append((tool, source, inside)) or "")
+    store.set_repos([("acme/other", "PRIVATE", False)])
+    store.record("acme/other", "osv-scanner", [finding()])
+    n.scan(store, cfg, refresh=False, only="ACME/priv")
+    assert {s for _, s, _ in seen} == {clone} and dict((t, i) for t, _, i in seen)["semgrep"] == "/src/acme/priv"
+    assert [r["repo"] for r in store.groups()] == ["acme/other"]
+    assert f"{clone}:/src/acme/priv:ro" in n.argv(cfg, "semgrep", clone, "/src/acme/priv")
+    for name, asked in [("Acme/priv", True), ("acme/old", False), ("other/priv", False)]:
+        assert n.covers(cfg, name) is asked
+    with pytest.raises(n.NemesisError, match="doesn't cover other/priv"):
+        n.discover(cfg, "other/priv")
+
+
+def test_a_group_with_several_severities_is_listed_once_at_the_worst(store):
+    store.record("acme/priv", "osv-scanner", [finding(identity=str(i), severity=s) for i, s in enumerate(["medium", "high", "low"])])
+    [row] = store.groups()
+    assert (row["severity"], row["findings"]) == ("high", 3) and "worst" not in row
+    store.decide(row["grp"], "false_alarm", "the vulnerable part isn't used", "nemesis")
+    assert store.settled("") == [{"grp": row["grp"], "severity": "high", "verdict": "false_alarm"}]
+    store.decide(row["grp"], "real", "the vulnerable part is used", "nemesis", "low")
+    assert [r["severity"] for r in store.groups()] == ["low"]
+
+
+def test_an_excluded_repository_is_left_out_however_it_is_written(store, clone, monkeypatch):
+    monkeypatch.setattr(n, "run_tool", lambda *_: "")
+    with pytest.raises(n.NemesisError, match="no repositories"):
+        n.scan(store, config(store, 'owner = "acme"\nexclude = ["Acme/*"]\n'), refresh=False)
+
+
+def test_two_scans_at_once_are_refused(store, clone, monkeypatch):
+    cfg = config(store)
+
+    def second(*_):
+        with pytest.raises(n.NemesisError, match="another scan"):
+            n.scan(store, cfg, refresh=False)
+        return ""
+    monkeypatch.setattr(n, "run_tool", second)
+    n.scan(store, cfg, refresh=False)
+    assert store.scanned("acme/priv", "gitleaks")
+
+
+@pytest.fixture
+def scripts(store, clone, tmp_path, monkeypatch):
+    """prepare and collect over a set whose scan finds `found`. (run(step, target, reply, **options), found)"""
+    home = tmp_path / "ergon/s"
+    home.mkdir(parents=True)
+    store.home.rename(home / "nemesis")
+    monkeypatch.setenv("ERGON_HOME", str(home.parent))
+    monkeypatch.setenv("ERGON_SET", "s")
+    work, found = tmp_path / "work", []
+    work.mkdir()
+    monkeypatch.chdir(work)
+    config(n.Store(home / "nemesis"))
+    monkeypatch.setattr(n, "missing_tools", lambda cfg: [])
+
+    def scan(store, cfg, *, full, only):
+        store.record("acme/priv", "semgrep", found)
+        return len(found), ["acme/priv: gitleaks: took too long"]
+    monkeypatch.setattr(n, "scan", scan)
+
+    def run(step, target="set:s", reply="", full=False, look_for="nothing"):
+        (work / "reply.md").write_text(reply)
+        (work / "in.json").write_text(json.dumps({
+            "target": target, "options": {"full": full, "look_for": look_for}, "out": "out.json",
+            "reply": "reply.md" if reply else ""}))
+        return nemesis_dispatch.main([step, "in.json"])
+    return run, found
+
+
+def out():
+    return json.loads(Path("out.json").read_text())
+
+
+def test_nothing_new_wakes_nobody_and_still_says_what_was_missed(scripts):
+    run, _ = scripts
+    assert run("prepare") == 3 and not Path("brief.md").exists()
+    assert run("collect") == 0
+    assert out()["not_checked"] == ["acme/priv: gitleaks: took too long"] and out()["findings"] == []
+
+
+def test_a_run_reports_ids_and_verdicts_and_never_what_she_wrote(scripts, tmp_path):
+    run, found = scripts
+    found += [finding(path="a.py"), finding(path="b.py")]
+    assert run("prepare", "repo:ACME/priv") == 0
+    assert "2 groups" in Path("brief.md").read_text() and '"acme/priv"' in Path("brief.md").read_text()
+    store = n.Store(tmp_path / "ergon/s/nemesis")
+    grp = store.groups()[0]["grp"]
+    store.decide(grp, "real", "anyone can send this request", "nemesis", "critical")
+    assert run("collect", "repo:acme/priv", reply="anyone can send this request") == 0
+    got = out()
+    assert got["findings"] == [{"id": grp, "severity": "critical", "status": "real"}] and len(got["commit"]) == 40
+    assert "1 groups still have no verdict" in got["not_checked"] and "anyone can" not in json.dumps(got)
+    saved = store.home / "last-reply.md"
+    assert saved.read_text() == "anyone can send this request" and saved.stat().st_mode & 0o777 == 0o600
+
+
+def test_a_flaw_to_look_for_wakes_her_with_nothing_new(scripts):
+    run, _ = scripts
+    assert run("prepare", "repo:acme/priv", look_for="missing-checks") == 0
+    assert Path("brief.md").read_text().startswith("Read the repository acme/priv for one kind of flaw.")
+    raw = yaml.safe_load((archetype_dir("nemesis") / "dispatch.yaml").read_text())
+    assert raw["options"]["look_for"]["choices"] == ["nothing", *nemesis_dispatch.LOOK_FOR]
+
+
+def test_another_sets_findings_are_refused(scripts, capsys):
+    run, _ = scripts
+    assert run("prepare", "set:other") == 1
+    assert "set s, not other" in capsys.readouterr().err

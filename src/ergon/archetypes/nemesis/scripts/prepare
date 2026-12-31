@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "$ERGON_PYTHON" -m ergon.nemesis_dispatch prepare "$1"
