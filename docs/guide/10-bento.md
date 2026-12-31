@@ -45,6 +45,6 @@ To put the reviewers in by hand instead, on your Claude login, follow
 ## Known limits
 
 From bento's `SECURITY.md`: the container is `--privileged`, so root inside is root on the host.
-Without `ROOM_URL` anyone who reaches the port is kobo's admin; with it, the default password is
-`k0b0`. OpenBao's unseal key sits in the same volume as the data. bento is for a machine and network
+Without `ROOM_URL` anyone who reaches the port is kobo's admin. With it, bento won't start until you
+set `ADMIN_PASSWORD` to a password of your own. OpenBao's unseal key sits in the same volume as the data. bento is for a machine and network
 you trust.
