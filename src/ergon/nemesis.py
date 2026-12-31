@@ -691,7 +691,11 @@ def covers(cfg: Config, repo: str) -> bool:
     """Whether the config file asks for this repository. GitHub ignores the case of a name."""
     low = repo.casefold()
     asked = low.split("/")[0] == cfg.owner.casefold() if cfg.owner else low in {r.casefold() for r in cfg.repos}
-    return asked and not any(fnmatch.fnmatchcase(low, x.casefold()) for x in cfg.exclude)
+    return asked and not _excluded(cfg, repo)
+
+
+def _excluded(cfg: Config, repo: str) -> bool:
+    return any(fnmatch.fnmatchcase(repo.casefold(), x.casefold()) for x in cfg.exclude)
 
 
 def discover(cfg: Config, only: str = "") -> list[tuple[str, str, bool]]:
@@ -743,7 +747,7 @@ def scan(store: Store, cfg: Config, *, refresh: bool = True, full: bool = False,
 def _scan(store: Store, cfg: Config, refresh: bool, full: bool, jobs: int, only: str) -> tuple[int, list[str]]:
     if refresh:
         store.set_repos(discover(cfg, only))
-    names = [r["name"] for r in store.repos() if not any(fnmatch.fnmatchcase(r["name"], x) for x in cfg.exclude)
+    names = [r["name"] for r in store.repos() if not _excluded(cfg, r["name"])
              and (not only or r["name"].casefold() == only.casefold())]
     if not names:
         raise NemesisError("no repositories to scan")

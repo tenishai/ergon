@@ -31,7 +31,8 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -198,6 +199,8 @@ class Runner:
         self._lock = threading.Lock()
         self._works: dict[str, Work] = {}
         self._closing = False
+        self._answering = 0
+        self._answered = threading.Condition(self._lock)
         work_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         for left in work_dir.glob(dispatch.WORKSPACE_PREFIX + "*"):
             log.warning("removing %s, left by a run that was cut off", left)
@@ -298,17 +301,27 @@ class Runner:
         # It may have finished as it was told to stop; then this says so, and its result stands.
         return 200, {"kind": "task", "id": task_id, "contextId": task_id, "status": {"state": work.state}, "metadata": {}}
 
+    @contextmanager
+    def answering(self) -> Iterator[None]:
+        """Around a request until its answer is sent, so close() doesn't cut the answer off."""
+        with self._answered:
+            self._answering += 1
+        try:
+            yield
+        finally:
+            with self._answered:
+                self._answering -= 1
+                self._answered.notify_all()
+
     def close(self) -> None:
-        """Stop everything and wait for it."""
-        with self._lock:
+        """Stop everything, and wait until every caller has its answer."""
+        with self._answered:
             self._closing = True
-            works = list(self._works.values())
-        for w in works:
-            w.stop.set()
-        deadline = time.monotonic() + CLOSE_S
-        for w in works:
-            if not w.done.wait(max(0.0, deadline - time.monotonic())):
-                log.error("task %s hadn't stopped after %.0fs", w.task_id, CLOSE_S)
+            for w in self._works.values():
+                w.stop.set()
+            if not self._answered.wait_for(lambda: not self._answering, CLOSE_S):
+                log.error("%d requests had no answer after %.0fs; still working: %s", self._answering, CLOSE_S,
+                          ", ".join(self._works) or "none")
 
 
 def serve(runner: Runner, keys: Keys, port: int) -> ThreadingHTTPServer:
@@ -356,10 +369,12 @@ def serve(runner: Runner, keys: Keys, port: int) -> ThreadingHTTPServer:
             except (ValueError, TimeoutError):
                 return self._json(400, {"error": "the body isn't JSON"})
             if self.path == TASKS_PATH:
-                return self._json(*self._take(task, sub))
+                with runner.answering():
+                    return self._json(*self._take(task, sub))
             head, _, tail = self.path.rpartition("/")
             if tail == "cancel" and head.startswith(TASKS_PATH + "/"):
-                return self._json(*runner.cancel(head.removeprefix(TASKS_PATH + "/"), sub))
+                with runner.answering():
+                    return self._json(*runner.cancel(head.removeprefix(TASKS_PATH + "/"), sub))
             self._json(404, {"error": "not found"})
 
         def _take(self, task: Any, sub: str) -> tuple[int, dict[str, Any]]:

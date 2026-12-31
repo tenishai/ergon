@@ -302,15 +302,11 @@ def test_the_process_cleans_up_after_a_crash_and_when_it_is_stopped(agent, behin
         req = urllib.request.Request(f"http://127.0.0.1:{port}/a2a/tasks", json.dumps(task()).encode(),
                                      {"Authorization": f"Bearer {token()}"})
 
-        def ask():
-            try:
-                r._open(req, timeout=30).read()
-            except OSError:
-                pass
-        background(ask)
+        answer = background(lambda: json.load(r._open(req, timeout=30)))
         until(lambda: pid.exists() and pid.read_text(), 20)
         p.send_signal(signal.SIGTERM)
         assert p.wait(timeout=10) == 0  # before the supervisor would kill it
+        assert answer()["status"]["state"] == "canceled"
     finally:
         p.kill()
     assert gone(int(pid.read_text())) and not list((tmp_path / "work").iterdir())

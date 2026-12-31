@@ -572,6 +572,12 @@ def test_one_repositorys_scan_looks_only_there(store, clone, monkeypatch):
         n.discover(cfg, "other/priv")
 
 
+def test_an_excluded_repository_is_left_out_however_it_is_written(store, clone, monkeypatch):
+    monkeypatch.setattr(n, "run_tool", lambda *_: "")
+    with pytest.raises(n.NemesisError, match="no repositories"):
+        n.scan(store, config(store, 'owner = "acme"\nexclude = ["Acme/*"]\n'), refresh=False)
+
+
 def test_two_scans_at_once_are_refused(store, clone, monkeypatch):
     cfg = config(store)
 

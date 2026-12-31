@@ -72,7 +72,7 @@ history again. `look_for` also has her read the code for one kind of flaw that s
 
 | `look_for` | What she looks for |
 |---|---|
-| `leaked-secrets` | a key or password that can reach a log, an error or a stored result |
+| `leaked-secrets` | a key, token or password that can reach a log, an error, a stored result or a process's arguments |
 | `missing-checks` | a route, tool or command that doesn't check who is asking |
 | `outside-input` | outside input that reaches a shell, a query, a file path, a template or another host unchecked |
 | `cross-site-requests` | a web page that can make a visitor's browser change something |
