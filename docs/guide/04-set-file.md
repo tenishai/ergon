@@ -137,8 +137,9 @@ A dir holding a login file is refused, and so is `config` when no agent has `eng
 ### `[[schedule]]`
 
 `name`, `at = "HH:MM"`, `days` (default every day), `tz` (IANA, default the machine's), `agents`,
-`message` or `message_file`, optional `metadata` table, optional `notify = "<agent>"`. See
-[03](03-using-ergon.md#scheduled-work).
+`message` or `message_file`, optional `metadata` table, optional `notify = "<agent>"`. For an agent
+that takes dispatches, such as Nemesis, give `target` and optional `options` in place of the message
+([reference](../reference.md#starting-an-agent-ergon-dispatch)). See [03](03-using-ergon.md#scheduled-work).
 
 ### `[limits]`
 
