@@ -8,7 +8,8 @@
 # owns /data; has ergon, claude, gh, git, kubectl and the fates command; embeds with the baked model
 # and downloads off; refuses `up` with no
 # FATES_REPOS (exit 2); and writes a set file that ergon itself accepts. Exits non-zero, with an ::error:: line, on the
-# first check that fails. A wright image (built with WRIGHT_TOOLCHAINS) must also run pi and
+# first check that fails. A scan image (built with SCANNERS) must run its four scanners, and no other image may have them.
+# A wright image (built with WRIGHT_TOOLCHAINS) must also run pi and
 # node, have no npm, have daedalus's pi engine, and pass a check for each pack it lists; a Fates image must have no pi or node.
 set -euo pipefail
 
@@ -51,6 +52,12 @@ if packs="$(sh_in 'cat /opt/ergon-image/toolchains/installed 2>/dev/null')" && [
   echo "wright image: pi, node and $(echo $packs | tr ' ' ',')"
 else
   sh_in '! command -v pi >/dev/null && ! command -v node >/dev/null' || fail "the Fates image has pi or node"
+fi
+
+if [ "$(sh_in 'command -v gitleaks trufflehog osv-scanner semgrep | wc -l')" -gt 0 ]; then
+  sh_in 'gitleaks version && trufflehog --version && osv-scanner --version && semgrep --version' >/dev/null 2>&1 \
+    || fail "a scanner is missing or doesn't run"
+  echo "scan image: gitleaks, trufflehog, osv-scanner, semgrep"
 fi
 
 sh_in 'python -c "from techne.core.embeddings import _get_embedding_model; list(_get_embedding_model(allow_download=False).embed([\"check\"]))"' >/dev/null 2>&1 \

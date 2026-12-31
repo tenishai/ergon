@@ -964,6 +964,33 @@ def cmd_nemesis(args: argparse.Namespace) -> int:
         return 1
 
 
+def dispatch_words(spec, args: argparse.Namespace) -> list[str]:
+    """The `cbl` arguments that send a dispatch, checked as the runner will check it."""
+    from . import dispatch
+    record = dispatch.from_record(spec, dispatch.from_words(spec, args.target, args.option).record()).record()
+    return ["dispatch", "--detach", "--metadata", json.dumps({dispatch.METADATA_KEY: record}),
+            "--", args.agent, f"dispatch: {record['target']}"]
+
+
+def send_rendered(args: argparse.Namespace) -> int:
+    """Send a dispatch to a set in the cluster, from the machine that renders it (ERGON_KUBECTL)."""
+    from . import dispatch, k8s_apply
+    s = load(resolve_set_file(args.rendered))
+    try:
+        bundle = next((a.bundle for a in s.agents if a.name == args.agent), None)
+        if s.deploy is None or bundle is None:
+            raise dispatch.Refused(f"{s.path} has no [deploy] table" if s.deploy is None else
+                                   f"{s.path} has no agent named {args.agent!r}")
+        words = dispatch_words(dispatch.load(Path(bundle), args.agent), args)
+    except dispatch.Refused as e:
+        print(f"ergon: {e}", file=sys.stderr)
+        return EX_CONFIG
+    r = k8s_apply.cbl_of(k8s_apply.Kubectl(), s, *words)
+    sys.stdout.write(r.stdout.decode(errors="replace"))
+    sys.stderr.write(r.stderr.decode(errors="replace"))
+    return r.returncode
+
+
 def send_dispatch(args: argparse.Namespace) -> int:
     from . import dispatch
     set_name = args.set or os.environ.get("ERGON_SET", DEFAULT_SET)
@@ -973,13 +1000,11 @@ def send_dispatch(args: argparse.Namespace) -> int:
         if runner is None:
             raise dispatch.Refused(f"no agent {args.agent!r} that takes dispatches is running in {set_name}; "
                                    "start the set with `ergon up`, or give --prepare-only")
-        spec = dispatch.load(Path(runner.argv[-1]), args.agent)
-        record = dispatch.from_record(spec, dispatch.from_words(spec, args.target, args.option).record()).record()
+        words = dispatch_words(dispatch.load(Path(runner.argv[-1]), args.agent), args)
     except dispatch.Refused as e:
         print(f"ergon: {e}", file=sys.stderr)
         return EX_CONFIG
-    return exec_cbl(set_name, ["dispatch", "--detach", "--metadata", json.dumps({dispatch.METADATA_KEY: record}),
-                               "--", args.agent, f"dispatch: {record['target']}"])
+    return exec_cbl(set_name, words)
 
 
 def cmd_dispatch(args: argparse.Namespace) -> int:
@@ -988,6 +1013,11 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
     one JSON line and exit 0 when prepared (the workspace is the caller's to remove) or 3 when there is
     nothing to judge; 1 when prepare failed. 78: refused, either way."""
     from . import dispatch
+    if args.rendered and args.prepare_only:
+        print("ergon: --prepare-only runs here, so it can't go with --rendered", file=sys.stderr)
+        return EX_CONFIG
+    if args.rendered:
+        return send_rendered(args)
     if not args.prepare_only:
         return send_dispatch(args)
     if args.set:
@@ -1182,7 +1212,10 @@ def main(argv: list[str] | None = None) -> int:
     di = sub.add_parser("dispatch", help="start any agent the same way: an agent, a target and options")
     di.add_argument("agent", help="an agent of the running set; with --prepare-only, one ergon ships or a folder "
                                   "(with a slash in it) that has a dispatch.yaml")
-    di.add_argument("--set", help="the set (default: $ERGON_SET, else the packaged set)")
+    where = di.add_mutually_exclusive_group()
+    where.add_argument("--set", help="the set (default: $ERGON_SET, else the packaged set)")
+    where.add_argument("--rendered", metavar="SET_FILE",
+                       help="send it to this set in the cluster, where `ergon apply` put it (ERGON_KUBECTL)")
     di.add_argument("--target", required=True, metavar="KIND:WHAT",
                     help="pr:owner/repo#1, commit:owner/repo@sha, repo:owner/repo, set:name or path:/dir")
     di.add_argument("--option", action="append", default=[], metavar="NAME=VALUE", help="repeat for more")

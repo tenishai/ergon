@@ -78,6 +78,11 @@ RUN set -eu; \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
+# The scan image (`ghcr.io/tenishai/ergon:<tag>-scan`): SCANNERS=1 adds the four scanners Nemesis runs.
+ARG SCANNERS=
+COPY image/scanners /opt/ergon-image/scanners
+RUN [ -z "$SCANNERS" ] || sh /opt/ergon-image/scanners/install.sh
+
 COPY image/fates_entry.py /opt/ergon-fates/fates_entry.py
 # `fates <command>` inside the container, e.g. `docker exec fates fates status`.
 RUN printf '#!/bin/sh\nexec /opt/ergon/bin/python /opt/ergon-fates/fates_entry.py "$@"\n' > /usr/local/bin/fates \

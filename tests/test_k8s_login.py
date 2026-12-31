@@ -116,3 +116,50 @@ def test_it_runs_beside_cabal_with_none_of_cabals_secrets(tmp_path, release, hom
     assert set(env) == {"CABAL_HOME", "CABAL_URL"} and env["CABAL_URL"].startswith("http://127.0.0.1:")
     assert env["CABAL_HOME"] == next(e["value"] for e in cabal["env"] if e["name"] == "CABAL_HOME")
     assert login["securityContext"] == cabal["securityContext"] and login["image"] == cabal["image"]
+
+
+# -- the token each runner holds for its daedalus ------------------------------------------------
+
+@pytest.fixture
+def judged(box, tmp_path):
+    box.judges = [{"agent": "looker", "audience": "judge:ergon-s-looker", "file": str(tmp_path / "judge/looker/token")}]
+    (box.home / "token").write_text(token(30 * DAY))
+    inner, box.out = kl.cbl, token(30 * DAY)
+
+    def cbl(*args):
+        r = inner(*args[:2]) if args[1] != "mint-service" else None
+        if r is None:
+            box.calls.append(args)
+            r = subprocess.CompletedProcess(args, 0 if box.out else 1, f"{box.out}\n", "" if box.out else "no scope")
+        return r
+    kl.cbl = cbl  # box's monkeypatch puts the real one back
+    return box
+
+
+def test_a_runner_gets_a_token_only_its_daedalus_takes(judged, tmp_path):
+    assert judged.step(NOW) == kl.CHECK_S
+    (call,) = judged.calls
+    assert call == ("token", "mint-service", "--sub", "runner:looker", "--scope", "dispatch", "--aud",
+                    "judge:ergon-s-looker", "--ttl-days", "30")
+    file = tmp_path / "judge/looker/token"
+    assert file.read_text() == judged.out and file.stat().st_mode & 0o777 == 0o600
+    judged.step(NOW)
+    assert len(judged.calls) == 1  # it still has most of its life
+    judged.step(NOW + 8 * DAY)
+    assert [c[1] for c in judged.calls].count("mint-service") == 2
+
+
+def test_every_start_makes_a_new_one_in_case_cabals_key_changed(judged, tmp_path):
+    judged.step(NOW)
+    again = kl.Keeper(judged.home, judged.url, judged.judges)
+    again.step(NOW)
+    assert len(judged.calls) == 2
+
+
+def test_a_failure_is_tried_again_soon_and_no_token_is_logged(judged, tmp_path, capsys):
+    judged.out = ""
+    assert judged.step(NOW) == kl.RETRY_S
+    assert "no scope" in capsys.readouterr().err and not (tmp_path / "judge/looker/token").exists()
+    judged.out = token(30 * DAY)
+    assert judged.step(NOW) == kl.CHECK_S
+    assert judged.out not in capsys.readouterr().err

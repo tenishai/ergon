@@ -54,7 +54,7 @@ from typing import Any
 from pathlib import Path
 
 from .config import Set
-from .k8s import (Render, dump, meter_secret, runner_seats, secret_names, seats, serve_oidc_secret, serve_secret,
+from .k8s import (DATA, Render, dump, meter_secret, runner_seats, secret_names, seats, serve_oidc_secret, serve_secret,
                   serve_session_secret, split, ssh_secret)
 from .state import StateDir
 from .work import describe
@@ -197,9 +197,13 @@ def check_dir(s: Set, profile: str, out: Path, r: Render) -> dict[str, list[dict
 
 
 def cbl(k: Kubectl, r: Render, *args: str) -> subprocess.CompletedProcess:
-    home = str(r.state.cabal_home)
-    return k.run("-n", r.ns, "exec", "deploy/cabal", "--", "env", f"CABAL_HOME={home}",
-                 f"CABAL_URL=http://127.0.0.1:{r.s.cabal_port}", "cbl", *args)
+    return cbl_of(k, r.s, *args)
+
+
+def cbl_of(k: Kubectl, s: Set, *args: str) -> subprocess.CompletedProcess:
+    """cabal's CLI in the cabal pod of a set that is in the cluster."""
+    return k.run("-n", s.deploy.namespace if s.deploy else s.name, "exec", "deploy/cabal", "--", "env",
+                 f"CABAL_HOME={StateDir(s.name, DATA).cabal_home}", f"CABAL_URL=http://127.0.0.1:{s.cabal_port}", "cbl", *args)
 
 
 #: Trades cabal's bootstrap code for a login, inside cabal's pod. cabal's login container may get

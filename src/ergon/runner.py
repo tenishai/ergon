@@ -4,7 +4,8 @@ An agent with a `dispatch.yaml` is two processes. cabal knows only this one, whi
 
     cabal --task--> runner: check, prepare --brief--> daedalus (the model) --reply--> runner: collect --result--> cabal
 
-`ergon up` starts both: `python -m ergon.runner <the agent's folder>`. It decides nothing about the
+`ergon up` starts both: `python -m ergon.runner <the agent's folder>`. A rendered set runs them as two
+containers of one pod (k8s.py). It decides nothing about the
 work, and names no agent. dispatch.py has the formats and runs the two scripts.
 
 - **Who may ask.** Every request needs a token cabal signed for this agent. The model part accepts a
@@ -117,12 +118,15 @@ def _message(role: str, text: str) -> dict[str, Any]:
 class Model:
     """The model part: this agent's daedalus, which only the runner has a token for."""
 
-    def __init__(self, url: str, token: str) -> None:
+    def __init__(self, url: str, token: str | Path) -> None:
+        """`token` is the token, or a file that holds the current one: in a rendered set, cabal's pod
+        renews it there (k8s_login.py)."""
         self.url, self._token = url, token
 
     def _post(self, path: str, body: Any, timeout: float) -> dict[str, Any]:
+        token = self._token.read_text().strip() if isinstance(self._token, Path) else self._token
         req = urllib.request.Request(self.url + path, json.dumps(body).encode(), {
-            "Content-Type": "application/json", "Authorization": f"Bearer {self._token}"})
+            "Content-Type": "application/json", "Authorization": f"Bearer {token}"})
         with _open(req, timeout=timeout) as r:
             got = json.load(r)
         if not isinstance(got, dict):
@@ -324,7 +328,7 @@ class Runner:
                           ", ".join(self._works) or "none")
 
 
-def serve(runner: Runner, keys: Keys, port: int) -> ThreadingHTTPServer:
+def serve(runner: Runner, keys: Keys, port: int, host: str = LOOPBACK) -> ThreadingHTTPServer:
     class H(BaseHTTPRequestHandler):
         server_version = "ergon-runner"
         timeout = 30  # for a caller that stops sending; no limit applies while a task runs
@@ -384,7 +388,7 @@ def serve(runner: Runner, keys: Keys, port: int) -> ThreadingHTTPServer:
                 log.exception("a task failed in the runner")
                 return 500, {"error": f"the runner failed: {type(e).__name__}"}
 
-    server = ThreadingHTTPServer((LOOPBACK, port), H)
+    server = ThreadingHTTPServer((host, port), H)
     server.daemon_threads = True
     server.block_on_close = False  # close() waits for the tasks, for a bounded time
     return server
@@ -394,18 +398,20 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     folder = Path((argv or sys.argv[1:])[0])
     env = os.environ
+    host = env.get("ERGON_RUNNER_HOST", LOOPBACK)
     try:
         spec = dispatch.load(folder, env["ERGON_AGENT"])
-        runner = Runner(spec, Path(env["ERGON_WORK_DIR"]), Model(env["ERGON_JUDGE_URL"], env["ERGON_JUDGE_TOKEN"]))
+        token = Path(env["ERGON_JUDGE_TOKEN_FILE"]) if "ERGON_JUDGE_TOKEN_FILE" in env else env["ERGON_JUDGE_TOKEN"]
+        runner = Runner(spec, Path(env["ERGON_WORK_DIR"]), Model(env["ERGON_JUDGE_URL"], token))
         server = serve(runner, Keys(env["ERGON_JWKS_URL"], env["ERGON_ISSUER"], env["ERGON_AUDIENCE"]),
-                       int(env["ERGON_RUNNER_PORT"]))
+                       int(env["ERGON_RUNNER_PORT"]), host)
     except (dispatch.Refused, KeyError, OSError) as e:
         print(f"ergon.runner: {e!r}", file=sys.stderr)
         return 78
     for sig in (signal.SIGTERM, signal.SIGINT):
         # From another thread: shutdown() waits for serve_forever, which this handler interrupts.
         signal.signal(sig, lambda *_: threading.Thread(target=server.shutdown).start())
-    log.info("%s takes dispatches on %s:%d", spec.agent, LOOPBACK, server.server_address[1])
+    log.info("%s takes dispatches on %s:%d", spec.agent, host, server.server_address[1])
     server.serve_forever(poll_interval=_POLL_S)
     runner.close()
     server.server_close()
