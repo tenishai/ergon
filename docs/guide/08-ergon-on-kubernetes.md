@@ -196,6 +196,7 @@ flowchart LR
   R --> P1[its own egress proxy] --> G[GitHub and the hosts in dispatch.yaml]
   M -->|on Claude Code| P2[egress-proxy-claude] --> A[Claude]
   M -->|on a gateway| GW[model gateway]
+  M -->|with meter = true, instead of either| C
   R <--> S[(store)]
   M <--> S
   L[cabal's login container] -->|renews the runner's token| R
@@ -207,8 +208,9 @@ flowchart LR
 - **What daedalus can write, the runner may read with the token at hand.** Nemesis's tools write nothing but her findings database. If you give
   an agent of yours a shell or a tool that writes files, don't let its scripts run anything from the store, or run git in a
   clone kept there: git obeys the clone's own `.git/config`.
-- **They share the pod's network rules.** Kubernetes sets those per pod. The runner is pointed at its own proxy, and daedalus at the Claude proxy or
-  the model gateway, but either could use the other's: daedalus the runner's, without a login, and the runner the Claude proxy or the model gateway, without a key. An agent whose tools can't
+- **They share the pod's network rules.** Kubernetes sets those per pod. The runner is pointed at its own proxy, and daedalus at the Claude proxy, the
+  model gateway or, with `[cabal] meter = true`, cabal's meter, but either could use the
+  other's: daedalus the runner's, without a login, and the runner the Claude proxy or the model gateway, without a key. An agent whose tools can't
   reach the network, like Nemesis, has no way to.
 - **The agent's folder travels in a ConfigMap**: text files, under 900 KiB in all, subfolders included. Names that start with `.` are left out,
   with a warning, and so is `__pycache__`; of a file's mode, only whether it can be run is kept. So does the

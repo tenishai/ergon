@@ -17,7 +17,8 @@ with no verdict. Telling people, and turning findings into issues, are not here:
 **A secret a scanner finds is stored only as a keyed hash** (to recognise it again), 12 bits of a
 checksum of its first characters, and a few features (length, entropy). Its raw match stays in this process's memory. Text read from a
 repository's files passes through `Store.mask`, which hides the values the secret scanners found and
-whatever `mask` knows by its shape. A secret no scanner found and of no known shape gets through, so
+whatever `mask` knows by its shape. What has no known shape gets through when no scanner found it, when
+it is under MIN_KNOWN characters, or when it is run together with other letters or digits, so
 don't treat what the agent sees, or writes in a reason, as free of them. No key is ever tried
 against the service that issued it.
 """
@@ -146,7 +147,7 @@ def _check_repo(name: str) -> str:
 _URL_PASSWORD = re.compile(r"([a-z][a-z0-9+.-]*://[^/\s:@\"']*:)([^@\s\"']+)(@)", re.I)
 _PEM = re.compile(r"(-----BEGIN [A-Z ]*PRIVATE KEY-----)(.*?)(-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S)
 _ASSIGNED = re.compile(r"((?:api[_-]?key|passw(?:or)?d|secret|token|credential)\w*[\"']?\s*[:=]\s*[\"'])([^\"'\n]+)([\"'])", re.I)
-_ENV_LINE = re.compile(r"^(\W*(?:\d+:)?\s*(?:export )?[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSW|PWD|CREDENTIAL)[A-Z0-9_]*\s*=\s*)([^\s\"'$]{4,})", re.M)
+_ENV_LINE = re.compile(r"^([^\w\n]*(?:\d+:)?[^\S\n]*(?:export )?[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSW|PWD|CREDENTIAL)[A-Z0-9_]*\s*=\s*)([^\s\"'$]{4,})", re.M)
 _YAML_LINE = re.compile(r"((?:passw(?:or)?d|secret|token|api[_-]?key)\w*:\s+)(?=[^\s\"']*[\d!@#%^&*])([^\s\"'(){}\[\],]{5,})", re.I)
 _BEARER = re.compile(r"\b(Bearer|Basic)(\s+)(?=[^\s\"']*\d)([A-Za-z0-9+/_.=~-]{8,})")
 _LONG = re.compile(r"[A-Za-z0-9+/_=-]{16,}")
@@ -291,7 +292,7 @@ class Store:
         return self.home / "clones"
 
     def value_key(self) -> bytes:
-        """The key secret values are hashed under, so the store can't be searched for a guess."""
+        """The key secret values are hashed under, so findings.db alone can't confirm a guess (`_start` can rule one out)."""
         path = self.home / "value.key"
         try:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -316,17 +317,16 @@ class Store:
         if known is None:
             known = self.known_values()
         if known:
-            key, n, found, done = self.value_key(), len(text), [], 0
+            key, n, found = self.value_key(), len(text), []
             # After a backslash, a letter is an escape such as \n, not the start of the word.
             edge = [i == 0 or i == n or not (text[i - 1].isalnum() and text[i].isalnum()) or i > 1 and text[i - 2] == "\\"
                     for i in range(n + 1)]
             for i in range(n):
-                if i < done or not edge[i]:
+                if not edge[i]:
                     continue
                 for size, hashes in known.get(_start(text[i:i + MIN_KNOWN]), {}).items():  # longest first
                     if i + size <= n and edge[i + size] and _value_hash(key, text[i:i + size]) in hashes:
-                        done = i + size
-                        found.append((i, done))
+                        found.append((i, i + size))  # one that overlaps it still counts: mask() joins them
                         break
             return mask(text, found)
         return mask(text)
@@ -636,7 +636,8 @@ def find_quote(store: Store, repo: str, path: str, line: int, quote: str) -> int
     for at in sorted(range(max(1, line - QUOTE_NEAR), min(len(text), line + QUOTE_NEAR) + 1), key=lambda n: abs(n - line)):
         # Blank lines may sit between the quoted ones.
         rows = [x for x in text[at - 1:at - 1 + 2 * size + QUOTE_NEAR] if x.strip()][:size]
-        if text[at - 1].strip() and want in plain("\n".join(rows)):
+        # It has to start in the first of them, however she wrapped it.
+        if text[at - 1].strip() and -1 < plain("\n".join(rows)).find(want) < len(plain(rows[0])):
             return at
     raise NemesisError(f"that quote isn't within {QUOTE_NEAR} lines of {path}:{line}. Read the file and quote it as shown, "
                        "without the line numbers")
@@ -649,12 +650,13 @@ def search(store: Store, repo: str, pattern: str, path: str = "") -> str:
     # A path may hold a colon, which is why it ends with a NUL.
     found = [(m[1], int(m[2])) for m in re.finditer(r"^HEAD:([^\0]*)\0(\d+)[\0:]", out, re.M)]
     shown = found[:100]
-    files = {p: _masked_lines(store, clone, f"HEAD:{p}") for p in dict.fromkeys(p for p, _ in shown)}
+    # git can't be asked for a file by a name that isn't UTF-8, since the name was changed to read it here.
+    files = {p: _masked_lines(store, clone, f"HEAD:{p}") for p in dict.fromkeys(p for p, _ in shown) if "\ufffd" not in p}
     if files:
         tree = head(store, repo)
         store.saw(repo, {p: tree[p] for p in files})
     more = f"\n({len(found) - 100} more; narrow the pattern or give a path)" if len(found) > 100 else ""
-    return "\n".join(f"{p}:{n}:{files[p][n - 1][:300]}" for p, n in shown) + more or "no match"
+    return "\n".join(f"{p}:{n}:{files[p][n - 1][:300] if p in files else '(not shown: the file name is not UTF-8)'}" for p, n in shown) + more or "no match"
 
 
 # -- the scanners -------------------------------------------------------------------

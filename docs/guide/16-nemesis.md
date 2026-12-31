@@ -78,7 +78,8 @@ history again. `look_for` also has her read the code for one kind of flaw that s
 | `cross-site-requests` | a web page that can make a visitor's browser change something |
 
 When a repository or a scanner failed, or she left findings without a verdict, the outcome is `incomplete` and the
-task ends `failed`, with what is missing under "Not checked". The verdicts she did give still count. Files a scanner couldn't
+task ends `failed`, with what is missing under "Not checked". If her own part fails or runs out of time, it is
+`judge_failed`. The verdicts she did give still count. Files a scanner couldn't
 read in full are counted there too, for each repository, but don't make a run incomplete. If a repository can
 never be scanned, `exclude` it.
 

@@ -2,6 +2,7 @@
 import dataclasses
 import json
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -629,6 +630,34 @@ def test_a_known_value_never_uncovers_the_rest_of_a_longer_one(store):
     for text in (f'f("sunflower-{tail}")', f"Bearer sunflower-{tail}", f"f('{tail}/sunflower')"):
         assert tail not in store.mask(text) and "sunflower" not in store.mask(text), text
     assert store.mask("API_KEY=" + tail * 2).startswith("API_KEY=<masked:")
+
+
+def test_values_that_overlap_are_hidden_whole(store):
+    report = json.dumps([{"RuleID": "r", "File": "a", "StartLine": i, "Commit": "c", "Secret": s, "Description": "d"}
+                         for i, s in enumerate(["alpha-bravo", "bravo-charlie"])])
+    store.record("acme/pub", "gitleaks", n.parse_gitleaks(report, store.value_key()))
+    assert store.mask('x("alpha-bravo-charlie")') == 'x("<masked:19>")'
+
+
+@pytest.mark.parametrize("line", [2, 4, 7])
+def test_a_quote_wrapped_her_own_way_is_placed_where_it_starts(store, clone, line):
+    commit(clone, app="a = 1\nb = 2\nc = 3\nd = 4\nrun(first, second, third)\n")
+    assert n.find_quote(store, "acme/priv", "app.py", line, "run(first,\n    second,\n    third)") == 5
+    with pytest.raises(n.NemesisError, match="within 3 lines"):
+        n.find_quote(store, "acme/priv", "app.py", 1, "run(first,\n    second,\n    third)")
+
+
+def test_blank_lines_are_masked_quickly():
+    began = time.monotonic()
+    n.mask("a = 1\n" + "\n" * 5000 + "API_TOKEN=plainword\n")
+    assert time.monotonic() - began < 2
+
+
+def test_a_file_name_that_is_not_text_does_not_end_a_search(store, clone, monkeypatch):
+    real = n._git
+    monkeypatch.setattr(n, "_git", lambda c, *a, **k: real(c, *a, **k) + ("HEAD:b\ufffd.py\x001\x00print(1)\n" if a[0] == "grep" else ""))
+    out, bad = ask(nemesis_mcp.Tools(store), "search", repo="acme/priv", pattern="print")
+    assert not bad and "app.py:3:print(key)" in out and "b\ufffd.py:1:(not shown" in out
 
 
 def test_the_queue_hides_a_value_found_after_the_title_was_written(store, clone):
