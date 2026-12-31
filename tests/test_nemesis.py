@@ -379,7 +379,7 @@ def test_a_persons_verdict_and_one_on_a_secret_are_not_reopened(store, clone):
 
 def test_a_problem_she_found_is_looked_at_again_and_can_be_fixed(store, clone):
     t = nemesis_mcp.Tools(store)
-    found = {"repo": "acme/priv", "path": "app.py", "line": 3, "title": "prints the key", "severity": "high", "reason": WHY}
+    found = {"repo": "acme/priv", "path": "app.py", "line": 3, "quote": "print(key)", "title": "prints the key", "severity": "high", "reason": WHY}
     grp = json.loads(ask(t, "report", **found)[0])["group"]
     commit(clone, app="import os\n")
     assert store.reopen("acme/priv", n.head(store, "acme/priv")) == 1
@@ -388,6 +388,8 @@ def test_a_problem_she_found_is_looked_at_again_and_can_be_fixed(store, clone):
     ask(t, "read", repo="acme/priv", path="app.py")
     assert ask(t, "decide", **fixed)[1] is False
     assert store.groups() == []
+    assert ask(t, "report", **found)[1] and store.groups() == []  # the code she quotes is gone
+    commit(clone, app="import os\nkey = 1\nprint(key)\n")
     ask(t, "report", **found)
     assert [g["verdict"] for g in store.groups()] == ["real"]
 
@@ -455,7 +457,7 @@ def test_she_can_go_from_a_finding_to_a_verdict(store, clone):
 
 def test_she_can_record_what_no_scanner_named_and_a_rescan_keeps_it(store, clone):
     t = nemesis_mcp.Tools(store)
-    args = {"repo": "acme/priv", "path": "app.py", "line": 3, "title": "prints the key", "severity": "high", "reason": "x reads the log"}
+    args = {"repo": "acme/priv", "path": "app.py", "line": 3, "quote": "print(key)", "title": "prints the key", "severity": "high", "reason": "x reads the log"}
     assert ask(t, "report", **args)[1] is False
     assert ask(t, "report", **{**args, "path": "no.py"})[1] is True
     assert store.opened("acme/priv") == set()  # reporting on a file isn't reading it
@@ -569,6 +571,41 @@ def test_one_repositorys_scan_looks_only_there(store, clone, monkeypatch):
         n.discover(cfg, "other/priv")
 
 
+def test_a_value_a_scanner_found_is_hidden_wherever_she_looks(store, clone):
+    plain = "sunflower" + "-meadow"  # nothing about its shape gives it away
+    (clone / "db.py").write_text(f'connect("db", "{plain}")\nx = "{plain}s"\nopen("sunflower")\n')
+    git(clone, "add", "-A")
+    git(clone, "commit", "-q", "-m", "y")
+    t = nemesis_mcp.Tools(store)
+    assert plain in ask(t, "read", repo="acme/priv", path="db.py")[0]
+    report = json.dumps([{"RuleID": "r", "File": "old.py", "StartLine": 1, "Commit": "c", "Secret": plain, "Description": "d"}])
+    store.record("acme/pub", "gitleaks", n.parse_gitleaks(report, store.value_key()))
+    shown = ask(t, "read", repo="acme/priv", path="db.py")[0]
+    assert shown == f'1: connect("db", "<masked:16>")\n2: x = "{plain}s"\n3: open("sunflower")'  # a longer word is another word
+    assert plain + '"' not in ask(t, "search", repo="acme/priv", pattern="connect")[0]
+    store.decide(store.groups()[0]["grp"], "real", f"db.py line 1 still uses {plain} to sign in", "nemesis")
+    assert plain not in "\n".join(store.db.iterdump())
+
+
+@pytest.mark.parametrize(("line", "quote", "at"), [
+    (3, "print(key)", 3), (1, "print( key )", None), (1, "print(key)", 3), (2, "import os", 1), (9, "print(key)", None),
+    (3, "print(token)", None), (3, "key", None), (1, "import os\nkey = ", 1), (-5, "import os", None),
+])
+def test_a_problem_she_reports_is_where_she_says(store, clone, line, quote, at):
+    args = {"repo": "acme/priv", "path": "app.py", "line": line, "quote": quote, "title": "t", "severity": "low", "reason": WHY}
+    out, bad = ask(nemesis_mcp.Tools(store), "report", **args)
+    assert bad is (at is None)
+    assert [g["line"] for g in store.groups()] == ([at] if at else [])
+    assert at or "quote" in out
+
+
+def test_a_quote_may_hold_what_was_masked(store, clone):
+    t = nemesis_mcp.Tools(store)
+    shown = ask(t, "read", repo="acme/priv", path="app.py", start=2, lines=1)[0].removeprefix("2: ")
+    assert "<masked" in shown
+    assert ask(t, "report", repo="acme/priv", path="app.py", line=2, quote=shown, title="t", severity="low", reason=WHY)[1] is False
+
+
 def test_a_group_with_several_severities_is_listed_once_at_the_worst(store):
     store.record("acme/priv", "osv-scanner", [finding(identity=str(i), severity=s) for i, s in enumerate(["medium", "high", "low"])])
     [row] = store.groups()
@@ -634,6 +671,14 @@ def test_nothing_new_wakes_nobody_and_still_says_what_was_missed(scripts):
     assert run("prepare") == 3 and not Path("brief.md").exists()
     assert run("collect") == 0
     assert out()["not_checked"] == ["acme/priv: gitleaks: took too long"] and out()["findings"] == []
+    assert out()["complete"] is False
+
+
+def test_a_run_that_covered_everything_is_complete(scripts, monkeypatch):
+    run, _ = scripts
+    monkeypatch.setattr(n, "scan", lambda *_, **__: (0, []))
+    assert run("prepare") == 3 and run("collect") == 0
+    assert (out()["not_checked"], out()["complete"]) == ([], True)
 
 
 def test_a_run_reports_ids_and_verdicts_and_never_what_she_wrote(scripts, tmp_path):

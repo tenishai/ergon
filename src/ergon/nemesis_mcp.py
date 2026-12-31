@@ -5,7 +5,7 @@ folder `ergon nemesis scan` fills, comes from the environment, never from a tool
 
 She reads repositories other people write to, so what she can do is small on purpose: look, and
 record a verdict here. No tool runs a command, reaches the network, posts anything, starts a scan
-or changes a repository, and everything read is masked (nemesis.mask).
+or changes a repository, and everything read is masked (nemesis.Store.mask).
 
 The wire is newline-delimited JSON-RPC written by hand, for the reason ledger_mcp gives.
 """
@@ -33,7 +33,7 @@ TOOLS: list[dict[str, Any]] = [
      "inputSchema": _schema({"repo": _REPO, "limit": {**_I, "description": "default 20, at most 50"}}, [])},
     {"name": "group", "description": "The findings in a group: where each is, what the scanner said, and for a secret its length, entropy and tell-tale words. A reason that starts with `Reopened` says what changed and what you decided before. A secret the scanner found is described, not shown. At most 20 come back; `more` counts the rest.",
      "inputSchema": _schema({"group": _S}, ["group"])},
-    {"name": "read", "description": "Lines of a file in a scanned repository, with anything shaped like a credential masked. Give a finding's commit to see the file as it was then.",
+    {"name": "read", "description": "Lines of a file in a scanned repository, with anything shaped like a credential, and every value a secret scanner found, masked. Give a finding's commit to see the file as it was then.",
      "inputSchema": _schema({"repo": _REPO, "path": _S, "start": _I, "lines": {**_I, "description": "default 80, at most 400"}, "commit": _S}, ["repo", "path"])},
     {"name": "search", "description": "Search a repository's current code with an extended regular expression, optionally under one path.",
      "inputSchema": _schema({"repo": _REPO, "pattern": _S, "path": _S}, ["repo", "pattern"])},
@@ -41,8 +41,8 @@ TOOLS: list[dict[str, Any]] = [
      "inputSchema": _schema({"group": _S, "verdict": {**_S, "enum": list(nemesis.AGENT_VERDICTS)}, "reason": _S, "severity": {**_S, "enum": list(nemesis.SEVERITIES[:4]), "description": "for a real finding, how bad it is here, when that differs from the scanner's rating"},
                              "relied_on": {**_S, "description": "other files that decided it, one path per line, such as the one holding the check that makes this safe. When one changes, the finding comes back to you"}}, ["group", "verdict", "reason"])},
     {"name": "report", "description": "Record a real problem you found by reading that no scanner named.",
-     "inputSchema": _schema({"repo": _REPO, "path": _S, "line": _I, "title": _S, "severity": {**_S, "enum": list(nemesis.SEVERITIES[:4])}, "reason": {**_S, "description": "who could do what, and why nothing stops them"}},
-                            ["repo", "path", "line", "title", "severity", "reason"])},
+     "inputSchema": _schema({"repo": _REPO, "path": _S, "line": _I, "quote": {**_S, "description": "the code that is wrong, copied from what `read` shows without the line number; it has to be at that line"}, "title": _S, "severity": {**_S, "enum": list(nemesis.SEVERITIES[:4])}, "reason": {**_S, "description": "who could do what, and why nothing stops them"}},
+                            ["repo", "path", "line", "quote", "title", "severity", "reason"])},
 ]
 _ARGS = {t["name"]: (t["inputSchema"]["properties"], set(t["inputSchema"]["required"])) for t in TOOLS}
 
@@ -76,10 +76,11 @@ class Tools:
         files = [p.strip() for p in relied_on.splitlines() if p.strip()]
         return {"decided": nemesis.judge(self.store, group, verdict, reason, severity, files)}
 
-    def report(self, repo: str, path: str, line: int, title: str, severity: str, reason: str) -> Any:
+    def report(self, repo: str, path: str, line: int, quote: str, title: str, severity: str, reason: str) -> Any:
         blob = nemesis.head(self.store, repo).get(path)
         if blob is None:
             raise nemesis.NemesisError(f"{repo} has no file {path}")
+        line = nemesis.find_quote(self.store, repo, path, line, quote)
         return {"group": self.store.report(repo, path, line, title, severity, reason, blob)}
 
 

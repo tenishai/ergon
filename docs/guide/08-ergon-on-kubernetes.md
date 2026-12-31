@@ -20,7 +20,7 @@ The set file needs a `[deploy]` table:
 
 | Key | Default | What |
 |---|---|---|
-| `image` | required | The ergon image the cabal, Fate and Job pods run, `ghcr.io/tenishai/ergon:<version>` |
+| `image` | required | The ergon image the cabal, Fate and Job pods run, `ghcr.io/tenishai/ergon:<version>`. An agent that takes dispatches runs it too, but its runner uses the agent's own `image` when it names one |
 | `wright_image` | | The `-dev` image (toolchains and pi; Claude Code is in every image), required when a wright seat renders |
 | `namespace` | the set name | Where it all goes; the Fates' runner pods go in `<namespace>-runners` |
 | `storage` | `5Gi` | The set's one volume |

@@ -14,10 +14,11 @@ module is the part with no model in it:
 with no verdict. Telling people, and turning findings into issues, are not here: a consumer reads
 `ergon nemesis list --json`, where `route` says what may be said in public.
 
-**A secret a scanner finds is stored only as a keyed hash** (to recognise it again) and a few
-features (length, entropy). Its raw match stays in this process's memory. Text read from a
-repository's files passes through `mask`, which works by pattern: it can miss an unusual secret,
-so don't treat what the agent sees, or writes in a reason, as free of them. No key is ever tried
+**A secret a scanner finds is stored only as a keyed hash** (to recognise it again), 12 bits of a
+checksum of its first characters, and a few features (length, entropy). Its raw match stays in this process's memory. Text read from a
+repository's files passes through `Store.mask`, which hides the values the secret scanners found and
+whatever `mask` knows by its shape. A secret no scanner found and of no known shape gets through, so
+don't treat what the agent sees, or writes in a reason, as free of them. No key is ever tried
 against the service that issued it.
 """
 
@@ -37,6 +38,7 @@ import shutil
 import sqlite3
 import subprocess
 import tomllib
+import zlib
 from collections import Counter
 from collections.abc import Container, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -69,6 +71,8 @@ IMAGES = {
     "semgrep": "semgrep/semgrep:1.189.0",
     "osv-scanner": "ghcr.io/google/osv-scanner:v2.8.1",
 }
+#: How far from the line she names a quote may be.
+QUOTE_NEAR = 3
 _REPO = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+")
 
 
@@ -178,6 +182,7 @@ def features(value: str) -> dict[str, Any]:
         "entropy": round(entropy(value), 1),
         "placeholder_words": sorted(w for w in ("example", "test", "fake", "dummy", "placeholder", "changeme",
                                                 "xxxx", "1234", "abcd", "hunter2", "redacted") if w in low),
+        "only_words": bool(re.fullmatch(r"[A-Za-z]+(?:[ ._-]+[A-Za-z]+)*", value)),
         "is_a_variable": bool(re.search(r"\$\{?\w|\{\w*\}|<\w+>|%s", value)),
     }
 
@@ -201,6 +206,7 @@ CREATE TABLE IF NOT EXISTS opened (
   repo TEXT NOT NULL, path TEXT NOT NULL, blob TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (repo, path, blob));
 CREATE TABLE IF NOT EXISTS relies (
   grp TEXT NOT NULL, repo TEXT NOT NULL, path TEXT NOT NULL, blob TEXT NOT NULL, PRIMARY KEY (grp, path));
+CREATE TABLE IF NOT EXISTS secret_values (hash TEXT PRIMARY KEY, length INTEGER NOT NULL, start INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS findings_grp ON findings (grp);
 """
 
@@ -216,6 +222,8 @@ class Finding:
     identity: str
     commit: str = ""
     detail: dict[str, Any] = field(default_factory=dict)
+    #: Of a secret, `_start` of its value.
+    start: int = 0
 
 
 def _digest(*parts: str) -> str:
@@ -224,6 +232,22 @@ def _digest(*parts: str) -> str:
 
 def _now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+#: A shorter value is too likely to be an ordinary word in the code.
+MIN_KNOWN = 6
+#: Changes when a scan starts keeping something more, so that history is read again once.
+_KEEPS = "2"
+
+
+def _value_hash(key: bytes, value: str) -> str:
+    return hmac.digest(key, value.encode(), "sha256").hex()
+
+
+def _start(value: str) -> int:
+    """12 bits of a value's first characters: enough to skip nearly all of a text without hashing it,
+    and too few to tell what they were."""
+    return zlib.crc32(value[:MIN_KNOWN].encode()) & 0xFFF
 
 
 class Store:
@@ -255,6 +279,33 @@ class Store:
             f.write(key)
         return key
 
+    def known_values(self) -> dict[int, dict[int, set[str]]]:
+        """How a value starts (`_start`), to its length, to hashes: the values the secret scanners found."""
+        known: dict[int, dict[int, set[str]]] = {}
+        for r in self.db.execute("SELECT * FROM secret_values ORDER BY length DESC"):
+            known.setdefault(r["start"], {}).setdefault(r["length"], set()).add(r["hash"])
+        return known
+
+    def mask(self, text: str, known: Mapping[int, Mapping[int, Container[str]]] | None = None) -> str:
+        """`text` without the values the secret scanners found in any repository of the set, or anything
+        `mask` knows by its shape. Only the values' hashes are kept, so each stretch of the text that is as
+        long as one, starts like it, and doesn't start or end inside a word, is hashed and looked up."""
+        if known is None:
+            known = self.known_values()
+        if known:
+            key, n, out, done = self.value_key(), len(text), [], 0
+            edge = [i == 0 or i == n or not (text[i - 1].isalnum() and text[i].isalnum()) for i in range(n + 1)]
+            for i in range(n):
+                if i < done or not edge[i]:
+                    continue
+                for size, hashes in known.get(_start(text[i:i + MIN_KNOWN]), {}).items():  # longest first
+                    if i + size <= n and edge[i + size] and _value_hash(key, text[i:i + size]) in hashes:
+                        out += [text[done:i], f"<masked:{size}>"]
+                        done = i + size
+                        break
+            text = "".join(out) + text[done:]
+        return mask(text)
+
     def set_repos(self, repos: Iterable[tuple[str, str, bool]]) -> None:
         with self.db:
             for name, visibility, archived in repos:
@@ -285,6 +336,8 @@ class Store:
                                      "AND tool = ?", (repo, tool)).fetchall()
             self.db.execute("UPDATE findings SET present = 0 WHERE repo = ? AND tool = ?", (repo, tool))
             for f in found:
+                if tool in SECRET_TOOLS and f.detail.get("length", 0) >= MIN_KNOWN:
+                    self.db.execute("INSERT OR IGNORE INTO secret_values VALUES (?,?,?)", (f.identity, f.detail["length"], f.start))
                 fid = _digest(repo, tool, f.rule, f.path, f.identity)[:16]
                 grp = _digest(repo, tool, f.rule, f.path)[:12]
                 cur = self.db.execute(
@@ -318,6 +371,7 @@ class Store:
     def report(self, repo: str, path: str, line: int, title: str, severity: str, reason: str, blob: str = "") -> str:
         """A problem the agent found by reading, which no scanner named. Returns its group."""
         self.visibility(repo)
+        title, reason = self.mask(title), self.mask(reason)
         if severity not in SEVERITIES[:4]:
             raise NemesisError(f"severity must be one of {', '.join(SEVERITIES[:4])}")
         rule, now = "read", _now()
@@ -328,10 +382,10 @@ class Store:
                 "first_seen, last_seen, verdict, reason, decided_by, decided_at, judged) "
                 "VALUES (?,?,?,?,?,?,?,?,'',?,'{}',1,?,?,'real',?,'nemesis',?,?) "
                 "ON CONFLICT (id) DO UPDATE SET last_seen = excluded.last_seen, line = excluded.line",
-                (fid, grp, repo, "nemesis", rule, severity, path, line, mask(title), now, now, mask(reason), now, severity))
+                (fid, grp, repo, "nemesis", rule, severity, path, line, title, now, now, reason, now, severity))
             # Fixed once, and found again.
             self.db.execute("UPDATE findings SET present = 1, verdict = 'real', reason = ?, decided_by = 'nemesis', "
-                            "decided_at = ? WHERE id = ? AND verdict = 'fixed'", (mask(reason), now, fid))
+                            "decided_at = ? WHERE id = ? AND verdict = 'fixed'", (reason, now, fid))
             if blob:
                 self.db.execute("INSERT OR REPLACE INTO relies VALUES (?,?,?,?)", (grp, repo, path, blob))
         return grp
@@ -418,7 +472,7 @@ class Store:
         with self.db:
             n = self.db.execute("UPDATE findings SET verdict = ?, reason = ?, decided_by = ?, decided_at = ?, judged = ?, "
                                 f"present = ? WHERE grp = ? AND present = 1{keep}",
-                                (verdict, mask(reason.strip()), by, _now(), severity, verdict != "fixed", grp)).rowcount
+                                (verdict, self.mask(reason.strip()), by, _now(), severity, verdict != "fixed", grp)).rowcount
             if n:
                 self.db.execute("DELETE FROM relies WHERE grp = ?", (grp,))
                 self.db.executemany("INSERT INTO relies VALUES (?,?,?,?)",
@@ -525,7 +579,7 @@ def read(store: Store, repo: str, path: str, start: int = 1, lines: int = 80, co
     if commit and not re.fullmatch(r"[0-9a-f]{7,40}", commit):
         raise NemesisError("commit must be a hash")
     clone, at = _clone(store, repo), f"{commit or 'HEAD'}:{path}"
-    text = mask(_git(clone, "show", at)).splitlines()
+    text = store.mask(_git(clone, "show", at)).splitlines()
     first, lines = max(1, start), max(1, min(lines, 400))
     out = [f"{n}: {line[:400]}" for n, line in enumerate(text, 1) if first <= n < first + lines]
     if out:
@@ -533,13 +587,34 @@ def read(store: Store, repo: str, path: str, start: int = 1, lines: int = 80, co
     return "\n".join(out) or f"{path} has {len(text)} lines"
 
 
+def find_quote(store: Store, repo: str, path: str, line: int, quote: str) -> int:
+    """The line where `quote` starts in the current file, as `read` shows it. It has to be within QUOTE_NEAR
+    lines of `line`: a problem reported at a place that doesn't hold the code it describes isn't recorded."""
+    def plain(text: str) -> str:
+        return " ".join(text.split())
+    want = plain(quote)
+    if len(want) < 6:
+        raise NemesisError("quote the code that is wrong, at least a few words of it")
+    text = store.mask(_git(_clone(store, repo), "show", f"HEAD:{path}")).splitlines()
+    size = len([x for x in quote.splitlines() if x.strip()])
+    for at in sorted(range(max(1, line - QUOTE_NEAR), min(len(text), line + QUOTE_NEAR) + 1), key=lambda n: abs(n - line)):
+        # Blank lines may sit between the quoted ones.
+        rows = [x for x in text[at - 1:at - 1 + 2 * size + QUOTE_NEAR] if x.strip()][:size]
+        if text[at - 1].strip() and want in plain("\n".join(rows)):
+            return at
+    raise NemesisError(f"that quote isn't within {QUOTE_NEAR} lines of {path}:{line}. Read the file and quote it as shown, "
+                       "without the line numbers")
+
+
 def search(store: Store, repo: str, pattern: str, path: str = "") -> str:
     """Matches of an extended regular expression in the current code, masked; at most 100."""
     out = _git(_clone(store, repo), "grep", "-nIE", "-e", pattern, "HEAD", *(["--", path] if path else []), ok=(0, 1))
-    hits, files = [], []
+    hits, files, known = [], [], store.known_values()
     for line in out.splitlines():
         where, number, code = line.removeprefix("HEAD:").split(":", 2)
-        hits.append(f"{where}:{number}:{mask(code)[:300]}")
+        if len(hits) < 100:
+            code = store.mask(code, known)
+        hits.append(f"{where}:{number}:{code[:300]}")
         files.append(where)
     if hits:
         tree = head(store, repo)
@@ -598,8 +673,8 @@ def run_tool(cfg: Config, tool: str, source: Path, timeout: int, inside: str = "
 
 
 def _secret(key: bytes, rule: str, path: str, line: int, commit: str, value: str, title: str) -> Finding:
-    return Finding(rule, "high", path, line, title, hmac.new(key, value.encode(), hashlib.sha256).hexdigest(),
-                   commit, features(value))
+    return Finding(rule, "high", path, line, title, _value_hash(key, value),
+                   commit, features(value), _start(value))
 
 
 def parse_gitleaks(text: str, key: bytes) -> list[Finding]:
@@ -773,7 +848,7 @@ def _scan(store: Store, cfg: Config, refresh: bool, full: bool, jobs: int, only:
         ready = [n for n in names if (store.clones / n / ".git").is_dir()]
         problems += [f"{n}: no copy to scan" for n in names if n not in ready and n not in stale]
         refs = {n: _git(store.clones / n, "for-each-ref", "--format=%(objectname) %(refname)") for n in ready}
-        todo = [(n, t, _digest(refs[n], cfg.images[t])) for n in ready if refs[n] for t in SECRET_TOOLS]
+        todo = [(n, t, _digest(refs[n], cfg.images[t], _KEEPS)) for n in ready if refs[n] for t in SECRET_TOOLS]
         trees = {n: head(store, n) for n in ready if refs[n]}
         # The same history and scanner give the same answer.
         todo = [x for x in todo if full or store.scanned(x[0], x[1]) != x[2]]

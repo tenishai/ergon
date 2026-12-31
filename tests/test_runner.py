@@ -155,6 +155,15 @@ def test_the_models_reply_is_not_in_the_answer(start, behind):
     assert body["status"]["state"] == "completed" and "anyone" not in json.dumps(body)
 
 
+def test_a_run_that_missed_something_doesnt_end_completed(start, behind):  # noqa: F811
+    status, body = start(collects="import json, sys\ng = json.load(open(sys.argv[1]))\n"
+                                  "json.dump({'not_checked': ['acme/app: no copy'], 'complete': False}, open(g['out'], 'w'))")(
+        "/a2a/tasks", task())
+    result = body["metadata"]["ergon_result"]
+    assert (status, body["status"]["state"], result["outcome"]) == (200, "failed", "incomplete")
+    assert result["not_checked"] == ["acme/app: no copy"] and "Not checked: acme/app: no copy" in said(body)
+
+
 def test_nothing_to_judge_never_asks_the_model(start, behind):
     _, body = start(prepares="raise SystemExit(3)")("/a2a/tasks", task())
     assert body["status"]["state"] == "completed" and body["metadata"]["ergon_result"]["outcome"] == "nothing_to_judge"

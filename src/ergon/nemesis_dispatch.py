@@ -83,11 +83,11 @@ def collect(given: dict[str, Any]) -> int:
         # Her own words describe unfixed problems, so they stay here, readable only by the owner.
         saved = store.home / "last-reply.md"
         saved.touch(mode=0o600)
-        saved.write_text(Path(given["reply"]).read_text())
+        saved.write_text(store.mask(Path(given["reply"]).read_text()))
         evidence.append(str(saved))
     settled = store.settled(run["since"], repo) if given["reply"] else []
     Path(given["out"]).write_text(json.dumps({
-        "commit": run["commit"], "evidence": evidence, "not_checked": not_checked,
+        "commit": run["commit"], "evidence": evidence, "not_checked": not_checked, "complete": not not_checked,
         "findings": [{"id": r["grp"], "severity": r["severity"], "status": r["verdict"]} for r in settled]}))
     return 0
 

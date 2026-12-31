@@ -6,7 +6,8 @@ commit, or drop into k3s's auto-apply manifests folder. In bento, kobo supplies 
 bento doesn't use this.
 
 Layout, in the set's namespace (Pod Security Standard `restricted`), every pod but the proxies
-running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image):
+running as uid 10001 on [deploy] image (a wright seat on [deploy] wright_image, and the runner of an
+agent that takes dispatches on the agent's own `image` when it names one):
 - one PVC, `<set>-data`, holding the set's state dir as `ergon up` lays it out. cabal and the
   render Job mount all of it at /data (ERGON_HOME); the register Job's container mounts only
   `<set>/cabal` (ergon issue 42); a Fate seat mounts only subPaths: `<set>/fates` read-only, its
@@ -77,6 +78,7 @@ from urllib.parse import urlsplit
 from pathlib import Path
 
 from . import dispatch, githooks
+from .childenv import BASE, PROXY
 from .config import BIND_ALL, DEFAULT_DISPATCH_TIMEOUT_S, LOOPBACK, Agent, ConfigError, Set, bundle_spec, is_archetype, is_wright, takes_dispatch
 from .fates import DEFAULT_MODELS, EFFORT_VAR, RUNNER_POD_CLIENT, SEATS, Fates, bundle_dir
 from .state import StateDir
@@ -1248,7 +1250,7 @@ class Render:
         if config is not None:
             volumes.append({"name": "store-config", "configMap": {"name": cm, "items": [{"key": STORE_CONFIG, "path": STORE_CONFIG}]}})
         labels = {"app": a.name, SET_LABEL: s.name, SEAT_LABEL: a.name}
-        modes = json.dumps(items, sort_keys=True)
+        modes = json.dumps(items, sort_keys=True)  # hashed as "/modes", which no file can be called
         return [
             {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
              "metadata": _meta(f"{a.name}-from-cabal", self.ns),
@@ -1259,7 +1261,7 @@ class Render:
             {"apiVersion": "v1", "kind": "Service", "metadata": _meta(a.name, self.ns),
              "spec": {"selector": {"app": a.name}, "ports": [{"name": "a2a", "port": a.port}]}},
             self.deployment(a.name, labels, model, volumes, init=[init], beside=[runner],
-                            annotations={CONFIG_HASH: config_hash({**data, "modes": modes}),
+                            annotations={CONFIG_HASH: config_hash({**data, "/modes": modes}),
                                          "kubectl.kubernetes.io/default-container": a.name}),
         ]
 
@@ -1282,7 +1284,7 @@ class Render:
         elif GITHUB_VAR in asked:
             log.warning("[[agent]] %s asks for %s, and this set has no GitHub token ([cabal] github_token_secret)",
                         a.name, GITHUB_VAR)
-        if rest := sorted(asked - {e["name"] for e in env} - {GITHUB_VAR, "DOCKER_HOST"}):  # a pod has no Docker
+        if rest := sorted(asked - {e["name"] for e in env} - {GITHUB_VAR, "DOCKER_HOST", *BASE, *PROXY}):  # a pod has no Docker
             log.warning("[[agent]] %s: a rendered set doesn't give its scripts %s", a.name, ", ".join(rest))
         return env + self.proxy_vars(runner_proxy(a.name))
 
