@@ -634,7 +634,7 @@ def list_work(housed: list[Housed], github: GitHub, set: str | None = None) -> d
     body = build(_pick(housed, set), github)
     keep = ("key", "title", "state", "who", "waiting_on", "since")
     return {"sets": [{"set": b["set"], "errors": b["errors"],
-                      **{g: [{k: i.get(k) for k in keep} for i in b["items"][g]] for g in GROUPS}}
+                      **{g: [{k: i.get(k) for k in keep} for i in b["items"][g]] for g in GROUPS}, "plans": b["plans"]}
                      for b in body["sets"]]}
 
 
@@ -1310,7 +1310,9 @@ def _schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
 _SET = {"type": "string", "description": "one set's name; all sets when left out"}
 TOOLS: list[dict[str, Any]] = [
     {"name": "list_work", "description": "Work in flight, grouped as needs_you, in_progress and done_today "
-     "(PRs, reviews and the tasks start_work gave, that ended today). "
+     "(PRs, reviews and the tasks start_work gave, that ended today), and plans: those that wait for "
+     "approval, are being worked through or were done today, each issue with who acts next and why. No "
+     "tool here can approve a plan or edit its text. "
      "A PR item's key is owner/repo#N; a task's key is its id.",
      "inputSchema": _schema({"set": _SET}, [])},
     {"name": "get_work", "description": "One work item by key: state, who has it, the PR and its checks, "
