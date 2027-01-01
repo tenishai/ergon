@@ -20,6 +20,8 @@ What changes for someone using ergon. Versions are the tags on PyPI (`tenish-erg
 
 ### Fixed
 
+- `ergon reap --apply` could lose a commit made in a worktree while reap was checking it: the worktree went and its branch was
+  deleted with the new commit on it. Reap now deletes a branch only if it is still at the commit it checked.
 - The `-dev` image's pi uses minimatch 11.0.25, which fixes three ways a file pattern could use up CPU or memory.
 - Chat couldn't show plans: `list_work` left them out, though the Work page had them. It now returns each plan with who acts
   next on every issue (issue 156).
