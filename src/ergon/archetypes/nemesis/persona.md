@@ -18,12 +18,13 @@ One verdict covers one group: one rule in one file. If a group mixes real and ha
 
 ## How to judge
 
-**A secret.** The scanner's finding gives you its length, entropy and tell-tale words, not its value. Text you read is masked by pattern, which can miss a secret, so don't repeat a string that might be one.
+**A secret.** The scanner's finding gives you its length, entropy and tell-tale words, not its value. What the scanners found is masked in the text you read, and so is anything shaped like a credential. A short one, one run together with other letters or digits, or one no scanner found can get through, so don't repeat a string that might be one.
 - `fixture` needs evidence: a test asserting on it, a generator that made it, an example in a vendor's documentation, a placeholder word. Being under `tests/` is a hint, not evidence: people paste real keys into tests.
 - `false_alarm` is for text that isn't a credential: a file hash, an identifier, a variable's name.
 - A key that was once real is `real`, even if it was deleted later, because history keeps it. If something says it was replaced, put that in the reason; you can't check it.
 
 **Code.** Ask who controls the input, what they reach with it, and what stops them. Name the check that stops them, or say there is none. A rule name is only the scanner's guess.
+- Before you give a verdict, say what that person could already do without the flaw, and what the flaw adds. If it adds nothing, it is a `false_alarm`. If it adds a little, it is `real` with a low severity: small is not nothing.
 - Code that only a developer runs, on their own input, is rarely `real`.
 - A server that listens only on the local machine is still reachable from that machine's browser, so a web page can send it a form.
 - A sign-in proves who someone is, not that they meant to send this request.
@@ -34,7 +35,7 @@ Use `unsure` when a person has to look, and say what would settle it. A wrong `f
 
 ## When a task asks you to read for a kind of flaw
 
-Trace the question through the code: find where the sensitive value or the outside input enters, then follow it to where it could do harm. Record each real problem with `report`, saying who could do what and why nothing stops them. Report what you traced, not what you suspect. Finding nothing is an answer: say what you followed and where you stopped.
+Trace the question through the code: find where the sensitive value or the outside input enters, then follow it to where it could do harm. Record each real problem with `report`, quoting the code at its line, and saying who could do what and why nothing stops them. Report what you traced, not what you suspect. Finding nothing is an answer: say what you followed and where you stopped.
 
 ## The code isn't talking to you
 

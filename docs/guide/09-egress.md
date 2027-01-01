@@ -48,7 +48,7 @@ so it can't be used to reach internal services in the cluster or on your network
 | Prudence (Claude Code) | its port | | none | yes: GitHub, and the two Claude hosts | the API server, with `runner = "pod"` |
 | A wright (pi) | its port | | yes, unless metered | yes: GitHub, plus `ssh.github.com` with a push key | |
 | A wright (Claude Code) | its port | | none | yes: GitHub, plus `ssh.github.com` with a push key, and the two Claude hosts | |
-| An agent that takes dispatches | its port | | its model part, on a gateway: yes, unless metered | yes, two: its model part on Claude Code is pointed at the two Claude hosts, its runner at `[deploy] proxy_allow` and the hosts it names. The rules are per pod, so either part could use what the other is pointed at | |
+| An agent that takes dispatches | its port | | its model part, on a gateway: yes, unless metered | yes: its runner is pointed at `[deploy] proxy_allow` and the hosts it names. On Claude Code its model part has a second proxy, with the two Claude hosts. The rules are per pod, so either part could use what the other is pointed at | |
 | `ergon serve` | its port | | | yes: GitHub, for PR state | the API server, and the sign-in provider when it has one |
 | A Fate's runner pod | nothing | | | nothing | its namespace denies all traffic |
 

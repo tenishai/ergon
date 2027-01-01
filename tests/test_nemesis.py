@@ -2,6 +2,7 @@
 import dataclasses
 import json
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -379,7 +380,7 @@ def test_a_persons_verdict_and_one_on_a_secret_are_not_reopened(store, clone):
 
 def test_a_problem_she_found_is_looked_at_again_and_can_be_fixed(store, clone):
     t = nemesis_mcp.Tools(store)
-    found = {"repo": "acme/priv", "path": "app.py", "line": 3, "title": "prints the key", "severity": "high", "reason": WHY}
+    found = {"repo": "acme/priv", "path": "app.py", "line": 3, "quote": "print(key)", "title": "prints the key", "severity": "high", "reason": WHY}
     grp = json.loads(ask(t, "report", **found)[0])["group"]
     commit(clone, app="import os\n")
     assert store.reopen("acme/priv", n.head(store, "acme/priv")) == 1
@@ -388,6 +389,8 @@ def test_a_problem_she_found_is_looked_at_again_and_can_be_fixed(store, clone):
     ask(t, "read", repo="acme/priv", path="app.py")
     assert ask(t, "decide", **fixed)[1] is False
     assert store.groups() == []
+    assert ask(t, "report", **found)[1] and store.groups() == []  # the code she quotes is gone
+    commit(clone, app="import os\nkey = 1\nprint(key)\n")
     ask(t, "report", **found)
     assert [g["verdict"] for g in store.groups()] == ["real"]
 
@@ -455,7 +458,7 @@ def test_she_can_go_from_a_finding_to_a_verdict(store, clone):
 
 def test_she_can_record_what_no_scanner_named_and_a_rescan_keeps_it(store, clone):
     t = nemesis_mcp.Tools(store)
-    args = {"repo": "acme/priv", "path": "app.py", "line": 3, "title": "prints the key", "severity": "high", "reason": "x reads the log"}
+    args = {"repo": "acme/priv", "path": "app.py", "line": 3, "quote": "print(key)", "title": "prints the key", "severity": "high", "reason": "x reads the log"}
     assert ask(t, "report", **args)[1] is False
     assert ask(t, "report", **{**args, "path": "no.py"})[1] is True
     assert store.opened("acme/priv") == set()  # reporting on a file isn't reading it
@@ -569,6 +572,117 @@ def test_one_repositorys_scan_looks_only_there(store, clone, monkeypatch):
         n.discover(cfg, "other/priv")
 
 
+def test_a_value_a_scanner_found_is_hidden_wherever_she_looks(store, clone):
+    plain = "sunflower" + "-meadow"  # nothing about its shape gives it away
+    (clone / "db.py").write_text(f'connect("db", "{plain}")\nx = "{plain}s"\nopen("sunflower")\n')
+    git(clone, "add", "-A")
+    git(clone, "commit", "-q", "-m", "y")
+    t = nemesis_mcp.Tools(store)
+    assert plain in ask(t, "read", repo="acme/priv", path="db.py")[0]
+    report = json.dumps([{"RuleID": "r", "File": "old.py", "StartLine": 1, "Commit": "c", "Secret": plain, "Description": "d"}])
+    store.record("acme/pub", "gitleaks", n.parse_gitleaks(report, store.value_key()))
+    shown = ask(t, "read", repo="acme/priv", path="db.py")[0]
+    assert shown == f'1: connect("db", "<masked:16>")\n2: x = "{plain}s"\n3: open("sunflower")'  # a longer word is another word
+    assert plain + '"' not in ask(t, "search", repo="acme/priv", pattern="connect")[0]
+    assert store.mask(f'"a\\n{plain}"') == '"a\\n<masked:16>"'
+    grp = store.groups()[0]["grp"]
+    with store.db:  # written before anyone knew the value
+        store.db.execute("UPDATE findings SET reason = ?", (f"the password is {plain}",))
+    assert plain not in ask(t, "group", group=grp)[0]
+    store.decide(grp, "real", f"db.py line 1 still uses {plain} to sign in", "nemesis")
+    assert plain not in "\n".join(store.db.iterdump())
+
+
+@pytest.mark.parametrize(("line", "quote", "at"), [
+    (3, "print(key)", 3), (1, "print( key )", None), (1, "print(key)", 3), (2, "import os", 1), (9, "print(key)", None),
+    (3, "print(token)", None), (3, "key", None), (1, "import os\nkey = ", 1), (-5, "import os", None),
+])
+def test_a_problem_she_reports_is_where_she_says(store, clone, line, quote, at):
+    args = {"repo": "acme/priv", "path": "app.py", "line": line, "quote": quote, "title": "t", "severity": "low", "reason": WHY}
+    out, bad = ask(nemesis_mcp.Tools(store), "report", **args)
+    assert bad is (at is None)
+    assert [g["line"] for g in store.groups()] == ([at] if at else [])
+    assert at or "quote" in out
+
+
+def test_a_line_keeps_its_number_below_a_secret_that_spans_lines(store, clone):
+    pem = "-----BEGIN RSA PRIVATE KEY-----\n" + "abcd\n" * 5 + "-----END RSA PRIVATE KEY-----\n"
+    plain = "first words\nsecond words\nthird words"
+    (clone / "conf.py").write_text(f'a = """{pem}"""\nb = """{plain}"""\neval(request)\n')
+    git(clone, "add", "-A")
+    git(clone, "commit", "-q", "-m", "y")
+    report = json.dumps([{"RuleID": "r", "File": "old.py", "StartLine": 1, "Commit": "c", "Secret": plain, "Description": "d"}])
+    store.record("acme/pub", "gitleaks", n.parse_gitleaks(report, store.value_key()))
+    t = nemesis_mcp.Tools(store)
+    assert ask(t, "search", repo="acme/priv", pattern="eval")[0] == "conf.py:12:eval(request)"
+    shown = ask(t, "read", repo="acme/priv", path="conf.py")[0]
+    assert "12: eval(request)" in shown and "abcd" not in shown and "words" not in shown
+    assert "words" not in ask(t, "search", repo="acme/priv", pattern="second")[0]  # one line of it is part of it
+    args = {"repo": "acme/priv", "path": "conf.py", "line": 12, "quote": "eval(request)", "title": "t", "severity": "low", "reason": WHY}
+    assert ask(t, "report", **args)[1] is False
+    assert [g["line"] for g in store.groups(repo="acme/priv")] == [12]
+
+
+def test_a_known_value_never_uncovers_the_rest_of_a_longer_one(store):
+    report = json.dumps([{"RuleID": "r", "File": "a", "StartLine": 1, "Commit": "c", "Secret": "sunflower", "Description": "d"}])
+    store.record("acme/pub", "gitleaks", n.parse_gitleaks(report, store.value_key()))
+    tail = "a8f3k2" + "m9x1"
+    for text in (f'f("sunflower-{tail}")', f"Bearer sunflower-{tail}", f"f('{tail}/sunflower')"):
+        assert tail not in store.mask(text) and "sunflower" not in store.mask(text), text
+    assert store.mask("API_KEY=" + tail * 2).startswith("API_KEY=<masked:")
+
+
+def test_values_that_overlap_are_hidden_whole(store):
+    report = json.dumps([{"RuleID": "r", "File": "a", "StartLine": i, "Commit": "c", "Secret": s, "Description": "d"}
+                         for i, s in enumerate(["alpha-bravo", "bravo-charlie"])])
+    store.record("acme/pub", "gitleaks", n.parse_gitleaks(report, store.value_key()))
+    assert store.mask('x("alpha-bravo-charlie")') == 'x("<masked:19>")'
+
+
+@pytest.mark.parametrize("line", [2, 4, 7])
+def test_a_quote_wrapped_her_own_way_is_placed_where_it_starts(store, clone, line):
+    commit(clone, app="a = 1\nb = 2\nc = 3\nd = 4\nrun(first, second, third)\n")
+    assert n.find_quote(store, "acme/priv", "app.py", line, "run(first,\n    second,\n    third)") == 5
+    with pytest.raises(n.NemesisError, match="within 3 lines"):
+        n.find_quote(store, "acme/priv", "app.py", 1, "run(first,\n    second,\n    third)")
+
+
+def test_blank_lines_are_masked_quickly():
+    began = time.monotonic()
+    n.mask("a = 1\n" + "\n" * 5000 + "API_TOKEN=plainword\n")
+    assert time.monotonic() - began < 2
+
+
+def test_a_file_name_that_is_not_text_does_not_end_a_search(store, clone, monkeypatch):
+    real = n._git
+    monkeypatch.setattr(n, "_git", lambda c, *a, **k: real(c, *a, **k) + ("HEAD:b\ufffd.py\x001\x00print(1)\n" if a[0] == "grep" else ""))
+    out, bad = ask(nemesis_mcp.Tools(store), "search", repo="acme/priv", pattern="print")
+    assert not bad and "app.py:3:print(key)" in out and "b\ufffd.py:1:(not shown" in out
+
+
+def test_the_queue_hides_a_value_found_after_the_title_was_written(store, clone):
+    store.report("acme/priv", "app.py", 3, "logs sunflower to stdout", "low", WHY, "old")
+    store.reopen("acme/priv", n.head(store, "acme/priv"))
+    report = json.dumps([{"RuleID": "r", "File": "a", "StartLine": 1, "Commit": "c", "Secret": "sunflower", "Description": "d"}])
+    store.record("acme/pub", "gitleaks", n.parse_gitleaks(report, store.value_key()))
+    out = ask(nemesis_mcp.Tools(store), "pending", repo="acme/priv")[0]
+    assert "logs <masked:9> to stdout" in out and "sunflower" not in out
+
+
+def test_a_path_with_a_colon_can_be_searched(store, clone):
+    (clone / "a:7:b.py").write_text("x = 1\nneedle()\n")
+    git(clone, "add", "-A")
+    git(clone, "commit", "-q", "-m", "y")
+    assert ask(nemesis_mcp.Tools(store), "search", repo="acme/priv", pattern="needle")[0] == "a:7:b.py:2:needle()"
+
+
+def test_a_quote_may_hold_what_was_masked(store, clone):
+    t = nemesis_mcp.Tools(store)
+    shown = ask(t, "read", repo="acme/priv", path="app.py", start=2, lines=1)[0].removeprefix("2: ")
+    assert "<masked" in shown
+    assert ask(t, "report", repo="acme/priv", path="app.py", line=2, quote=shown, title="t", severity="low", reason=WHY)[1] is False
+
+
 def test_a_group_with_several_severities_is_listed_once_at_the_worst(store):
     store.record("acme/priv", "osv-scanner", [finding(identity=str(i), severity=s) for i, s in enumerate(["medium", "high", "low"])])
     [row] = store.groups()
@@ -634,6 +748,30 @@ def test_nothing_new_wakes_nobody_and_still_says_what_was_missed(scripts):
     assert run("prepare") == 3 and not Path("brief.md").exists()
     assert run("collect") == 0
     assert out()["not_checked"] == ["acme/priv: gitleaks: took too long"] and out()["findings"] == []
+    assert out()["complete"] is False
+
+
+def test_a_run_that_covered_everything_is_complete(scripts, monkeypatch):
+    run, _ = scripts
+    monkeypatch.setattr(n, "scan", lambda *_, **__: (0, []))
+    assert run("prepare") == 3 and run("collect") == 0
+    assert (out()["not_checked"], out()["complete"]) == ([], True)
+
+
+def test_files_a_scanner_skipped_are_counted_and_do_not_fail_the_run(scripts, monkeypatch, tmp_path):
+    run, _ = scripts
+    monkeypatch.undo()  # the real scan, with the scanners stubbed
+    monkeypatch.setenv("ERGON_HOME", str(tmp_path / "ergon"))
+    monkeypatch.setenv("ERGON_SET", "s")
+    monkeypatch.chdir(tmp_path / "work")
+    root = tmp_path / "ergon/s/nemesis/clones"
+    report = json.dumps({"results": [], "errors": [{"path": f"{root}/acme/priv/app.py"}]})
+    monkeypatch.setattr(n, "missing_tools", lambda cfg: [])
+    monkeypatch.setattr(n, "discover", lambda cfg, only="": [("acme/priv", "PRIVATE", False)])
+    monkeypatch.setattr(n, "fetch", lambda *_: None)
+    monkeypatch.setattr(n, "run_tool", lambda cfg, tool, *_: report if tool == "semgrep" else "")
+    assert run("prepare", "repo:acme/priv") == 3 and run("collect", "repo:acme/priv") == 0
+    assert (out()["not_checked"], out()["complete"]) == (["acme/priv: semgrep: 1 files not checked in full"], True)
 
 
 def test_a_run_reports_ids_and_verdicts_and_never_what_she_wrote(scripts, tmp_path):

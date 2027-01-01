@@ -14,15 +14,18 @@ module is the part with no model in it:
 with no verdict. Telling people, and turning findings into issues, are not here: a consumer reads
 `ergon nemesis list --json`, where `route` says what may be said in public.
 
-**A secret a scanner finds is stored only as a keyed hash** (to recognise it again) and a few
-features (length, entropy). Its raw match stays in this process's memory. Text read from a
-repository's files passes through `mask`, which works by pattern: it can miss an unusual secret,
-so don't treat what the agent sees, or writes in a reason, as free of them. No key is ever tried
+**A secret a scanner finds is stored only as a keyed hash** (to recognise it again), 12 bits of a
+checksum of its first characters, and a few features (length, entropy). Its raw match stays in this process's memory. Text read from a
+repository's files passes through `Store.mask`, which hides the values the secret scanners found and
+whatever `mask` knows by its shape. What has no known shape gets through when no scanner found it, when
+it is under MIN_KNOWN characters, or when it is run together with other letters or digits, so
+don't treat what the agent sees, or writes in a reason, as free of them. No key is ever tried
 against the service that issued it.
 """
 
 from __future__ import annotations
 
+import bisect
 import fcntl
 import fnmatch
 import hashlib
@@ -37,6 +40,7 @@ import shutil
 import sqlite3
 import subprocess
 import tomllib
+import zlib
 from collections import Counter
 from collections.abc import Container, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -69,6 +73,8 @@ IMAGES = {
     "semgrep": "semgrep/semgrep:1.189.0",
     "osv-scanner": "ghcr.io/google/osv-scanner:v2.8.1",
 }
+#: How far from the line she names a quote may be.
+QUOTE_NEAR = 3
 _REPO = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+")
 
 
@@ -138,10 +144,10 @@ def _check_repo(name: str) -> str:
 
 # -- masking secrets ---------------------------------------------------------
 
-_URL_PASSWORD = re.compile(r"([a-z][a-z0-9+.-]*://[^/\s:@\"']*:)[^@\s\"']+(@)", re.I)
-_PEM = re.compile(r"(-----BEGIN [A-Z ]*PRIVATE KEY-----).*?(-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S)
+_URL_PASSWORD = re.compile(r"([a-z][a-z0-9+.-]*://[^/\s:@\"']*:)([^@\s\"']+)(@)", re.I)
+_PEM = re.compile(r"(-----BEGIN [A-Z ]*PRIVATE KEY-----)(.*?)(-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S)
 _ASSIGNED = re.compile(r"((?:api[_-]?key|passw(?:or)?d|secret|token|credential)\w*[\"']?\s*[:=]\s*[\"'])([^\"'\n]+)([\"'])", re.I)
-_ENV_LINE = re.compile(r"^(\W*(?:\d+:)?\s*(?:export )?[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSW|PWD|CREDENTIAL)[A-Z0-9_]*\s*=\s*)([^\s\"'$]{4,})", re.M)
+_ENV_LINE = re.compile(r"^([^\w\n]*(?:\d+:)?[^\S\n]*(?:export )?[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSW|PWD|CREDENTIAL)[A-Z0-9_]*\s*=\s*)([^\s\"'$]{4,})", re.M)
 _YAML_LINE = re.compile(r"((?:passw(?:or)?d|secret|token|api[_-]?key)\w*:\s+)(?=[^\s\"']*[\d!@#%^&*])([^\s\"'(){}\[\],]{5,})", re.I)
 _BEARER = re.compile(r"\b(Bearer|Basic)(\s+)(?=[^\s\"']*\d)([A-Za-z0-9+/_.=~-]{8,})")
 _LONG = re.compile(r"[A-Za-z0-9+/_=-]{16,}")
@@ -158,16 +164,38 @@ def _looks_random(token: str) -> bool:
                for p in re.split(r"[_/=+-]+", token))
 
 
-def mask(text: str) -> str:
-    """`text` with anything shaped like a credential replaced. It errs towards hiding: a commit
-    hash goes too."""
-    text = _PEM.sub(r"\1 <masked> \2", text)
-    text = _URL_PASSWORD.sub(r"\1<masked>\2", text)
-    text = _ASSIGNED.sub(lambda m: f"{m[1]}<masked:{len(m[2])}>{m[3]}", text)
-    text = _BEARER.sub(lambda m: f"{m[1]}{m[2]}<masked:{len(m[3])}>", text)
-    text = _ENV_LINE.sub(lambda m: f"{m[1]}<masked:{len(m[2])}>", text)
-    text = _YAML_LINE.sub(lambda m: f"{m[1]}<masked:{len(m[2])}>", text)
-    return _LONG.sub(lambda m: f"<masked:{len(m[0])}>" if _looks_random(m[0]) else m[0], text)
+#: Each shape but `_LONG`, and the group that holds the secret itself.
+_SHAPES = ((_PEM, 2), (_URL_PASSWORD, 2), (_ASSIGNED, 2), (_BEARER, 3), (_ENV_LINE, 2), (_YAML_LINE, 2))
+
+
+def mask(text: str, known: Iterable[tuple[int, int]] = ()) -> str:
+    """`text` with anything shaped like a credential replaced, and the `known` stretches of it. It errs
+    towards hiding: a commit hash goes too. Every line keeps its number.
+
+    What to hide is settled on the text as it was. Hiding a known value first would leave the rest of a
+    longer credential too short to recognise."""
+    shaped = [m.span(group) for shape, group in _SHAPES for m in shape.finditer(text)]
+    starts = [start for start, _ in sorted(shaped)]
+    # A run that holds one of those is mostly the name in front of it, as in API_KEY=...
+    runs = [m.span() for m in _LONG.finditer(text) if _looks_random(m[0])
+            and bisect.bisect_left(starts, m.start()) == bisect.bisect_left(starts, m.end())]
+    out, done = [], 0
+    for start, end in _joined([*shaped, *runs, *known]):
+        out += [text[done:start], f"<masked:{end - start}>", "\n" * text.count("\n", start, end)]
+        done = end
+    out.append(text[done:])
+    return _LONG.sub(lambda m: f"<masked:{len(m[0])}>" if _looks_random(m[0]) else m[0], "".join(out))
+
+
+def _joined(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The spans in order, those that overlap made one."""
+    out: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if out and start < out[-1][1]:
+            out[-1] = (out[-1][0], max(end, out[-1][1]))
+        elif end > start:
+            out.append((start, end))
+    return out
 
 
 def features(value: str) -> dict[str, Any]:
@@ -178,6 +206,7 @@ def features(value: str) -> dict[str, Any]:
         "entropy": round(entropy(value), 1),
         "placeholder_words": sorted(w for w in ("example", "test", "fake", "dummy", "placeholder", "changeme",
                                                 "xxxx", "1234", "abcd", "hunter2", "redacted") if w in low),
+        "only_words": bool(re.fullmatch(r"[A-Za-z]+(?:[ ._-]+[A-Za-z]+)*", value)),
         "is_a_variable": bool(re.search(r"\$\{?\w|\{\w*\}|<\w+>|%s", value)),
     }
 
@@ -201,6 +230,7 @@ CREATE TABLE IF NOT EXISTS opened (
   repo TEXT NOT NULL, path TEXT NOT NULL, blob TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (repo, path, blob));
 CREATE TABLE IF NOT EXISTS relies (
   grp TEXT NOT NULL, repo TEXT NOT NULL, path TEXT NOT NULL, blob TEXT NOT NULL, PRIMARY KEY (grp, path));
+CREATE TABLE IF NOT EXISTS secret_values (hash TEXT PRIMARY KEY, length INTEGER NOT NULL, start INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS findings_grp ON findings (grp);
 """
 
@@ -216,6 +246,8 @@ class Finding:
     identity: str
     commit: str = ""
     detail: dict[str, Any] = field(default_factory=dict)
+    #: Of a secret, `_start` of its value.
+    start: int = 0
 
 
 def _digest(*parts: str) -> str:
@@ -224,6 +256,22 @@ def _digest(*parts: str) -> str:
 
 def _now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+#: A shorter value is too likely to be an ordinary word in the code.
+MIN_KNOWN = 6
+#: Changes when a scan starts keeping something more, so that history is read again once.
+_KEEPS = "2"
+
+
+def _value_hash(key: bytes, value: str) -> str:
+    return hmac.digest(key, value.encode(), "sha256").hex()
+
+
+def _start(value: str) -> int:
+    """12 bits of a value's first characters: enough to skip nearly all of a text without hashing it,
+    and too few to tell what they were."""
+    return zlib.crc32(value[:MIN_KNOWN].encode()) & 0xFFF
 
 
 class Store:
@@ -244,7 +292,7 @@ class Store:
         return self.home / "clones"
 
     def value_key(self) -> bytes:
-        """The key secret values are hashed under, so the store can't be searched for a guess."""
+        """The key secret values are hashed under, so findings.db alone can't confirm a guess (`_start` can rule one out)."""
         path = self.home / "value.key"
         try:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -254,6 +302,34 @@ class Store:
             key = secrets.token_bytes(32)
             f.write(key)
         return key
+
+    def known_values(self) -> dict[int, dict[int, set[str]]]:
+        """How a value starts (`_start`), to its length, to hashes: the values the secret scanners found."""
+        known: dict[int, dict[int, set[str]]] = {}
+        for r in self.db.execute("SELECT * FROM secret_values ORDER BY length DESC"):
+            known.setdefault(r["start"], {}).setdefault(r["length"], set()).add(r["hash"])
+        return known
+
+    def mask(self, text: str, known: Mapping[int, Mapping[int, Container[str]]] | None = None) -> str:
+        """`text` without the values the secret scanners found in any repository of the set, or anything
+        `mask` knows by its shape. Only the values' hashes are kept, so each stretch of the text that is as
+        long as one, starts like it, and doesn't start or end inside a word, is hashed and looked up."""
+        if known is None:
+            known = self.known_values()
+        if known:
+            key, n, found = self.value_key(), len(text), []
+            # After a backslash, a letter is an escape such as \n, not the start of the word.
+            edge = [i == 0 or i == n or not (text[i - 1].isalnum() and text[i].isalnum()) or i > 1 and text[i - 2] == "\\"
+                    for i in range(n + 1)]
+            for i in range(n):
+                if not edge[i]:
+                    continue
+                for size, hashes in known.get(_start(text[i:i + MIN_KNOWN]), {}).items():  # longest first
+                    if i + size <= n and edge[i + size] and _value_hash(key, text[i:i + size]) in hashes:
+                        found.append((i, i + size))  # one that overlaps it still counts: mask() joins them
+                        break
+            return mask(text, found)
+        return mask(text)
 
     def set_repos(self, repos: Iterable[tuple[str, str, bool]]) -> None:
         with self.db:
@@ -268,6 +344,11 @@ class Store:
     def scanned(self, repo: str, tool: str) -> str:
         row = self.db.execute("SELECT digest FROM scans WHERE repo = ? AND tool = ?", (repo, tool)).fetchone()
         return row["digest"] if row else ""
+
+    def notes(self, since: str, repo: str = "") -> list[str]:
+        """What the scans that finished since then say they couldn't check in full."""
+        return [f"{r['repo']}: {r['tool']}: {r['note']}" for r in self.db.execute(
+            "SELECT * FROM scans WHERE note <> '' AND at >= ? AND ? IN ('', repo) ORDER BY repo, tool", (since, repo))]
 
     def record(self, repo: str, tool: str, found: Iterable[Finding], *, digest: str = "", note: str = "",
                known: Iterable[Known] = (), tree: Mapping[str, str] | None = None, skipped: Container[str] = (),
@@ -285,6 +366,8 @@ class Store:
                                      "AND tool = ?", (repo, tool)).fetchall()
             self.db.execute("UPDATE findings SET present = 0 WHERE repo = ? AND tool = ?", (repo, tool))
             for f in found:
+                if tool in SECRET_TOOLS and f.detail.get("length", 0) >= MIN_KNOWN:
+                    self.db.execute("INSERT OR IGNORE INTO secret_values VALUES (?,?,?)", (f.identity, f.detail["length"], f.start))
                 fid = _digest(repo, tool, f.rule, f.path, f.identity)[:16]
                 grp = _digest(repo, tool, f.rule, f.path)[:12]
                 cur = self.db.execute(
@@ -318,6 +401,7 @@ class Store:
     def report(self, repo: str, path: str, line: int, title: str, severity: str, reason: str, blob: str = "") -> str:
         """A problem the agent found by reading, which no scanner named. Returns its group."""
         self.visibility(repo)
+        title, reason = self.mask(title), self.mask(reason)
         if severity not in SEVERITIES[:4]:
             raise NemesisError(f"severity must be one of {', '.join(SEVERITIES[:4])}")
         rule, now = "read", _now()
@@ -328,10 +412,10 @@ class Store:
                 "first_seen, last_seen, verdict, reason, decided_by, decided_at, judged) "
                 "VALUES (?,?,?,?,?,?,?,?,'',?,'{}',1,?,?,'real',?,'nemesis',?,?) "
                 "ON CONFLICT (id) DO UPDATE SET last_seen = excluded.last_seen, line = excluded.line",
-                (fid, grp, repo, "nemesis", rule, severity, path, line, mask(title), now, now, mask(reason), now, severity))
+                (fid, grp, repo, "nemesis", rule, severity, path, line, title, now, now, reason, now, severity))
             # Fixed once, and found again.
             self.db.execute("UPDATE findings SET present = 1, verdict = 'real', reason = ?, decided_by = 'nemesis', "
-                            "decided_at = ? WHERE id = ? AND verdict = 'fixed'", (mask(reason), now, fid))
+                            "decided_at = ? WHERE id = ? AND verdict = 'fixed'", (reason, now, fid))
             if blob:
                 self.db.execute("INSERT OR REPLACE INTO relies VALUES (?,?,?,?)", (grp, repo, path, blob))
         return grp
@@ -418,7 +502,7 @@ class Store:
         with self.db:
             n = self.db.execute("UPDATE findings SET verdict = ?, reason = ?, decided_by = ?, decided_at = ?, judged = ?, "
                                 f"present = ? WHERE grp = ? AND present = 1{keep}",
-                                (verdict, mask(reason.strip()), by, _now(), severity, verdict != "fixed", grp)).rowcount
+                                (verdict, self.mask(reason.strip()), by, _now(), severity, verdict != "fixed", grp)).rowcount
             if n:
                 self.db.execute("DELETE FROM relies WHERE grp = ?", (grp,))
                 self.db.executemany("INSERT INTO relies VALUES (?,?,?,?)",
@@ -520,12 +604,18 @@ def judge(store: Store, grp: str, verdict: str, reason: str, severity: str = "",
     return store.decide(grp, verdict, reason, "nemesis", severity, relies)
 
 
+def _masked_lines(store: Store, clone: Path, at: str) -> list[str]:
+    """A file's lines, numbered as git numbers them. Always masked whole: a secret can span lines."""
+    lines = store.mask(_git(clone, "show", at)).split("\n")
+    return [x.removesuffix("\r") for x in (lines if lines[-1] else lines[:-1])]
+
+
 def read(store: Store, repo: str, path: str, start: int = 1, lines: int = 80, commit: str = "") -> str:
     """Lines of a file as committed, masked. Read through git, so a link can't lead outside."""
     if commit and not re.fullmatch(r"[0-9a-f]{7,40}", commit):
         raise NemesisError("commit must be a hash")
     clone, at = _clone(store, repo), f"{commit or 'HEAD'}:{path}"
-    text = mask(_git(clone, "show", at)).splitlines()
+    text = _masked_lines(store, clone, at)
     first, lines = max(1, start), max(1, min(lines, 400))
     out = [f"{n}: {line[:400]}" for n, line in enumerate(text, 1) if first <= n < first + lines]
     if out:
@@ -533,19 +623,40 @@ def read(store: Store, repo: str, path: str, start: int = 1, lines: int = 80, co
     return "\n".join(out) or f"{path} has {len(text)} lines"
 
 
+def find_quote(store: Store, repo: str, path: str, line: int, quote: str) -> int:
+    """The line where `quote` starts in the current file, as `read` shows it. It has to be within QUOTE_NEAR
+    lines of `line`: a problem reported at a place that doesn't hold the code it describes isn't recorded."""
+    def plain(text: str) -> str:
+        return " ".join(text.split())
+    want = plain(quote)
+    if len(want) < 6:
+        raise NemesisError("quote the code that is wrong, at least a few words of it")
+    text = _masked_lines(store, _clone(store, repo), f"HEAD:{path}")
+    size = len([x for x in quote.splitlines() if x.strip()])
+    for at in sorted(range(max(1, line - QUOTE_NEAR), min(len(text), line + QUOTE_NEAR) + 1), key=lambda n: abs(n - line)):
+        # Blank lines may sit between the quoted ones.
+        rows = [x for x in text[at - 1:at - 1 + 2 * size + QUOTE_NEAR] if x.strip()][:size]
+        # It has to start in the first of them, however she wrapped it.
+        if text[at - 1].strip() and -1 < plain("\n".join(rows)).find(want) < len(plain(rows[0])):
+            return at
+    raise NemesisError(f"that quote isn't within {QUOTE_NEAR} lines of {path}:{line}. Read the file and quote it as shown, "
+                       "without the line numbers")
+
+
 def search(store: Store, repo: str, pattern: str, path: str = "") -> str:
     """Matches of an extended regular expression in the current code, masked; at most 100."""
-    out = _git(_clone(store, repo), "grep", "-nIE", "-e", pattern, "HEAD", *(["--", path] if path else []), ok=(0, 1))
-    hits, files = [], []
-    for line in out.splitlines():
-        where, number, code = line.removeprefix("HEAD:").split(":", 2)
-        hits.append(f"{where}:{number}:{mask(code)[:300]}")
-        files.append(where)
-    if hits:
+    clone = _clone(store, repo)
+    out = _git(clone, "grep", "-znIE", "-e", pattern, "HEAD", *(["--", path] if path else []), ok=(0, 1))
+    # A path may hold a colon, which is why it ends with a NUL.
+    found = [(m[1], int(m[2])) for m in re.finditer(r"^HEAD:([^\0]*)\0(\d+)[\0:]", out, re.M)]
+    shown = found[:100]
+    # git can't be asked for a file by a name that isn't UTF-8, since the name was changed to read it here.
+    files = {p: _masked_lines(store, clone, f"HEAD:{p}") for p in dict.fromkeys(p for p, _ in shown) if "\ufffd" not in p}
+    if files:
         tree = head(store, repo)
-        store.saw(repo, {p: tree[p] for p in files[:100] if p in tree})
-    more = f"\n({len(hits) - 100} more; narrow the pattern or give a path)" if len(hits) > 100 else ""
-    return "\n".join(hits[:100]) + more or "no match"
+        store.saw(repo, {p: tree[p] for p in files})
+    more = f"\n({len(found) - 100} more; narrow the pattern or give a path)" if len(found) > 100 else ""
+    return "\n".join(f"{p}:{n}:{files[p][n - 1][:300] if p in files else '(not shown: the file name is not UTF-8)'}" for p, n in shown) + more or "no match"
 
 
 # -- the scanners -------------------------------------------------------------------
@@ -598,8 +709,8 @@ def run_tool(cfg: Config, tool: str, source: Path, timeout: int, inside: str = "
 
 
 def _secret(key: bytes, rule: str, path: str, line: int, commit: str, value: str, title: str) -> Finding:
-    return Finding(rule, "high", path, line, title, hmac.new(key, value.encode(), hashlib.sha256).hexdigest(),
-                   commit, features(value))
+    return Finding(rule, "high", path, line, title, _value_hash(key, value),
+                   commit, features(value), _start(value))
 
 
 def parse_gitleaks(text: str, key: bytes) -> list[Finding]:
@@ -773,7 +884,7 @@ def _scan(store: Store, cfg: Config, refresh: bool, full: bool, jobs: int, only:
         ready = [n for n in names if (store.clones / n / ".git").is_dir()]
         problems += [f"{n}: no copy to scan" for n in names if n not in ready and n not in stale]
         refs = {n: _git(store.clones / n, "for-each-ref", "--format=%(objectname) %(refname)") for n in ready}
-        todo = [(n, t, _digest(refs[n], cfg.images[t])) for n in ready if refs[n] for t in SECRET_TOOLS]
+        todo = [(n, t, _digest(refs[n], cfg.images[t], _KEEPS)) for n in ready if refs[n] for t in SECRET_TOOLS]
         trees = {n: head(store, n) for n in ready if refs[n]}
         # The same history and scanner give the same answer.
         todo = [x for x in todo if full or store.scanned(x[0], x[1]) != x[2]]

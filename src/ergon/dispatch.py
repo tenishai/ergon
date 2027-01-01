@@ -18,7 +18,7 @@ workspace as their working directory. ERGON_PYTHON is an interpreter that can im
 - prepare gets `{v, agent, target, options, workspace}` and leaves `brief.md` in the workspace.
   Exit 0 means there is something to judge, 3 that there isn't, anything else that it failed.
 - collect gets the same plus `outcome`, `reply` (a file, or "" when no model ran) and `out`, the file
-  to write its part of the result to: `{commit, verdict, findings, evidence, not_checked}`.
+  to write its part of the result to: `{commit, verdict, findings, evidence, not_checked, complete}`.
 
 `store` is a folder in the set's state dir that the agent keeps between dispatches; the scripts and the
 model part can both write it, and the model part is told where it is (ERGON_STORE). `config` is a file
@@ -74,7 +74,7 @@ TARGETS = {
     "set": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*"),
     "path": re.compile(r"/[^\x00-\x1f]*"),
 }
-OUTCOMES = ("done", "nothing_to_judge", "refused", "prepare_failed", "judge_failed", "collect_failed")
+OUTCOMES = ("done", "nothing_to_judge", "incomplete", "refused", "prepare_failed", "judge_failed", "collect_failed")
 SEVERITIES = ("critical", "high", "medium", "low", "unknown")
 _NAME = re.compile(r"[a-z][a-z0-9_-]*")
 _HOST = re.compile(r"(?=.{1,253}\Z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
@@ -447,8 +447,14 @@ def _lines(value: Any, where: str) -> tuple[str, ...]:
 
 def read_result(req: Request, outcome: str, raw: Any, seconds: Mapping[str, int] | None = None) -> Result:
     """Check what a collect script wrote. The agent, target, outcome and times are ours, not the
-    script's, so it can't claim another run's."""
-    t = _table(raw, "result", ("commit", "verdict", "findings", "evidence", "not_checked"), ("not_checked",))
+    script's, so it can't claim another run's. `complete: false` makes the outcome `incomplete`: work that
+    should have been done wasn't, which must not read as a clean run."""
+    t = _table(raw, "result", ("commit", "verdict", "findings", "evidence", "not_checked", "complete"), ("not_checked",))
+    complete, missed = t.get("complete", True), _lines(t["not_checked"], "result: not_checked")
+    if not isinstance(complete, bool):
+        raise Refused("result: complete must be true or false")
+    if not complete and not missed:
+        raise Refused("result: not complete, but not_checked says nothing about what is missing")
     commit, verdict, findings = t.get("commit", ""), t.get("verdict", ""), t.get("findings", [])
     if not isinstance(commit, str) or (commit and not re.fullmatch(r"[0-9a-f]{40}", commit)):
         raise Refused("result: commit must be a full commit id")
@@ -462,7 +468,7 @@ def read_result(req: Request, outcome: str, raw: Any, seconds: Mapping[str, int]
                 and isinstance(f["status"], str) and _WORD.fullmatch(f["status"])):
             raise Refused(f"result: finding {i + 1} needs an id without spaces, a severity ({', '.join(SEVERITIES)}) "
                           "and a one-word status")
-    return Result(req.agent, req.target, outcome, _lines(t["not_checked"], "result: not_checked"), commit, verdict,
+    return Result(req.agent, req.target, outcome if complete else "incomplete", missed, commit, verdict,
                   tuple(findings), _lines(t.get("evidence", []), "result: evidence"), dict(seconds or {}))
 
 

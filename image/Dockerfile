@@ -59,8 +59,8 @@ ENV PATH=/opt/ergon/bin:$PATH
 # image/pi/package-lock.json and installed without its install scripts. npm goes once pi is
 # in. pi calls npm only to install pi packages (extensions), which a wright bundle doesn't
 # list, and an RPC session starts without it. Node 26.15.1's npm bundles a tar with 22 high
-# findings that only tar 8 fixes (npm 12.2.3 still takes ^7.5.22). Empty, the default, is the
-# Fates image, with neither.
+# findings that only tar 8 fixes (npm 12.2.3 still takes ^7.5.22). Empty, the default, leaves
+# out both: that is the Fates image, and with SCANNERS=1 the `-scan` one.
 ARG WRIGHT_TOOLCHAINS=
 COPY image/toolchains /opt/ergon-image/toolchains
 COPY image/pi /opt/pi

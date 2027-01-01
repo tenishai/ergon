@@ -272,6 +272,8 @@ def test_collect_reports_what_the_agent_did(agent, work, reply, outcome):
 @pytest.mark.parametrize("wrote, says", [
     ({}, "not_checked is missing"),
     ({"not_checked": "none"}, "list of strings"),
+    ({"not_checked": ["x"], "complete": "no"}, "true or false"),
+    ({"not_checked": [], "complete": False}, "says nothing about what is missing"),
     ({"not_checked": [], "outcome": "done"}, "unknown key 'outcome'"),
     ({"not_checked": [], "commit": "abc1234"}, "full commit id"),
     ({"not_checked": [], "verdict": "looks fine to me"}, "one word"),
