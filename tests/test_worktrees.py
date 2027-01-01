@@ -761,8 +761,29 @@ def test_reap_commit_made_after_the_salvage_is_kept(state, repo, prs, monkeypatc
     assert Path(r.path).is_dir() and git("rev-parse", "feat/t1", cwd=repo) == late[0]
 
 
-@pytest.mark.parametrize("crash", [False, True])
-def test_reap_commit_made_after_the_claim_keeps_the_branch_and_is_not_carried(state, repo, prs, monkeypatch, crash):
+def commit_detached(path, name):
+    git("checkout", "-q", "--detach", cwd=path)
+    return commit(path, name)
+
+
+def test_reap_commit_made_on_a_detached_head_during_the_pr_lookup_is_kept(state, repo, prs, monkeypatch):
+    """It moves HEAD and not the branch, and HEAD's reflog goes with the worktree."""
+    r, head = merged(state, repo, prs)
+    late = []
+
+    def lookup(_repo, _branch):
+        if not late:
+            late.append(commit_detached(r.path, "late.txt"))
+        return [PullRequest(7, "MERGED", head)]
+    monkeypatch.setattr(worktrees, "pull_requests", lookup)
+    code, lines = reap_lines(state, apply=True)
+    assert code == 0 and lines == [
+        f"keep t1: the worktree's HEAD moved from {head[:7]} to {late[0][:7]} after it was judged"]
+    assert git("rev-parse", "HEAD", cwd=r.path) == late[0] and branch_exists(repo, "feat/t1")
+    assert Receipts(state).by_key("t1").removing_at is None
+
+
+def test_reap_commit_made_after_the_claim_keeps_the_branch_and_is_not_carried(state, repo, prs, monkeypatch):
     """The last window: the claim is written, then a commit lands, then the worktree goes."""
     r, head = merged(state, repo, prs)
     real, late = Receipts.mark_removing, []
@@ -770,13 +791,8 @@ def test_reap_commit_made_after_the_claim_keeps_the_branch_and_is_not_carried(st
     def mark(self, key, tip=None):
         ok = real(self, key, tip)
         late.append(commit(r.path, "late.txt"))
-        if crash:
-            raise KeyboardInterrupt
         return ok
     monkeypatch.setattr(Receipts, "mark_removing", mark)
-    if crash:
-        with pytest.raises(KeyboardInterrupt):
-            reap_lines(state, apply=True)
     _, lines = reap_lines(state, apply=True)
     assert lines == [f"keep t1: worktree removed, but feat/t1 moved from {head[:7]} to {late[0][:7]} after it was "
                      "judged, so the branch is kept"]
@@ -784,6 +800,23 @@ def test_reap_commit_made_after_the_claim_keeps_the_branch_and_is_not_carried(st
     assert verdict(state, "t1").state == UNCARRIED
     git("branch", "-D", "feat/t1", cwd=repo)
     assert verdict(state, "t1").state == CARRIED
+    git("branch", "feat/t1", "main", cwd=repo)  # a new branch that reuses the name
+    assert verdict(state, "t1").state == CARRIED
+    repo.rename(repo.with_name("moved-away"))
+    assert verdict(state, "t1").state == UNKNOWN
+
+
+@pytest.mark.parametrize("how", [commit, commit_detached])
+def test_reap_finish_keeps_a_tree_that_gained_a_commit_after_the_claim(state, repo, prs, how):
+    """A run died after its claim, then someone committed: nothing is removed, the claim is taken back."""
+    r, head = merged(state, repo, prs)
+    assert Receipts(state).mark_removing("t1", head)
+    late = how(r.path, "late.txt")
+    code, lines = reap_lines(state, apply=True)
+    assert code == 0 and lines[0].endswith(f"moved from {head[:7]} to {late[:7]} after it was judged; "
+                                           "removal not finished, and the claim is taken back")
+    assert git("rev-parse", "HEAD", cwd=r.path) == late and branch_exists(repo, "feat/t1")
+    assert Receipts(state).by_key("t1").removing_at is None
 
 
 def test_reap_branch_that_cannot_be_re_read_is_skipped(state, repo, prs, monkeypatch):
