@@ -21,7 +21,10 @@ before anything is deleted, so a run that dies partway is finished by the next o
 finish-remove deletes the directory itself only when git can no longer use it as a working tree
 (its .git file gone, say). A tree locked since the claim, or one git can still use that has gained
 uncommitted or new files, is kept and the claim taken back; so is a tree whose unforced remove git
-refused because files were written after it was judged. While judging
+refused because files were written after it was judged. A commit made after judging leaves the tree
+clean, so the judged tip is recorded with the claim. The branch and the worktree's HEAD are compared
+with it just before the remove, and the tree is kept if either moved; the branch is compared again
+before it is deleted. While judging
 (a dry run, or assess), a git command or PR lookup that fails is a skip and nothing is removed.
 Under apply, a skip can also be a removal that started and didn't finish (the worktree removed but
 the branch drop failed, say): removing_at stays set, and the next run finishes it. A removed receipt
@@ -67,11 +70,13 @@ CREATE TABLE IF NOT EXISTS receipts (
     carry_state  TEXT,
     carry_detail TEXT,
     removing_at  TEXT,
-    removed_at   TEXT
+    removed_at   TEXT,
+    removing_tip TEXT,
+    kept_tip     TEXT
 );
 """
 # Columns added after the first release of the table, added in place to an older worktrees.db.
-LATER_COLUMNS = ("removing_at", "removed_at")
+LATER_COLUMNS = ("removing_at", "removed_at", "removing_tip", "kept_tip")
 
 
 class WorktreeError(Exception):
@@ -96,6 +101,8 @@ class Receipt:
     carry_detail: str | None = None
     removing_at: str | None = None
     removed_at: str | None = None
+    removing_tip: str | None = None
+    kept_tip: str | None = None
 
     def line(self) -> str:
         carry = f"{self.carry_state} at {self.carried_at}" if self.carry_state else "not checked"
@@ -222,20 +229,23 @@ class Receipts:
         log.debug("receipt %s bound to task %s", key, task_id)
         return r
 
-    def mark_removing(self, key: str) -> bool:
-        """Claim a receipt for removal. False if it is already claimed or removed (another reap)."""
+    def mark_removing(self, key: str, tip: str | None = None) -> bool:
+        """Claim a receipt for removal, with the tip that was judged. False if it is already claimed
+        or removed (another reap)."""
         with self._db() as db:
-            return db.execute("UPDATE receipts SET removing_at = ? WHERE key = ? AND removing_at IS NULL "
-                              "AND removed_at IS NULL", (_now(), key)).rowcount == 1
+            return db.execute("UPDATE receipts SET removing_at = ?, removing_tip = ? WHERE key = ? "
+                              "AND removing_at IS NULL AND removed_at IS NULL", (_now(), tip, key)).rowcount == 1
 
     def unmark_removing(self, key: str) -> None:
         """Take a claim back when nothing was deleted."""
         with self._db() as db:
             db.execute("UPDATE receipts SET removing_at = NULL WHERE key = ? AND removed_at IS NULL", (key,))
 
-    def mark_removed(self, key: str) -> None:
+    def mark_removed(self, key: str, kept_tip: str | None = None) -> None:
+        """The worktree is gone. kept_tip is set when its branch moved after it was judged and was
+        left in place, so carry doesn't count those commits as safe."""
         with self._db() as db:
-            db.execute("UPDATE receipts SET removed_at = ? WHERE key = ?", (_now(), key))
+            db.execute("UPDATE receipts SET removed_at = ?, kept_tip = ? WHERE key = ?", (_now(), kept_tip, key))
 
     def record_carry(self, key: str, v: Verdict) -> None:
         with self._db() as db:
@@ -305,9 +315,26 @@ def pull_requests(repo: Path, branch: str) -> list[PullRequest]:
 PrLookup = Callable[[Path, str], list[PullRequest]]
 
 
+def _holds(repo: str, branch: str, sha: str) -> bool | None:
+    """Whether the local branch exists and contains sha; None when git can't say. A new branch that
+    reuses the name doesn't contain it."""
+    has = _git("rev-parse", "--verify", "-q", f"refs/heads/{branch}", cwd=repo)
+    if has.returncode:
+        return False if has.returncode == 1 else None
+    return {0: True, 1: False}.get(_git("merge-base", "--is-ancestor", sha, has.stdout.strip(), cwd=repo).returncode)
+
+
 def check(r: Receipt, prs: PrLookup | None = None) -> Verdict:
     """The carry rule for one receipted worktree."""
     prs = prs or pull_requests  # looked up at call time, so a stubbed module attribute is seen
+    if r.kept_tip:
+        kept = _holds(r.repo, r.branch, r.kept_tip)
+        if kept is None:
+            return Verdict(UNKNOWN, f"can't tell whether {r.branch}, which ergon reap kept at {r.kept_tip[:7]}, "
+                                    f"is still in {r.repo}")
+        if kept:
+            return Verdict(UNCARRIED, f"ergon reap removed the worktree but kept {r.branch} at {r.kept_tip[:7]}, "
+                                      "which moved after it was judged; save its commits, then delete it")
     if r.removed_at:
         # reap removes only a worktree whose PR merged at its tip, or whose tip it saved first.
         return Verdict(CARRIED, f"removed by ergon reap at {r.removed_at}")
@@ -394,10 +421,12 @@ Running = Callable[[StateDir], dict]
 @dataclass(frozen=True)
 class Reaping:
     """What reap does with one receipt, and why. `salvage` is set when the tip isn't the merged
-    PR head, so its commits are saved before the worktree goes."""
+    PR head, so its commits are saved before the worktree goes. `tip` is the commit that was judged,
+    set on a remove: only that commit's branch may be deleted."""
     verdict: str
     reason: str
     salvage: bool = False
+    tip: str = ""
 
     def line(self, key: str) -> str:
         return f"{self.verdict} {key}: {self.reason}"
@@ -486,9 +515,9 @@ def assess(r: Receipt, prs: PrLookup, tasks: tuple[set[str] | None, str]) -> Rea
                        (f" (PR {', '.join(str(p.number) for p in pulls)} closed)" if pulls else ""))
     pr = next((p for p in merged if p.head_oid == tip), max(merged, key=lambda p: p.number))
     if pr.head_oid == tip:
-        return Reaping(REMOVE, f"PR {pr.number} merged at {tip[:7]}, the worktree's tip, and it is clean")
+        return Reaping(REMOVE, f"PR {pr.number} merged at {tip[:7]}, the worktree's tip, and it is clean", tip=tip)
     return Reaping(REMOVE, f"PR {pr.number} merged at {pr.head_oid[:7]} but the tip is {tip[:7]}; "
-                           f"its commits are saved to {RESCUE_PREFIX}/{r.key} first", salvage=True)
+                           f"its commits are saved to {RESCUE_PREFIX}/{r.key} first", salvage=True, tip=tip)
 
 
 def salvage(state: StateDir, r: Receipt) -> tuple[str | None, str]:
@@ -518,15 +547,41 @@ def salvage(state: StateDir, r: Receipt) -> tuple[str | None, str]:
     return str(bundle), ""
 
 
-def _drop_branch(repo: Path, branch: str) -> str:
-    """Delete the local branch with -D (a squash merge makes -d refuse). Returns an error or ''."""
+def _drop_branch(repo: Path, branch: str, tip: str | None) -> tuple[str, str | None]:
+    """Delete the local branch with -D (a squash merge makes -d refuse), but only while it is at
+    `tip`, the commit that was judged. Returns (error or '', the new tip when it has moved and was
+    kept). tip is None only for a claim written before the tip was recorded."""
     has = _git("rev-parse", "--verify", "-q", f"refs/heads/{branch}", cwd=repo)
     if has.returncode == 1:
-        return ""
+        return "", None
     if has.returncode:
-        return f"git rev-parse {branch} failed: {_err(has)}"
+        return f"git rev-parse {branch} failed: {_err(has)}", None
+    now = has.stdout.strip()
+    if tip and now != tip:
+        return "", now
     d = _git("branch", "-D", branch, cwd=repo)
-    return f"git branch -D {branch} failed: {_err(d)}" if d.returncode else ""
+    return (f"git branch -D {branch} failed: {_err(d)}" if d.returncode else ""), None
+
+
+def _moved(r: Receipt, tip: str) -> tuple[str, str]:
+    """(what moved since `tip` was judged or '', error). A commit leaves the tree clean, so git's own
+    check wouldn't stop the remove. The worktree's HEAD is read as well as the branch: a commit made
+    on a detached HEAD moves only HEAD, and its reflog goes with the worktree."""
+    for name, ref, cwd in ((r.branch, f"refs/heads/{r.branch}", r.repo), ("the worktree's HEAD", "HEAD", r.path)):
+        got = _git("rev-parse", "--verify", "-q", ref, cwd=cwd)
+        if got.returncode:
+            return "", f"git rev-parse {ref.removeprefix('refs/heads/')} failed: {_err(got)}"
+        now = got.stdout.strip()
+        if now != tip:
+            return f"{name} moved from {tip[:7]} to {now[:7]} after it was judged", ""
+    return "", ""
+
+
+def _kept_branch(store: Receipts, r: Receipt, tip: str | None, now: str) -> Reaping:
+    """The worktree is gone, but commits were added to its branch after it was judged."""
+    store.mark_removed(r.key, kept_tip=now)
+    return Reaping(KEEP, f"worktree removed, but {r.branch} moved from {(tip or '')[:7]} to {now[:7]} after it "
+                         "was judged, so the branch is kept")
 
 
 def _still_a_tree(wt: Path) -> tuple[bool | None, str]:
@@ -565,9 +620,9 @@ def _held(work: list[str]) -> str:
 
 def _finish(store: Receipts, r: Receipt) -> Reaping:
     """Finish a removal whose receipt has removing_at: the worktree, its git entry and its branch.
-    Every check passed before removing_at was written, so most are not redone. Two are, because
+    Every check passed before removing_at was written, so most are not redone. Three are, because
     --force would override them: a tree locked since then, or one git can still use that now has
-    uncommitted or new files, is kept and the claim taken back. Tracked files that are only missing
+    uncommitted or new files or a new commit, is kept and the claim taken back. Tracked files that are only missing
     (a delete that stopped partway) don't keep it: their contents are in HEAD, which was checked."""
     repo, wt = Path(r.repo), Path(r.path)
     entry, err = _worktree_entry(repo, wt)
@@ -589,6 +644,12 @@ def _finish(store: Receipts, r: Receipt) -> Reaping:
                 if work:
                     store.unmark_removing(r.key)
                     return Reaping(KEEP, f"{_held(work)}; removal not finished, and the claim is taken back")
+                moved, err = _moved(r, r.removing_tip) if r.removing_tip else ("", "")
+                if err:
+                    return Reaping(SKIP, f"{err}; the next run tries again")
+                if moved:
+                    store.unmark_removing(r.key)
+                    return Reaping(KEEP, f"{moved}; removal not finished, and the claim is taken back")
             rm = _git("worktree", "remove", "--force", str(wt), cwd=repo)
             if rm.returncode:
                 # Delete the directory only when git can no longer use it as a working tree (its
@@ -612,7 +673,9 @@ def _finish(store: Receipts, r: Receipt) -> Reaping:
             return Reaping(SKIP, err or f"{wt} is still a worktree of {repo} after removal")
     elif wt.exists():
         return Reaping(SKIP, f"{wt} is no longer a worktree of {repo} but still exists; remove it by hand")
-    err = _drop_branch(repo, r.branch)
+    err, moved = _drop_branch(repo, r.branch, r.removing_tip)
+    if moved:
+        return _kept_branch(store, r, r.removing_tip, moved)
     if err:
         return Reaping(SKIP, f"worktree removed, but {err}; the next run tries again")
     store.mark_removed(r.key)
@@ -630,7 +693,12 @@ def _apply(state: StateDir, store: Receipts, r: Receipt, v: Reaping) -> Reaping:
         if where is None:
             return Reaping(KEEP, f"{v.reason.split(';')[0]}, and saving its commits failed: {why}")
         reason = f"{v.reason.split(';')[0]}; its commits are saved to {where}"
-    if not store.mark_removing(r.key):
+    moved, err = _moved(r, v.tip)
+    if err:
+        return Reaping(SKIP, err)
+    if moved:
+        return Reaping(KEEP, moved)
+    if not store.mark_removing(r.key, v.tip):
         return Reaping(SKIP, "another reap has started removing it")
     repo, wt = Path(r.repo), Path(r.path)
     rm = _git("worktree", "remove", str(wt), cwd=repo)  # unforced: git refuses a dirty or locked tree
@@ -649,7 +717,9 @@ def _apply(state: StateDir, store: Receipts, r: Receipt, v: Reaping) -> Reaping:
                 store.unmark_removing(r.key)  # nothing was deleted
                 return Reaping(SKIP, f"git worktree remove failed: {_err(rm)}")
         return Reaping(SKIP, f"git worktree remove failed partway ({_err(rm)}); the next run finishes it")
-    err = _drop_branch(repo, r.branch)
+    err, moved = _drop_branch(repo, r.branch, v.tip)
+    if moved:
+        return _kept_branch(store, r, v.tip, moved)
     if err:
         return Reaping(SKIP, f"worktree removed, but {err}; the next run finishes it")
     store.mark_removed(r.key)
