@@ -819,6 +819,21 @@ def test_reap_finish_keeps_a_tree_that_gained_a_commit_after_the_claim(state, re
     assert Receipts(state).by_key("t1").removing_at is None
 
 
+def test_reap_finish_keeps_a_branch_that_moved_after_the_tree_was_removed(state, repo, prs):
+    """A run died after it removed the worktree, then the branch moved: the next run keeps the branch."""
+    r, head = merged(state, repo, prs)
+    assert Receipts(state).mark_removing("t1", head)
+    git("worktree", "remove", r.path, cwd=repo)
+    git("checkout", "-q", "feat/t1", cwd=repo)
+    late = commit(repo, "late.txt")
+    git("checkout", "-q", "main", cwd=repo)
+    _, lines = reap_lines(state, apply=True)
+    assert lines == [f"keep t1: worktree removed, but feat/t1 moved from {head[:7]} to {late[:7]} after it was "
+                     "judged, so the branch is kept"]
+    assert git("rev-parse", "feat/t1", cwd=repo) == late
+    assert verdict(state, "t1").state == UNCARRIED
+
+
 def test_reap_branch_that_cannot_be_re_read_is_skipped(state, repo, prs, monkeypatch):
     r, head = merged(state, repo, prs)
 
